@@ -1,0 +1,25 @@
+[project]
+name = "roundtable"
+version = "0.1.0"
+description = "Local MCP hub for turn-ordered conversations between agent sessions and one human"
+authors = [
+    { name = "Jim Youngquist", email = "james.youngquist@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "httpx>=0.29.0",
+    "mcp>=2.3.0",
+    "prompt-toolkit>=3.0.53",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.5,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "anyio>=4.16.0",
+    "jsonschema>=4.26.0",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
