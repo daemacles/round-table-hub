@@ -15,7 +15,7 @@ from pathlib import Path
 
 import httpx
 from conftest import start_hub, stop_hub
-from mcp import ClientSession
+from mcp import Client, ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 
@@ -137,3 +137,29 @@ def test_a_waiting_agent_gets_the_stop_answer_and_the_log_records_the_restart(
         assert "Traceback" not in log
     finally:
         stop_hub(hub)
+
+
+def test_interrupt_with_a_listen_stream_open_exits_cleanly(tmp_path: Path) -> None:
+    # Clients on the newer MCP protocol hold a subscriptions/listen request open instead of a
+    # session stream; the hub must end it on a stop too, or the web server's graceful wait
+    # times out and logs a traceback.
+    hub = start_hub(tmp_path)
+    listening = threading.Event()
+
+    async def listen() -> None:
+        async with (
+            Client(f"{hub.base}/mcp") as client,
+            client.listen(tools_list_changed=True) as sub,
+        ):
+            listening.set()
+            async for _ in sub:
+                pass
+
+    reader = threading.Thread(target=lambda: asyncio.run(listen()), daemon=True)
+    reader.start()
+    assert listening.wait(10)
+    started = time.monotonic()
+    assert stop_hub(hub) == 0
+    assert time.monotonic() - started < 4
+    log = (hub.transcript_dir / "hub.log").read_text()
+    assert "Traceback" not in log, log[-2000:]

@@ -24,6 +24,7 @@ from typing import Any, Literal
 import uvicorn
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.subscriptions import ListenHandler
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
@@ -396,7 +397,8 @@ class Hub:
     async def _close_mcp_streams(self) -> None:
         """Ends every open MCP session so the web server's graceful shutdown has nothing to wait on.
 
-        Agents' harnesses keep a stream open for server messages. The MCP library closes those
+        Agents' harnesses keep a stream open for server messages: a session stream on older
+        protocol versions, a listen request on newer ones. The MCP library closes those
         only after the web server has finished waiting for open connections, so without this the
         wait times out and the streams are cancelled with tracebacks.
         """
@@ -406,6 +408,12 @@ class Hub:
         while self._open_waits and time.monotonic() < deadline:
             await asyncio.sleep(0.05)
         await asyncio.sleep(0.2)
+        # Clients on the newer protocol hold a listen request open instead of a session
+        # stream; closing the library's listen handler ends each one with a final answer.
+        handlers = getattr(self.mcp._lowlevel_server, "_request_handlers", {})
+        listen = getattr(handlers.get("subscriptions/listen"), "handler", None)
+        if isinstance(listen, ListenHandler):
+            listen.close()
         manager = self.mcp.session_manager
         # The library offers no public way to end its sessions early; this is its own table.
         for transport in list(getattr(manager, "_server_instances", {}).values()):
