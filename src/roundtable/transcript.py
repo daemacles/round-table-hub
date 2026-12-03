@@ -117,3 +117,28 @@ def new_path(directory: Path, started: datetime.datetime) -> Path:
     """
     stamp = started.astimezone(datetime.UTC).strftime("%Y-%m-%dT%H-%M-%SZ")
     return directory / f"{stamp}.jsonl"
+
+
+def latest_open(directory: Path) -> Path | None:
+    """Finds the newest session in a directory that has not ended, for reopening on restart.
+
+    Args:
+        directory: The transcript directory. A missing directory counts as empty.
+
+    Returns:
+        The newest transcript, by its start-time name, with no end event; None when there is
+        none. Only the newest file is considered, so an older unfinished session is never
+        revived over a newer finished one.
+
+    Raises:
+        TranscriptError: The newest file cannot be read as a transcript.
+
+    Side effects:
+        Reading the file trims a partly written last line, as `load` does.
+    """
+    files = sorted(directory.glob("*.jsonl")) if directory.is_dir() else []
+    if not files:
+        return None
+    newest = files[-1]
+    ended = any((e.event or {}).get("type") == "end" for e in load(newest))
+    return None if ended else newest

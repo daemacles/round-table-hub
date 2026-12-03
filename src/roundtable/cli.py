@@ -51,6 +51,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--transcript", type=Path, help="reopen this existing session file, paused"
     )
     parser.add_argument(
+        "--resume-latest",
+        action="store_true",
+        help="reopen the newest session in --transcript-dir if it has not ended; "
+        "otherwise start a new one",
+    )
+    parser.add_argument(
         "--no-web",
         action="store_true",
         help="do not serve the browser client at /ui",
@@ -103,6 +109,8 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_CANNOT_START
 
     try:
+        if args.resume_latest and not args.transcript:
+            args.transcript = transcript.latest_open(args.transcript_dir)
         if args.transcript:
             path = args.transcript
             entries = transcript.load(path)
