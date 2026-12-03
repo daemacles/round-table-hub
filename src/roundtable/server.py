@@ -278,7 +278,8 @@ class Hub:
                 if ctx["in_rotation"]
                 else messages.next_not_in_rotation()
             )
-        return f"{head}\nGoal: {ctx['goal'] or 'not set yet'}\n\nNew entries:\n\n{messages.render_entries(entries)}\n\nNext: {nxt}"
+        hint = messages.mentioned_hint(entries, ctx["name"])
+        return f"{head}\nGoal: {ctx['goal'] or 'not set yet'}\n\nNew entries:\n\n{messages.render_entries(entries)}\n\n{hint}Next: {nxt}"
 
     # ----- Human routes ----------------------------------------------------------------------
 

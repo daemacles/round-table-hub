@@ -348,6 +348,24 @@ def render_entries(entries: list[Entry]) -> str:
     )
 
 
+def mentioned_hint(entries: list[Entry], name: str) -> str:
+    """Points an agent at the entries that mention it, so a call-out is not lost in a long post.
+
+    Args:
+        entries: The entries being delivered.
+        name: The agent's name.
+
+    Returns:
+        One line per entry by someone else that mentions the agent, each ending in a newline,
+        or empty text when there are none.
+    """
+    return "".join(
+        f"You were mentioned in #{e.seq} by {e.speaker}.\n"
+        for e in entries
+        if e.speaker != name and any(m["name"] == name for m in e.mentions)
+    )
+
+
 # ----- Replies to the human ----------------------------------------------------------------
 
 

@@ -40,6 +40,8 @@ class Entry:
         done: The speaker's vote that the goal is met. Always false for system events.
         event: For system events only, the structured facts behind the text; `None` otherwise.
             Its `type` key names the event, for example `join` or `set`.
+        mentions: For speech and passes, each `@` handle in the text that named a participant
+            when the entry was made, as `{"token", "name"}` mappings; empty otherwise.
     """
 
     seq: int
@@ -50,6 +52,7 @@ class Entry:
     round: int
     done: bool = False
     event: dict[str, Any] | None = None
+    mentions: tuple[dict[str, str], ...] = ()
 
     def to_json(self) -> dict[str, Any]:
         """Returns the entry as a JSON-ready mapping in the transcript file's format."""
@@ -64,6 +67,8 @@ class Entry:
         }
         if self.event is not None:
             out["event"] = self.event
+        if self.mentions:
+            out["mentions"] = list(self.mentions)
         return out
 
     @classmethod
@@ -86,6 +91,7 @@ class Entry:
             round=int(data["round"]),
             done=bool(data["done"]),
             event=data.get("event"),
+            mentions=tuple(data.get("mentions", ())),
         )
 
 

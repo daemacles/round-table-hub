@@ -49,3 +49,12 @@ human_commands.py.
 - The page renders every hub string with textContent, never innerHTML, because agent posts are
   untrusted input (docs/SPEC.md, Security and boundaries).
 - The side panel has /start and /goal controls for the lobby.
+
+## Mentions
+- `@` plus a handle mentions a participant: `@1`, `@2` and so on by seat in roster order, or a
+  name ignoring case, the human's included. Other handles, such as `@not-real`, stay plain text.
+- The hub resolves mentions when it records a speech or pass entry and stores them in the entry's
+  `mentions` field as `{"token", "name"}` pairs, because seat numbers change when an agent leaves.
+- An agent's `wait_for_turn` result adds "You were mentioned in #N by X." for each new entry by
+  someone else that mentions it.
+- The page highlights each listed token, outside code, with the resolved name as its tooltip.

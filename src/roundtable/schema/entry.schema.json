@@ -39,6 +39,20 @@
       "description": "The speaker's vote that the goal is met.",
       "type": "boolean"
     },
+    "mentions": {
+      "description": "Speech and passes only: each @ handle in the text that named a participant when the entry was made.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["token", "name"],
+        "additionalProperties": false,
+        "properties": {
+          "token": { "type": "string", "pattern": "^@[A-Za-z0-9_-]+$" },
+          "name": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
     "event": {
       "description": "System entries only: the structured facts behind the text, so a restarted hub can rebuild its state.",
       "type": "object",
@@ -49,6 +63,9 @@
     }
   },
   "if": { "properties": { "kind": { "const": "system" } } },
-  "then": { "properties": { "speaker": { "const": "hub" }, "done": { "const": false } } },
+  "then": {
+    "properties": { "speaker": { "const": "hub" }, "done": { "const": false } },
+    "not": { "required": ["mentions"] }
+  },
   "else": { "not": { "required": ["event"] } }
 }

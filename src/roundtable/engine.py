@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from roundtable import messages
+from roundtable import mentions, messages
 from roundtable.entry import HUB, Entry, Kind, format_ts
 from roundtable.limits import LimitError, Limits
 from roundtable.policy import next_seat
@@ -926,6 +926,11 @@ class Engine:
         Raises:
             Exception: Whatever the sink raises; the entry is then not added.
         """
+        found = (
+            mentions.resolve(text, [s.name for s in self._seats], HUMAN)
+            if kind is not Kind.SYSTEM
+            else []
+        )
         entry = Entry(
             seq=self._last_seq() + 1,
             ts=format_ts(self._clock()),
@@ -935,6 +940,7 @@ class Engine:
             round=self._round,
             done=done,
             event=event,
+            mentions=tuple(found),
         )
         self._sink(entry)
         self._entries.append(entry)
