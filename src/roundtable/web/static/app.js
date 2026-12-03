@@ -1,0 +1,641 @@
+(() => {
+  "use strict";
+
+  const SPEAKER_STYLES = [
+    { badge: "bg-cyan-950 text-cyan-300 border-cyan-800", border: "border-l-cyan-500" },
+    { badge: "bg-fuchsia-950 text-fuchsia-300 border-fuchsia-800", border: "border-l-fuchsia-500" },
+    { badge: "bg-amber-950 text-amber-300 border-amber-800", border: "border-l-amber-500" },
+    { badge: "bg-sky-950 text-sky-300 border-sky-800", border: "border-l-sky-500" },
+    { badge: "bg-rose-950 text-rose-300 border-rose-800", border: "border-l-rose-500" },
+  ];
+
+  const STATE_BADGE_CLASSES = {
+    lobby: "bg-slate-800 text-slate-200 border-slate-600",
+    running: "bg-emerald-950 text-emerald-300 border-emerald-700",
+    paused: "bg-amber-950 text-amber-300 border-amber-700",
+    ended: "bg-rose-950 text-rose-300 border-rose-700",
+  };
+
+  const uiBase = window.location.pathname.endsWith("/ui") ? "/ui/" : "./";
+
+  const state = {
+    lastSeq: 0,
+    seenSeqs: new Set(),
+    connected: false,
+    status: null,
+    meta: null,
+    speakerColors: new Map(),
+    autoScroll: true,
+    history: [],
+    historyIndex: -1,
+    slashMatches: [],
+    slashIndex: 0,
+    limitsRendered: false,
+  };
+
+  const els = {
+    connDot: document.getElementById("conn-dot"),
+    connLabel: document.getElementById("conn-label"),
+    stateBadge: document.getElementById("state-badge"),
+    roundBadge: document.getElementById("round-badge"),
+    holderBadge: document.getElementById("holder-badge"),
+    pausePendingBadge: document.getElementById("pause-pending-badge"),
+    queuedBadge: document.getElementById("queued-badge"),
+    goalText: document.getElementById("goal-text"),
+    pauseReasonText: document.getElementById("pause-reason-text"),
+    toggleSettingsBtn: document.getElementById("toggle-settings-btn"),
+    settingsPanel: document.getElementById("settings-panel"),
+    transcript: document.getElementById("transcript"),
+    emptyState: document.getElementById("empty-state"),
+    jumpLatestBtn: document.getElementById("jump-latest-btn"),
+    repliesBar: document.getElementById("replies-bar"),
+    slashMenu: document.getElementById("slash-menu"),
+    composerForm: document.getElementById("composer-form"),
+    lineInput: document.getElementById("line-input"),
+    rosterCount: document.getElementById("roster-count"),
+    rosterList: document.getElementById("roster-list"),
+    goalForm: document.getElementById("goal-form"),
+    goalFormLabel: document.getElementById("goal-form-label"),
+    goalInput: document.getElementById("goal-input"),
+    goalSubmitBtn: document.getElementById("goal-submit-btn"),
+    btnPause: document.getElementById("btn-pause"),
+    btnResume: document.getElementById("btn-resume"),
+    btnSkip: document.getElementById("btn-skip"),
+    btnEnd: document.getElementById("btn-end"),
+    endConfirmBox: document.getElementById("end-confirm-box"),
+    btnEndCancel: document.getElementById("btn-end-cancel"),
+    btnEndConfirm: document.getElementById("btn-end-confirm"),
+    limitsList: document.getElementById("limits-list"),
+  };
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function humanName() {
+    if (state.status && state.status.human) return state.status.human;
+    if (state.meta && state.meta.human) return state.meta.human;
+    return "jim";
+  }
+
+  function styleForSpeaker(speaker) {
+    if (!state.speakerColors.has(speaker)) {
+      const idx = state.speakerColors.size % SPEAKER_STYLES.length;
+      state.speakerColors.set(speaker, SPEAKER_STYLES[idx]);
+    }
+    return state.speakerColors.get(speaker);
+  }
+
+  function formatTime(isoTs) {
+    if (!isoTs) return "";
+    const match = /T(\d{2}:\d{2}:\d{2})/.exec(isoTs);
+    return match ? `${match[1]}Z` : isoTs;
+  }
+
+  function setConnected(ok) {
+    state.connected = ok;
+    if (ok) {
+      els.connDot.className = "inline-block h-2.5 w-2.5 rounded-full bg-emerald-400 shrink-0";
+      els.connDot.title = "Connected";
+      els.connLabel.textContent = "connected";
+    } else {
+      els.connDot.className = "inline-block h-2.5 w-2.5 rounded-full bg-rose-500 shrink-0 animate-pulse";
+      els.connDot.title = "Disconnected; retrying";
+      els.connLabel.textContent = "reconnecting...";
+    }
+  }
+
+  function isNearBottom() {
+    const t = els.transcript;
+    return t.scrollHeight - t.scrollTop - t.clientHeight < 48;
+  }
+
+  function scrollToBottom() {
+    els.transcript.scrollTop = els.transcript.scrollHeight;
+    state.autoScroll = true;
+    els.jumpLatestBtn.classList.add("hidden");
+  }
+
+  function appendEntry(entry) {
+    if (state.seenSeqs.has(entry.seq)) return;
+    state.seenSeqs.add(entry.seq);
+    if (entry.seq > state.lastSeq) state.lastSeq = entry.seq;
+
+    if (els.emptyState) {
+      els.emptyState.remove();
+      els.emptyState = null;
+    }
+
+    const shouldScroll = state.autoScroll || isNearBottom();
+    const timeText = formatTime(entry.ts);
+
+    if (entry.kind === "system") {
+      const row = el(
+        "div",
+        "flex items-baseline gap-2 px-2.5 py-1 rounded text-xs text-slate-400 bg-slate-900/50 border border-slate-800/70"
+      );
+      row.appendChild(el("span", "font-mono text-slate-500 shrink-0", `#${entry.seq} r${entry.round}`));
+      row.appendChild(el("span", "italic break-words min-w-0 flex-1", entry.text));
+      if (timeText) row.appendChild(el("span", "font-mono text-[11px] text-slate-600 shrink-0", timeText));
+      els.transcript.appendChild(row);
+    } else if (entry.kind === "pass") {
+      const isHuman = entry.speaker === humanName();
+      const speakerCls = isHuman
+        ? "bg-emerald-950 text-emerald-300 border-emerald-800"
+        : styleForSpeaker(entry.speaker).badge;
+      const row = el(
+        "div",
+        "flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-md bg-slate-900/70 border border-slate-800 text-xs"
+      );
+      row.appendChild(el("span", "font-mono text-slate-500", `#${entry.seq} r${entry.round}`));
+      row.appendChild(el("span", `px-1.5 py-0.5 rounded border font-semibold ${speakerCls}`, entry.speaker));
+      row.appendChild(el("span", "italic text-slate-400", "passes"));
+      if (entry.done) {
+        row.appendChild(
+          el("span", "px-1.5 py-0.5 rounded bg-emerald-950/80 border border-emerald-800 text-emerald-300 font-medium", "votes done")
+        );
+      }
+      if (entry.text) {
+        row.appendChild(el("span", "text-slate-300 break-words", entry.text));
+      }
+      if (timeText) row.appendChild(el("span", "ml-auto font-mono text-[11px] text-slate-600", timeText));
+      els.transcript.appendChild(row);
+    } else {
+      const isHuman = entry.speaker === humanName();
+      const style = isHuman
+        ? { badge: "bg-emerald-950 text-emerald-300 border-emerald-800", border: "border-l-emerald-500" }
+        : styleForSpeaker(entry.speaker);
+      const card = el(
+        "article",
+        `rounded-lg border border-slate-800 border-l-4 ${style.border} bg-slate-900/90 px-3.5 py-2.5 shadow-sm`
+      );
+      const head = el("div", "flex flex-wrap items-center gap-2 mb-1.5 text-xs");
+      head.appendChild(el("span", "font-mono text-slate-500", `#${entry.seq} r${entry.round}`));
+      head.appendChild(el("span", `px-2 py-0.5 rounded border font-semibold ${style.badge}`, entry.speaker));
+      if (entry.done) {
+        head.appendChild(
+          el("span", "px-1.5 py-0.5 rounded bg-emerald-950/80 border border-emerald-800 text-emerald-300 font-medium", "votes done")
+        );
+      }
+      if (timeText) head.appendChild(el("span", "ml-auto font-mono text-[11px] text-slate-500", timeText));
+      const body = el("div", "text-sm text-slate-100 whitespace-pre-wrap break-words leading-relaxed", entry.text);
+      card.appendChild(head);
+      card.appendChild(body);
+      els.transcript.appendChild(card);
+    }
+
+    if (shouldScroll) {
+      scrollToBottom();
+    } else {
+      els.jumpLatestBtn.classList.remove("hidden");
+    }
+  }
+
+  function showReply(ok, text, sourceLine) {
+    els.repliesBar.classList.remove("hidden");
+    const row = el(
+      "div",
+      ok ? "text-emerald-300 flex items-baseline gap-2" : "text-rose-400 flex items-baseline gap-2"
+    );
+    if (sourceLine) {
+      row.appendChild(el("span", "text-slate-500 shrink-0", sourceLine));
+    }
+    row.appendChild(el("span", "break-words", `» ${text}`));
+    els.repliesBar.appendChild(row);
+    while (els.repliesBar.children.length > 8) {
+      els.repliesBar.removeChild(els.repliesBar.firstChild);
+    }
+    els.repliesBar.scrollTop = els.repliesBar.scrollHeight;
+  }
+
+  function renderStatus(s) {
+    if (!s) return;
+    state.status = s;
+    const stateName = s.state || "unknown";
+    const badgeCls = STATE_BADGE_CLASSES[stateName] || STATE_BADGE_CLASSES.lobby;
+    els.stateBadge.className = `inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium uppercase tracking-wide border ${badgeCls}`;
+    els.stateBadge.textContent = stateName;
+    els.roundBadge.textContent = `round ${s.round ?? 0}`;
+
+    if (s.holder) {
+      const until = s.deadline ? ` until ${s.deadline}` : "";
+      els.holderBadge.textContent = `token: ${s.holder}${until}`;
+      els.holderBadge.classList.remove("hidden");
+    } else {
+      els.holderBadge.classList.add("hidden");
+    }
+
+    els.pausePendingBadge.classList.toggle("hidden", !s.pause_pending);
+    if (s.queued > 0) {
+      els.queuedBadge.textContent = `${s.queued} queued`;
+      els.queuedBadge.classList.remove("hidden");
+    } else {
+      els.queuedBadge.classList.add("hidden");
+    }
+
+    els.goalText.textContent = s.goal || "no goal yet; /start <goal>";
+    if (stateName === "paused" && s.pause_reason) {
+      els.pauseReasonText.textContent = `(${s.pause_reason})`;
+      els.pauseReasonText.classList.remove("hidden");
+    } else {
+      els.pauseReasonText.classList.add("hidden");
+    }
+
+    const inLobby = stateName === "lobby";
+    const isEnded = stateName === "ended";
+    els.goalFormLabel.textContent = inLobby ? "Start Session (/start)" : "Change Goal (/goal)";
+    els.goalSubmitBtn.textContent = inLobby ? "Start" : "Set Goal";
+    els.goalInput.disabled = isEnded;
+    els.goalSubmitBtn.disabled = isEnded;
+
+    els.btnPause.disabled = stateName !== "running" || Boolean(s.pause_pending);
+    els.btnResume.disabled = !(stateName === "paused" || (stateName === "running" && s.pause_pending));
+    els.btnSkip.disabled = !s.holder || isEnded;
+    els.btnEnd.disabled = isEnded;
+    if (isEnded) els.endConfirmBox.classList.add("hidden");
+
+    renderRoster(s);
+    syncLimits(s.limits || {});
+  }
+
+  function renderRoster(s) {
+    const roster = s.roster || [];
+    els.rosterCount.textContent = String(roster.length);
+    els.rosterList.replaceChildren();
+    if (!roster.length) {
+      els.rosterList.appendChild(el("li", "text-slate-500 italic", "No agents have joined."));
+      return;
+    }
+    roster.forEach((seat, idx) => {
+      const isHolder = seat.name === s.holder;
+      const item = el(
+        "li",
+        `rounded-md border px-2.5 py-2 ${
+          isHolder ? "border-indigo-500/70 bg-indigo-950/30" : "border-slate-800 bg-slate-950/60"
+        }`
+      );
+      const top = el("div", "flex flex-wrap items-center gap-1.5");
+      top.appendChild(el("span", "font-mono text-slate-500", `${idx + 1}.`));
+      top.appendChild(el("span", "font-semibold text-slate-100", seat.name));
+      if (isHolder) {
+        top.appendChild(
+          el("span", "ml-auto px-1.5 py-0.5 rounded bg-indigo-600/30 border border-indigo-500/40 text-indigo-200 text-[10px] font-medium", "holds token")
+        );
+      }
+      if (!seat.in_rotation) {
+        top.appendChild(
+          el("span", "px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 text-[10px]", "joins next round")
+        );
+      }
+      if (seat.leaving) {
+        top.appendChild(
+          el("span", "px-1.5 py-0.5 rounded bg-amber-950 border border-amber-800 text-amber-300 text-[10px]", "leaving")
+        );
+      }
+      item.appendChild(top);
+      if (seat.description) {
+        item.appendChild(el("p", "mt-1 text-slate-400 break-words", seat.description));
+      }
+      els.rosterList.appendChild(item);
+    });
+  }
+
+  function limitMetadata(name, fallbackVal) {
+    const raw = state.meta && state.meta.limits ? state.meta.limits[name] : null;
+    const defVal = raw && raw.default !== undefined ? raw.default : fallbackVal;
+    const inferredType = typeof defVal === "boolean" ? "bool" : "int";
+    return {
+      value: raw && raw.value !== undefined ? raw.value : fallbackVal,
+      default: defVal,
+      help: raw && raw.help ? raw.help : "",
+      runtime: raw && raw.runtime !== undefined ? Boolean(raw.runtime) : name !== "max_seats",
+      type: raw && raw.type ? raw.type : inferredType,
+      minimum: raw && raw.minimum !== undefined ? raw.minimum : 0,
+    };
+  }
+
+  function renderLimits() {
+    const statusLimits = (state.status && state.status.limits) || {};
+    const metaLimits = (state.meta && state.meta.limits) || {};
+    const names = Object.keys(metaLimits).length ? Object.keys(metaLimits) : Object.keys(statusLimits);
+    els.limitsList.replaceChildren();
+    if (!names.length) {
+      els.limitsList.appendChild(el("p", "text-slate-500 italic", "No limit metadata available."));
+      return;
+    }
+    state.limitsRendered = true;
+
+    for (const name of names) {
+      const info = limitMetadata(name, statusLimits[name]);
+      const currentVal = statusLimits[name] !== undefined ? statusLimits[name] : info.value;
+      const isEnded = state.status && state.status.state === "ended";
+      const editable = info.runtime && !isEnded;
+
+      const card = el("div", "rounded-md border border-slate-800 bg-slate-950/60 p-2.5 space-y-1.5");
+      card.dataset.limitCard = name;
+
+      const header = el("div", "flex items-center justify-between gap-2");
+      header.appendChild(el("span", "font-mono font-medium text-slate-200", name));
+      if (!info.runtime) {
+        header.appendChild(
+          el("span", "px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] text-slate-400", "fixed at start")
+        );
+      } else {
+        header.appendChild(el("span", "text-[10px] text-slate-500", `default: ${info.default}`));
+      }
+      card.appendChild(header);
+
+      if (info.help) {
+        card.appendChild(el("p", "text-[11px] text-slate-400 leading-snug", info.help));
+      }
+
+      if (info.type === "bool") {
+        const label = el("label", "inline-flex items-center gap-2 pt-0.5 cursor-pointer");
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.checked = Boolean(currentVal);
+        checkbox.disabled = !editable;
+        checkbox.dataset.limitInput = name;
+        checkbox.className = "h-4 w-4 rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500 disabled:opacity-50";
+        const statusSpan = el("span", "text-xs text-slate-300", checkbox.checked ? "on" : "off");
+        statusSpan.dataset.limitBoolLabel = name;
+        checkbox.addEventListener("change", async () => {
+          const next = checkbox.checked ? "on" : "off";
+          statusSpan.textContent = next;
+          await sendLine(`/set ${name} ${next}`);
+        });
+        label.appendChild(checkbox);
+        label.appendChild(statusSpan);
+        card.appendChild(label);
+      } else {
+        const form = el("form", "flex items-center gap-1.5 pt-0.5");
+        const input = document.createElement("input");
+        input.type = "number";
+        input.value = currentVal !== undefined ? String(currentVal) : "";
+        input.min = String(info.minimum);
+        input.step = "1";
+        input.disabled = !editable;
+        input.dataset.limitInput = name;
+        input.className = "w-24 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs font-mono text-slate-100 focus:border-indigo-500 focus:outline-none disabled:opacity-50";
+        const btn = el(
+          "button",
+          "rounded border border-slate-700 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 px-2 py-1 text-xs text-slate-200 cursor-pointer",
+          "Apply"
+        );
+        btn.type = "submit";
+        btn.disabled = !editable;
+        btn.dataset.limitApply = name;
+        form.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          await sendLine(`/set ${name} ${input.value}`);
+        });
+        form.appendChild(input);
+        form.appendChild(btn);
+        card.appendChild(form);
+      }
+
+      els.limitsList.appendChild(card);
+    }
+  }
+
+  function syncLimits(statusLimits) {
+    if (!state.limitsRendered) {
+      renderLimits();
+      return;
+    }
+    const isEnded = state.status && state.status.state === "ended";
+    for (const [name, value] of Object.entries(statusLimits)) {
+      const input = els.limitsList.querySelector(`[data-limit-input="${CSS.escape(name)}"]`);
+      if (!input) continue;
+      const info = limitMetadata(name, value);
+      const editable = info.runtime && !isEnded;
+      input.disabled = !editable;
+      const applyBtn = els.limitsList.querySelector(`[data-limit-apply="${CSS.escape(name)}"]`);
+      if (applyBtn) applyBtn.disabled = !editable;
+
+      if (input.type === "checkbox") {
+        input.checked = Boolean(value);
+        const boolLabel = els.limitsList.querySelector(`[data-limit-bool-label="${CSS.escape(name)}"]`);
+        if (boolLabel) boolLabel.textContent = input.checked ? "on" : "off";
+      } else if (document.activeElement !== input) {
+        input.value = String(value);
+      }
+    }
+  }
+
+  async function refreshStatus() {
+    try {
+      const resp = await fetch("/status");
+      if (!resp.ok) return;
+      renderStatus(await resp.json());
+    } catch (_err) {
+      // Follow loop handles disconnect reporting.
+    }
+  }
+
+  async function sendLine(line) {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    try {
+      const resp = await fetch("/human/line", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ line: trimmed }),
+      });
+      const data = await resp.json();
+      showReply(Boolean(data.ok), data.text || "", trimmed.startsWith("/") ? trimmed.split(" ")[0] : "msg");
+      await refreshStatus();
+    } catch (err) {
+      showReply(false, `could not reach hub: ${err.message || err}`);
+    }
+  }
+
+  function updateSlashMenu() {
+    const val = els.lineInput.value;
+    const commands = (state.meta && state.meta.commands) || [];
+    if (!val.startsWith("/") || val.includes(" ") || !commands.length) {
+      hideSlashMenu();
+      return;
+    }
+    const prefix = val.toLowerCase();
+    const matches = commands.filter((c) => c.name.toLowerCase().startsWith(prefix));
+    if (!matches.length) {
+      hideSlashMenu();
+      return;
+    }
+    state.slashMatches = matches;
+    if (state.slashIndex >= matches.length) state.slashIndex = 0;
+
+    els.slashMenu.replaceChildren();
+    matches.forEach((cmd, idx) => {
+      const btn = el(
+        "button",
+        `w-full text-left px-3 py-2 flex items-baseline gap-3 text-xs cursor-pointer ${
+          idx === state.slashIndex ? "bg-indigo-950/80 text-indigo-100" : "hover:bg-slate-800/80 text-slate-200"
+        }`
+      );
+      btn.type = "button";
+      btn.setAttribute("role", "option");
+      btn.setAttribute("aria-selected", idx === state.slashIndex ? "true" : "false");
+      btn.appendChild(el("span", "font-mono font-semibold text-indigo-300 shrink-0", cmd.usage || cmd.name));
+      btn.appendChild(el("span", "text-slate-400 truncate", cmd.help || ""));
+      btn.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        applySlashCompletion(cmd);
+      });
+      els.slashMenu.appendChild(btn);
+    });
+    els.slashMenu.classList.remove("hidden");
+  }
+
+  function hideSlashMenu() {
+    state.slashMatches = [];
+    state.slashIndex = 0;
+    els.slashMenu.classList.add("hidden");
+  }
+
+  function applySlashCompletion(cmd) {
+    const needsArg = Boolean(cmd.usage && cmd.usage.includes(" "));
+    els.lineInput.value = needsArg ? `${cmd.name} ` : cmd.name;
+    hideSlashMenu();
+    els.lineInput.focus();
+  }
+
+  async function loadMeta() {
+    try {
+      const resp = await fetch(`${uiBase}api/meta`);
+      if (!resp.ok) return;
+      state.meta = await resp.json();
+      state.limitsRendered = false;
+      renderLimits();
+    } catch (_err) {
+      // Fallback uses status.limits once fetched.
+    }
+  }
+
+  async function followLoop() {
+    while (true) {
+      try {
+        const resp = await fetch(`/human/events?since_seq=${state.lastSeq}`);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        setConnected(true);
+        if (data.status) renderStatus(data.status);
+        for (const entry of data.entries || []) {
+          appendEntry(entry);
+        }
+      } catch (_err) {
+        setConnected(false);
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+    }
+  }
+
+  function bindEvents() {
+    els.transcript.addEventListener("scroll", () => {
+      state.autoScroll = isNearBottom();
+      if (state.autoScroll) {
+        els.jumpLatestBtn.classList.add("hidden");
+      }
+    });
+
+    els.jumpLatestBtn.addEventListener("click", scrollToBottom);
+
+    els.toggleSettingsBtn.addEventListener("click", () => {
+      const hidden = els.settingsPanel.classList.toggle("hidden");
+      els.toggleSettingsBtn.setAttribute("aria-expanded", hidden ? "false" : "true");
+    });
+
+    els.lineInput.addEventListener("input", updateSlashMenu);
+
+    els.lineInput.addEventListener("keydown", (e) => {
+      if (!els.slashMenu.classList.contains("hidden") && state.slashMatches.length) {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          state.slashIndex = (state.slashIndex + 1) % state.slashMatches.length;
+          updateSlashMenu();
+          return;
+        }
+        if (e.key === "ArrowUp") {
+          e.preventDefault();
+          state.slashIndex = (state.slashIndex - 1 + state.slashMatches.length) % state.slashMatches.length;
+          updateSlashMenu();
+          return;
+        }
+        if (e.key === "Tab") {
+          e.preventDefault();
+          applySlashCompletion(state.slashMatches[state.slashIndex]);
+          return;
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          hideSlashMenu();
+          return;
+        }
+      } else {
+        if (e.key === "ArrowUp" && state.history.length) {
+          e.preventDefault();
+          if (state.historyIndex < state.history.length - 1) state.historyIndex += 1;
+          els.lineInput.value = state.history[state.history.length - 1 - state.historyIndex];
+          return;
+        }
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          if (state.historyIndex > 0) {
+            state.historyIndex -= 1;
+            els.lineInput.value = state.history[state.history.length - 1 - state.historyIndex];
+          } else {
+            state.historyIndex = -1;
+            els.lineInput.value = "";
+          }
+        }
+      }
+    });
+
+    els.composerForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const line = els.lineInput.value.trim();
+      if (!line) return;
+      state.history.push(line);
+      if (state.history.length > 50) state.history.shift();
+      state.historyIndex = -1;
+      els.lineInput.value = "";
+      hideSlashMenu();
+      await sendLine(line);
+    });
+
+    els.goalForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const goal = els.goalInput.value.trim();
+      if (!goal) return;
+      const inLobby = state.status && state.status.state === "lobby";
+      els.goalInput.value = "";
+      await sendLine(inLobby ? `/start ${goal}` : `/goal ${goal}`);
+    });
+
+    els.btnPause.addEventListener("click", () => sendLine("/pause"));
+    els.btnResume.addEventListener("click", () => sendLine("/resume"));
+    els.btnSkip.addEventListener("click", () => sendLine("/skip"));
+    els.btnEnd.addEventListener("click", () => {
+      els.endConfirmBox.classList.remove("hidden");
+    });
+    els.btnEndCancel.addEventListener("click", () => {
+      els.endConfirmBox.classList.add("hidden");
+    });
+    els.btnEndConfirm.addEventListener("click", async () => {
+      els.endConfirmBox.classList.add("hidden");
+      await sendLine("/end");
+    });
+  }
+
+  async function init() {
+    bindEvents();
+    await Promise.all([loadMeta(), refreshStatus()]);
+    followLoop();
+  }
+
+  init();
+})();

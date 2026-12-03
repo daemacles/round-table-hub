@@ -1,0 +1,10 @@
+@import "tailwindcss";
+@source "./index.html";
+@source "./app.js";
+
+@layer base {
+  html,
+  body {
+    height: 100%;
+  }
+}
