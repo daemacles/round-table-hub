@@ -10,7 +10,7 @@ refusals, `reason_` the reason recorded with a pause or end, `next_` the next-st
 appended to tool results, `human_` replies to the human's commands, and `log_` console lines.
 """
 
-from roundtable.entry import Entry
+from roundtable.entry import Entry, Kind
 
 # ----- Transcript system events ------------------------------------------------------------
 
@@ -94,6 +94,11 @@ def ev_ended(reason: str) -> str:
 def ev_reopened() -> str:
     """Returns the text recorded when a restarted hub reopens a session."""
     return "The hub restarted and reopened this session, paused. Agents must join again under the same names."
+
+
+def ev_stopping() -> str:
+    """Returns the text recorded when the hub process is interrupted."""
+    return "The hub is stopping. Restarting it reopens this session, paused."
 
 
 # ----- Pause and end reasons ---------------------------------------------------------------
@@ -308,6 +313,39 @@ def next_after_join(more_from: int | None) -> str:
         else ""
     )
     return f"You have joined.{more} Now call wait_for_turn, and keep calling it until it says it is your turn."
+
+
+def next_hub_stopping() -> str:
+    """Returns the instruction for agents whose wait is cut short by the hub stopping."""
+    return (
+        "The hub is stopping. Wait about a minute, then call join again with the same name to "
+        "reclaim your seat, then call wait_for_turn. If join keeps failing, stop."
+    )
+
+
+# ----- Rendering entries for models ---------------------------------------------------------
+
+
+def render_entry(entry: Entry) -> str:
+    """Formats one entry as one block of text for a model to read.
+
+    The header gives sequence number, round and speaker; passes and done votes are marked so
+    a reader can tell them from speech.
+    """
+    if entry.kind is Kind.SYSTEM:
+        return f"#{entry.seq} [round {entry.round}] hub: {entry.text}"
+    vote = " (votes the goal is met)" if entry.done else ""
+    if entry.kind is Kind.PASS:
+        body = f" passed{vote}." + (f" {entry.text}" if entry.text else "")
+        return f"#{entry.seq} [round {entry.round}] {entry.speaker}{body}"
+    return f"#{entry.seq} [round {entry.round}] {entry.speaker}{vote}:\n{entry.text}"
+
+
+def render_entries(entries: list[Entry]) -> str:
+    """Formats entries for a model, oldest first, or says there are none."""
+    return (
+        "\n\n".join(render_entry(e) for e in entries) if entries else "(no new entries)"
+    )
 
 
 # ----- Replies to the human ----------------------------------------------------------------

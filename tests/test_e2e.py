@@ -1,0 +1,184 @@
+"""Acceptance tests 1 to 7 of docs/SPEC.md, run against a real hub process over HTTP.
+
+The engine tests cover the rules exhaustively; these confirm the same behavior reaches agents
+through MCP and the human through the HTTP routes, including long-poll waiting, refusals as
+tool errors, console output, and a clean stop on interrupt. Real time is used, with limits of a
+few seconds, so the suite takes around half a minute.
+"""
+
+import signal
+import time
+from pathlib import Path
+
+import anyio
+import pytest
+from conftest import Agent, HubProcess, start_hub, stop_hub
+
+pytestmark = pytest.mark.anyio
+
+
+async def test_1_join_roster_in_seat_order(hub: HubProcess) -> None:
+    async with Agent(hub.url, "claude") as a, Agent(hub.url, "gemini") as b:
+        await a.join("Claude Code")
+        text = await b.join("Antigravity")
+        assert "1. claude: Claude Code\n  2. gemini: Antigravity" in text
+        assert [r["name"] for r in hub.status()["roster"]] == ["claude", "gemini"]
+    assert "join: gemini seat=2" in hub.console()
+
+
+async def test_2_out_of_turn_post_refused(hub: HubProcess) -> None:
+    async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
+        await a.join()
+        await b.join()
+        assert hub.human("/start test refusal")["ok"]
+        before = len(hub.lines())
+        ok, text = await b.post("me first")
+        assert not ok and "a holds the token" in text
+        assert len(hub.lines()) == before
+    assert "refused:" in hub.console()
+
+
+async def test_3_two_agents_alternate_five_rounds(hub: HubProcess) -> None:
+    hub.human("/set max_rounds 5")
+    async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
+        await a.join()
+        await b.join()
+        hub.human("/start alternate")
+
+        async def run(agent: Agent) -> None:
+            while True:
+                text = await agent.wait()
+                if text.startswith("status: ended"):
+                    return
+                if text.startswith("status: your_turn"):
+                    ok, reply = await agent.post(f"{agent.name} speaks")
+                    assert ok, reply
+
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(run, a)
+            tg.start_soon(run, b)
+    speech = [(e["speaker"], e["round"]) for e in hub.lines() if e["kind"] == "message"]
+    assert speech == [(n, r) for r in range(1, 6) for n in ("a", "b")]
+    assert hub.status()["state"] == "ended"
+
+
+async def test_4_human_interjection_lands_between_turns(hub: HubProcess) -> None:
+    async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
+        await a.join()
+        await b.join()
+        hub.human("/start interjection")
+        await a.wait_until("your_turn")
+        assert hub.human("consider option X")["queued"] is True
+        await a.post("a's turn")
+        text = await b.wait_until("your_turn")
+        assert text.index("a's turn") < text.index("consider option X")
+    speakers = [e["speaker"] for e in hub.lines() if e["kind"] == "message"]
+    assert speakers == ["a", "jim"]
+
+
+async def test_5_pause_after_turn_and_resume_with_next_seat(hub: HubProcess) -> None:
+    async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
+        await a.join()
+        await b.join()
+        hub.human("/start pause")
+        await a.wait_until("your_turn")
+        assert "after a's turn" in hub.human("/pause")["text"]
+        await a.post("last before pause")
+        assert hub.status()["state"] == "paused"
+        assert (await b.wait()).startswith("status: paused")
+        assert hub.human("/resume")["ok"]
+        await b.wait_until("your_turn")
+
+
+async def test_6_silent_holder_times_out(hub: HubProcess) -> None:
+    async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
+        await a.join()
+        await b.join()
+        hub.human("/start timeout")
+        await b.wait_until("your_turn")
+    events = [e["event"]["type"] for e in hub.lines() if e.get("event")]
+    assert "timeout" in events
+
+
+async def test_7_round_cap_ends_and_waits_return_ended(hub: HubProcess) -> None:
+    hub.human("/set max_rounds 1")
+    async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
+        await a.join()
+        await b.join()
+        hub.human("/start end")
+        await a.wait_until("your_turn")
+        await a.post("x")
+        await b.wait_until("your_turn")
+        results: list[str] = []
+
+        async def waiter() -> None:
+            results.append(await a.wait())
+
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(waiter)
+            await anyio.sleep(0.3)
+            await b.post("y")
+        assert results[0].startswith("status: ended")
+        assert (await b.wait()).startswith("status: ended")
+
+
+async def test_wait_holds_then_returns_waiting(hub: HubProcess) -> None:
+    async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
+        await a.join()
+        await b.join()
+        hub.human("/start hold")
+        t0 = time.monotonic()
+        text = await b.wait()
+        assert text.startswith(("status: waiting", "status: your_turn"))
+        assert time.monotonic() - t0 >= 1.5 or text.startswith("status: your_turn")
+
+
+async def test_unknown_key_is_a_tool_error(hub: HubProcess) -> None:
+    async with Agent(hub.url, "a") as a:
+        ok, text = await a.call("wait_for_turn", key="nobody-000000")
+        assert not ok and "call join" in text.lower()
+
+
+async def test_interrupt_answers_open_waits_and_exits_cleanly(tmp_path: Path) -> None:
+    process = start_hub(tmp_path, "--wait-hold-s", "30")
+    results: list[str] = []
+    async with Agent(process.url, "a") as a, Agent(process.url, "b") as b:
+        await a.join()
+        await b.join()
+
+        async def waiter() -> None:
+            results.append(await a.wait())
+
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(waiter)
+            await anyio.sleep(0.5)
+            t0 = time.monotonic()
+            status = await anyio.to_thread.run_sync(stop_hub, process, signal.SIGINT)
+    assert time.monotonic() - t0 < 10
+    assert status == 0
+    assert "hub is stopping" in results[0]
+    assert process.lines()[-1]["event"]["type"] == "stop"
+
+
+def test_port_in_use_exits_non_zero(hub: HubProcess, tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "roundtable.cli",
+            "--port",
+            str(hub.port),
+            "--transcript-dir",
+            str(tmp_path / "other"),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert result.returncode != 0
+    assert "already in use" in result.stderr
+    assert not (tmp_path / "other").exists()

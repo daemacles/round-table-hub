@@ -1,0 +1,139 @@
+"""The human's input line: plain text is a message, a leading slash is a command.
+
+The human client sends each line it reads to the hub, and the server passes it here to apply
+to the engine. Keeping the parsing in the hub means every client behaves the same and the
+commands can be tested without a terminal (docs/SPEC.md, Human client).
+"""
+
+from dataclasses import dataclass
+
+from roundtable.engine import Engine, Refusal
+from roundtable.limits import DEFAULTS, LIMIT_INFO
+
+COMMAND_HELP = (
+    "Commands: /start <goal>, /pause, /resume, /skip, /goal <text>, /who, "
+    "/set <name> <value>, /get [name], /end. Any other line is a message."
+)
+
+
+@dataclass(frozen=True)
+class Reply:
+    """The outcome of one input line.
+
+    Attributes:
+        ok: False when the line was refused or not understood.
+        text: What to show the human.
+        queued: True when a message waits for the current turn to end.
+    """
+
+    ok: bool
+    text: str
+    queued: bool = False
+
+
+def handle_line(engine: Engine, line: str) -> Reply:
+    """Applies one line typed by the human to the session.
+
+    Args:
+        engine: The session to act on.
+        line: The line as typed, without its newline.
+
+    Returns:
+        Whether it worked and what to show the human. A refusal never raises; it comes back
+        with `ok` set to false.
+
+    Side effects:
+        Whatever the command does to the session, and the transcript entries it records.
+    """
+    line = line.strip()
+    if not line:
+        return Reply(False, COMMAND_HELP)
+    if not line.startswith("/"):
+        try:
+            queued = engine.human_say(line)
+        except Refusal as exc:
+            return Reply(False, str(exc))
+        return Reply(
+            True, "Queued for the next turn boundary." if queued else "Sent.", queued
+        )
+    command, _, rest = line.partition(" ")
+    rest = rest.strip()
+    try:
+        match command.lower():
+            case "/start":
+                engine.start(rest)
+                return Reply(True, "Started.")
+            case "/pause":
+                return Reply(True, engine.pause())
+            case "/resume":
+                return Reply(True, engine.resume())
+            case "/skip":
+                return Reply(True, engine.skip())
+            case "/goal":
+                engine.set_goal(rest)
+                return Reply(True, "Goal changed.")
+            case "/who":
+                return Reply(True, who_text(engine))
+            case "/set":
+                name, _, value = rest.partition(" ")
+                if not value.strip():
+                    return Reply(
+                        False, "Usage: /set <name> <value>. /get lists the names."
+                    )
+                stored = engine.set_limit(name, value)
+                return Reply(True, f"{name} = {stored}")
+            case "/get":
+                return get_text(engine, rest)
+            case "/end":
+                engine.end()
+                return Reply(True, "Session ended.")
+            case "/help":
+                return Reply(True, COMMAND_HELP)
+            case _:
+                return Reply(False, f"Unknown command {command}. {COMMAND_HELP}")
+    except Refusal as exc:
+        return Reply(False, str(exc))
+
+
+def who_text(engine: Engine) -> str:
+    """Describes the roster, seat order and token holder for the human."""
+    status = engine.status()
+    lines = [
+        f"State {status.state}, round {status.round}, token: {status.holder or 'no one'}."
+    ]
+    for number, seat in enumerate(status.roster, start=1):
+        notes = []
+        if not seat["in_rotation"]:
+            notes.append("joins next round")
+        if seat["leaving"]:
+            notes.append("leaving")
+        if seat["name"] == status.holder:
+            notes.append("holds the token")
+        suffix = f" ({', '.join(notes)})" if notes else ""
+        lines.append(f"  {number}. {seat['name']}: {seat['description']}{suffix}")
+    if not status.roster:
+        lines.append("  No agents have joined.")
+    return "\n".join(lines)
+
+
+def get_text(engine: Engine, name: str) -> Reply:
+    """Describes one limit, or every limit when no name is given.
+
+    Args:
+        engine: The session whose limits to show.
+        name: A limit name, or empty text for all limits.
+    """
+    current = engine.limits.as_dict()
+    names = [name] if name else list(current)
+    if name and name not in current:
+        return Reply(
+            False, f"Unknown limit '{name}'. Known limits: {', '.join(current)}."
+        )
+    rows = []
+    for key in names:
+        fixed = "" if LIMIT_INFO[key].runtime else ", fixed at start"
+        default = getattr(DEFAULTS, key)
+        rows.append(
+            f"  {key} = {current[key]} (default {default}{fixed}): {LIMIT_INFO[key].help}"
+        )
+    return Reply(True, "\n".join(rows))

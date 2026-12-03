@@ -204,7 +204,6 @@ class Engine:
         self._resume_to: str | None = None
         self._tally = _RoundTally()
         self._human_queue: list[str] = []
-        self._human_cursor = 0
         # Incremented on every change, so the server can tell waiters something happened.
         self.version = 0
         if not _restoring:
@@ -589,11 +588,13 @@ class Engine:
         why = reason or messages.reason_human_end()
         self._system(messages.ev_ended(why), {"type": "end", "reason": why})
 
-    def take_new_human(self) -> list[Entry]:
-        """Returns the entries the human client has not yet received and marks them delivered."""
-        new = self._entries[self._human_cursor :]
-        self._human_cursor = self._last_seq()
-        return new
+    def record_stop(self) -> None:
+        """Records that the hub process is stopping, so the transcript explains the gap.
+
+        Does nothing once the session has ended. A restarted hub reopens the session paused.
+        """
+        if self._state is not State.ENDED:
+            self._system(messages.ev_stopping(), {"type": "stop"})
 
     # ----- Time ------------------------------------------------------------------------------
 
@@ -714,7 +715,6 @@ class Engine:
             raise ValueError("transcript does not begin with a session start event")
         engine = cls(limits, sink, clock, log, _restoring=True)
         engine._entries = list(entries)
-        engine._human_cursor = 0
         last_turn: str | None = None
         last_turn_round = 0
         ended = False

@@ -1,0 +1,210 @@
+"""Shared fixtures for the end-to-end tests: a real hub process and scripted mock clients.
+
+Each test that asks for `hub` gets a fresh `roundtable-hub` subprocess on a free port, writing
+to a temporary transcript directory, with short limits so timeouts and holds complete in
+seconds. Mock agents talk to it through the MCP SDK's own client; the mock human uses the
+plain HTTP routes, as the real human client does.
+"""
+
+import json
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Self
+
+import httpx
+import pytest
+from mcp import Client
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    """Runs async tests on asyncio, the loop the hub itself uses."""
+    return "asyncio"
+
+
+def free_port() -> int:
+    """Returns a TCP port on 127.0.0.1 that nothing is listening on right now."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+@dataclass
+class HubProcess:
+    """A running hub subprocess and how to reach it.
+
+    Attributes:
+        proc: The process; its standard output and error are captured to files.
+        port: Where it listens.
+        transcript_dir: Its transcript directory.
+        out_path: Captured console output.
+        err_path: Captured warnings and errors.
+    """
+
+    proc: subprocess.Popen[bytes]
+    port: int
+    transcript_dir: Path
+    out_path: Path
+    err_path: Path
+    args: list[str] = field(default_factory=list)
+
+    @property
+    def url(self) -> str:
+        """The MCP endpoint agents register."""
+        return f"http://127.0.0.1:{self.port}/mcp"
+
+    @property
+    def base(self) -> str:
+        """The base URL of the human routes."""
+        return f"http://127.0.0.1:{self.port}"
+
+    def transcript_path(self) -> Path:
+        """Returns the session file this hub writes."""
+        (path,) = self.transcript_dir.glob("*.jsonl")
+        return path
+
+    def lines(self) -> list[dict]:
+        """Returns every transcript line, parsed."""
+        return [
+            json.loads(line) for line in self.transcript_path().read_text().splitlines()
+        ]
+
+    def human(self, line: str) -> dict:
+        """Sends one line as the human and returns the hub's reply."""
+        return httpx.post(
+            f"{self.base}/human/line", json={"line": line}, timeout=10
+        ).json()
+
+    def status(self) -> dict:
+        """Returns the hub's status snapshot."""
+        return httpx.get(f"{self.base}/status", timeout=10).json()
+
+    def console(self) -> str:
+        """Returns everything the hub has printed so far."""
+        return self.out_path.read_text()
+
+
+def start_hub(
+    tmp_path: Path, *extra: str, port: int | None = None, name: str = "hub"
+) -> HubProcess:
+    """Launches a hub subprocess and waits until it answers.
+
+    Args:
+        tmp_path: Directory for the transcripts and captured output.
+        extra: Additional command-line flags.
+        port: Port to use; a free one when `None`.
+        name: Prefix for the captured-output file names, so restarts do not overwrite.
+
+    Raises:
+        RuntimeError: The hub exited or did not answer within ten seconds.
+    """
+    port = port or free_port()
+    tdir = tmp_path / "transcripts"
+    out_path, err_path = tmp_path / f"{name}.out", tmp_path / f"{name}.err"
+    args = [
+        sys.executable,
+        "-m",
+        "roundtable.cli",
+        "--port",
+        str(port),
+        "--transcript-dir",
+        str(tdir),
+        *extra,
+    ]
+    proc = subprocess.Popen(
+        args, stdout=out_path.open("wb"), stderr=err_path.open("wb"), env={**os.environ}
+    )
+    hub = HubProcess(proc, port, tdir, out_path, err_path, args)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError(f"hub exited: {err_path.read_text()}")
+        try:
+            httpx.get(f"{hub.base}/status", timeout=1)
+            return hub
+        except httpx.HTTPError:
+            time.sleep(0.1)
+    proc.kill()
+    raise RuntimeError("hub did not start")
+
+
+def stop_hub(hub: HubProcess, sig: int = signal.SIGINT) -> int:
+    """Stops a hub with a signal and returns its exit status."""
+    if hub.proc.poll() is None:
+        hub.proc.send_signal(sig)
+        try:
+            return hub.proc.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            hub.proc.kill()
+            return hub.proc.wait()
+    return hub.proc.returncode
+
+
+@pytest.fixture
+def hub(tmp_path: Path) -> Iterator[HubProcess]:
+    """A fresh hub with a two-second hold and a three-second turn timeout."""
+    process = start_hub(tmp_path, "--wait-hold-s", "2", "--turn-timeout-s", "3")
+    yield process
+    stop_hub(process)
+
+
+class Agent:
+    """A scripted mock agent: one MCP client connection plus the key from joining.
+
+    Use as an async context manager, then call the tools by their methods.
+    """
+
+    def __init__(self, url: str, name: str) -> None:
+        """Prepares an agent that will connect to the given MCP endpoint under a name."""
+        self.client = Client(url)
+        self.name = name
+        self.key = ""
+
+    async def __aenter__(self) -> Self:
+        await self.client.__aenter__()
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self.client.__aexit__(*exc)
+
+    async def call(self, tool: str, **args: object) -> tuple[bool, str]:
+        """Calls a tool and returns whether it succeeded and its text."""
+        result = await self.client.call_tool(tool, args)
+        return (not result.is_error), result.content[0].text
+
+    async def join(self, description: str = "mock agent") -> str:
+        """Joins under this agent's name and remembers the key."""
+        ok, text = await self.call("join", name=self.name, description=description)
+        assert ok, text
+        self.key = re.search(r"Your key is (\S+)", text).group(1)
+        return text
+
+    async def wait(self) -> str:
+        """Calls wait_for_turn once and returns its text."""
+        ok, text = await self.call("wait_for_turn", key=self.key)
+        assert ok, text
+        return text
+
+    async def wait_until(self, status: str, attempts: int = 10) -> str:
+        """Calls wait_for_turn until its status line names the given status."""
+        for _ in range(attempts):
+            text = await self.wait()
+            if text.startswith(f"status: {status}"):
+                return text
+        raise AssertionError(
+            f"{self.name} never saw status {status}; last: {text[:200]}"
+        )
+
+    async def post(
+        self, text: str, kind: str = "message", done: bool = False
+    ) -> tuple[bool, str]:
+        """Posts and returns whether it was accepted and the hub's reply."""
+        return await self.call("post", key=self.key, text=text, kind=kind, done=done)

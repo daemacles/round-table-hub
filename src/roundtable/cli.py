@@ -1,0 +1,155 @@
+"""Command-line entry point that starts the hub: `roundtable-hub`.
+
+Parses options, creates a new session or reopens an existing transcript, prints the address
+agents should register and the transcript path, then serves until interrupted
+(docs/SPEC.md, Hub functionality). A port already in use is reported before anything is
+written, with a non-zero exit status.
+
+Limit flags given when reopening a transcript are applied after the recorded values and are
+recorded as changes, so the transcript still explains every value in force.
+"""
+
+import argparse
+import asyncio
+import datetime
+import socket
+import sys
+import time
+from pathlib import Path
+
+from roundtable import transcript
+from roundtable.console import Console
+from roundtable.engine import Engine, Refusal
+from roundtable.limits import DEFAULTS, LIMIT_INFO, LimitError, Limits
+from roundtable.server import Hub
+
+DEFAULT_PORT = 8765
+
+# Exit status when the hub cannot start: port in use, unreadable transcript, bad option.
+EXIT_CANNOT_START = 2
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Returns the parser for the hub's command-line options, one flag per limit included."""
+    parser = argparse.ArgumentParser(
+        prog="roundtable-hub", description="Run the Round Table Hub on 127.0.0.1."
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=DEFAULT_PORT,
+        help=f"TCP port (default {DEFAULT_PORT})",
+    )
+    parser.add_argument(
+        "--transcript-dir",
+        type=Path,
+        default=Path("transcripts"),
+        help="directory for new session files (default ./transcripts)",
+    )
+    parser.add_argument(
+        "--transcript", type=Path, help="reopen this existing session file, paused"
+    )
+    # Limit flags default to None so a reopen can tell which ones the user actually gave.
+    for name, info in LIMIT_INFO.items():
+        parser.add_argument(
+            f"--{name.replace('_', '-')}",
+            dest=name,
+            metavar="VALUE",
+            help=f"{info.help} (default {getattr(DEFAULTS, name)})",
+        )
+    return parser
+
+
+def port_free(port: int) -> bool:
+    """Tells whether nothing is listening on the given port of 127.0.0.1."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Starts the hub and serves until interrupted.
+
+    Args:
+        argv: Command-line arguments without the program name; `None` reads them from the
+            process.
+
+    Returns:
+        The process exit status: zero after a clean stop, non-zero when the hub cannot start.
+    """
+    args = build_parser().parse_args(argv)
+    given = {
+        name: getattr(args, name)
+        for name in LIMIT_INFO
+        if getattr(args, name) is not None
+    }
+    limits = Limits()
+    console = Console(lambda: limits.verbose)
+
+    if not port_free(args.port):
+        console.warn(
+            f"error: port {args.port} on 127.0.0.1 is already in use; choose another with --port"
+        )
+        return EXIT_CANNOT_START
+
+    try:
+        if args.transcript:
+            path = args.transcript
+            entries = transcript.load(path)
+            writer = transcript.TranscriptWriter(path)
+            engine = Engine.restore(
+                entries, limits, sink=writer.append, clock=time.time, log=console.info
+            )
+            for name, value in given.items():
+                if LIMIT_INFO[name].runtime:
+                    engine.set_limit(name, value)
+                else:
+                    flag = name.replace("_", "-")
+                    console.warn(
+                        f"warning: {name} is fixed for a reopened session; ignoring --{flag}"
+                    )
+            console.info(f"reopened session from {path}, state {engine.state}")
+        else:
+            for name, value in given.items():
+                limits.set_from_text(name, value, at_runtime=False)
+            path = transcript.new_path(
+                args.transcript_dir, datetime.datetime.now(datetime.UTC)
+            )
+            writer = transcript.TranscriptWriter(path)
+            engine = Engine(
+                limits, sink=writer.append, clock=time.time, log=console.info
+            )
+    except (
+        LimitError,
+        Refusal,
+        ValueError,
+        OSError,
+        transcript.TranscriptError,
+    ) as exc:
+        console.warn(f"error: {exc}")
+        return EXIT_CANNOT_START
+
+    console.info(f"listening: agents register http://127.0.0.1:{args.port}/mcp")
+    console.info(f"human client: roundtable --hub http://127.0.0.1:{args.port}")
+    console.info(f"transcript: {path.resolve()}")
+    hub = Hub(engine, console, args.port)
+    try:
+        asyncio.run(hub.serve())
+    except KeyboardInterrupt:
+        # The web server re-raises the interrupt after its own clean shutdown.
+        pass
+    except OSError as exc:
+        console.warn(f"error: {exc}")
+        return EXIT_CANNOT_START
+    finally:
+        writer.close()
+    console.info("stopped")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

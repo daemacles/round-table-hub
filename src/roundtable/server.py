@@ -1,0 +1,392 @@
+"""The hub's network shell: MCP tools for agents and plain HTTP routes for the human client.
+
+This module is the imperative shell around the engine. It turns each tool call or human request
+into one engine call, wakes every waiting caller after any change, runs the turn-deadline timer,
+and on shutdown answers every open wait before the process exits. All engine calls happen on
+one event loop, so the engine needs no locking.
+
+Agents reach the hub over MCP's streamable HTTP transport at `/mcp`. The human client uses
+`/status`, `/human/events` and `/human/line`, which carry JSON. Everything listens on
+127.0.0.1 only (docs/SPEC.md, Security and boundaries).
+
+Waiting is long polling: `wait_for_turn` holds the call until the agent's turn comes, the
+session ends, or the hold limit passes, whichever is first. The hold limit must stay below the
+shortest tool-call limit of any harness in use; the measured limits are in
+docs/notes/harness-limits.md. A paused session is held like a normal wait, not answered at
+once, so paused agents do not spin.
+"""
+
+import asyncio
+import datetime
+import time
+from typing import Any, Literal
+
+import uvicorn
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+
+from roundtable import messages
+from roundtable.console import Console
+from roundtable.engine import Engine, Refusal, TurnStatus
+from roundtable.human_commands import handle_line
+
+# Longest hold of one human-client events request, in seconds. The human client is ours, so
+# no harness limit applies; this only bounds how long a dropped client's request lingers.
+HUMAN_HOLD_S = 25.0
+
+TOOL_JOIN = (
+    "Join the round-table discussion. Call this once, first. Give a short unique name, such as "
+    "your model or harness name, and a one-line description of yourself. Returns your key, "
+    "which you must pass to every other roundtable tool, plus the roster, goal, rules and recent "
+    "transcript. If you lose your key or the hub restarts, call join again with the same name: "
+    "you keep your seat."
+)
+TOOL_WAIT = (
+    "Wait for your turn. Call this after joining and after every post, and call it again "
+    "whenever it returns without saying it is your turn. It may hold for a while before "
+    "returning; that is normal. Returns the status (your_turn, waiting, paused or ended), every "
+    "entry you have not yet seen, and what to do next."
+)
+TOOL_POST = (
+    "Post your contribution. Only allowed when wait_for_turn has said it is your turn, and only "
+    "once per turn; posting ends your turn. Use kind 'pass' with empty text if you have nothing "
+    "to add. Set done=true if you believe the goal is met. Write only your own words, never "
+    "lines for other participants."
+)
+TOOL_READ = (
+    "Reread the transcript, for example to catch up after joining or after your context was "
+    "compacted. Returns entries after since_seq, in order, a page at a time. Callable at any "
+    "time; it does not affect your turn."
+)
+TOOL_LEAVE = (
+    "Leave the discussion for good. Your seat is removed at the next turn boundary."
+)
+
+
+class Hub:
+    """Serves one session's engine over MCP and HTTP.
+
+    Owns the engine for the life of the process and the wake-up signal shared by all waiting
+    calls. Create it, then call `serve` once; `serve` returns after an interrupt has been
+    handled and the server has stopped.
+
+    Usage:
+        hub = Hub(engine, console, port=8765)
+        await hub.serve()
+    """
+
+    def __init__(self, engine: Engine, console: Console, port: int) -> None:
+        """Builds the MCP server and HTTP routes around an engine.
+
+        Args:
+            engine: The session to serve. The hub becomes its only caller.
+            console: Where status lines go.
+            port: TCP port to listen on, on 127.0.0.1.
+        """
+        self.engine = engine
+        self.console = console
+        self.port = port
+        self._changed = asyncio.Event()
+        self._stopping = False
+        self.mcp = MCPServer(name="roundtable", instructions=messages.RULES)
+        self._register_tools()
+        self._register_routes()
+
+    # ----- Change notification ---------------------------------------------------------------
+
+    def notify(self) -> None:
+        """Wakes every waiting call so it rechecks the session. Call after any engine change."""
+        self._changed.set()
+        self._changed = asyncio.Event()
+
+    async def _wait_change(self, timeout_s: float) -> None:
+        """Waits until the next change notification or until the timeout, whichever is first."""
+        event = self._changed
+        try:
+            await asyncio.wait_for(event.wait(), timeout=max(0.0, timeout_s))
+        except TimeoutError:
+            pass
+
+    def _call(self, fn: Any, *args: Any, **kwargs: Any) -> Any:
+        """Runs one engine method for an agent and wakes waiters afterwards.
+
+        Raises:
+            ToolError: The engine refused; the message reaches the model as an error result.
+        """
+        try:
+            return fn(*args, **kwargs)
+        except Refusal as exc:
+            self.console.info(f"refused: {exc}")
+            raise ToolError(str(exc)) from None
+        finally:
+            self.notify()
+
+    # ----- Agent tools -----------------------------------------------------------------------
+
+    def _register_tools(self) -> None:
+        """Registers the five agent tools on the MCP server."""
+        mcp = self.mcp
+
+        @mcp.tool(description=TOOL_JOIN)
+        async def join(name: str, description: str, start_seq: int = 1) -> str:
+            result = self._call(self.engine.join, name, description, start_seq)
+            self.console.info(
+                f"join: {name} seat={result.seat} rejoined={result.rejoined}"
+            )
+            return self._render_join(result)
+
+        @mcp.tool(description=TOOL_WAIT)
+        async def wait_for_turn(key: str) -> str:
+            return await self._wait_for_turn(key)
+
+        @mcp.tool(description=TOOL_POST)
+        async def post(
+            key: str,
+            text: str,
+            kind: Literal["message", "pass"] = "message",
+            done: bool = False,
+        ) -> str:
+            seq = self._call(self.engine.post, key, text, kind, done)
+            return messages.next_after_post(seq)
+
+        @mcp.tool(description=TOOL_READ)
+        async def read_transcript(key: str, since_seq: int = 0, limit: int = 50) -> str:
+            entries, more_from = self._call(
+                self.engine.read_transcript, key, since_seq, limit
+            )
+            more = (
+                f"\n\nMore entries follow; call read_transcript with since_seq={more_from - 1}."
+                if more_from
+                else "\n\nThat is the end of the transcript."
+            )
+            return messages.render_entries(entries) + more
+
+        @mcp.tool(description=TOOL_LEAVE)
+        async def leave(key: str) -> str:
+            self._call(self.engine.leave, key)
+            return "You have left the session. Make no further roundtable calls."
+
+    async def _wait_for_turn(self, key: str) -> str:
+        """Holds a waiting call until the caller's turn, the end, a stop, or the hold limit.
+
+        Returns:
+            The status, the entries the caller has not seen, and the next step, as text.
+
+        Raises:
+            ToolError: The key is unknown.
+        """
+        started = time.monotonic()
+        hold = float(self.engine.limits.wait_hold_s)
+        try:
+            status = self.engine.status_for(key)
+        except Refusal as exc:
+            raise ToolError(str(exc)) from None
+        self.console.detail(f"wait start key={key.split('-')[0]} status={status}")
+        while (
+            status not in (TurnStatus.YOUR_TURN, TurnStatus.ENDED)
+            and not self._stopping
+        ):
+            remaining = hold - (time.monotonic() - started)
+            if remaining <= 0:
+                break
+            await self._wait_change(remaining)
+            try:
+                status = self.engine.status_for(key)
+            except Refusal as exc:
+                # The seat was reclaimed by a rejoin or removed while this call waited.
+                raise ToolError(str(exc)) from None
+        entries = self.engine.take_new(key)
+        ctx = self.engine.turn_context(key)
+        self.console.detail(
+            f"wait end {ctx['name']} status={status} entries={len(entries)}"
+        )
+        return self._render_wait(status, entries, ctx)
+
+    # ----- Rendering -------------------------------------------------------------------------
+
+    def _render_join(self, result: Any) -> str:
+        """Formats a join result for the model."""
+        status = self.engine.status()
+        roster = "\n".join(
+            f"  {n}. {name}: {desc}"
+            for n, (name, desc) in enumerate(result.roster, start=1)
+        )
+        goal = result.goal or "not set yet; the human sets it when starting the session"
+        return (
+            f"You are '{result.roster[result.seat - 1][0]}', seat {result.seat}.\n"
+            f"Your key is {result.key}\nPass it as the key argument to every other roundtable tool.\n\n"
+            f"Session state: {status.state}, round {status.round}.\nGoal: {goal}\n\nRoster in seat order:\n{roster}\n\n"
+            f"{messages.RULES}\n\nTranscript from entry {result.entries[0].seq if result.entries else '-'}:\n\n"
+            f"{messages.render_entries(result.entries)}\n\nNext: {messages.next_after_join(result.more_from)}"
+        )
+
+    def _render_wait(
+        self, status: TurnStatus, entries: list[Any], ctx: dict[str, Any]
+    ) -> str:
+        """Formats a wait result: status line, new entries, then the next step."""
+        if self._stopping and status not in (TurnStatus.ENDED,):
+            head, nxt = "status: paused (hub stopping)", messages.next_hub_stopping()
+        elif status is TurnStatus.ENDED:
+            head, nxt = "status: ended", messages.next_ended()
+        elif status is TurnStatus.YOUR_TURN:
+            deadline = _deadline_text(ctx["deadline"])
+            head, nxt = (
+                f"status: your_turn | round {ctx['round']} | turn ends {deadline}",
+                messages.next_your_turn(deadline),
+            )
+        elif status is TurnStatus.PAUSED:
+            head, nxt = (
+                f"status: paused | round {ctx['round']}",
+                messages.next_paused(ctx["pause_reason"]),
+            )
+        else:
+            head = f"status: waiting | round {ctx['round']} | token: {ctx['holder'] or 'no one'}"
+            nxt = (
+                messages.next_waiting(ctx["holder"])
+                if ctx["in_rotation"]
+                else messages.next_not_in_rotation()
+            )
+        return f"{head}\nGoal: {ctx['goal'] or 'not set yet'}\n\nNew entries:\n\n{messages.render_entries(entries)}\n\nNext: {nxt}"
+
+    # ----- Human routes ----------------------------------------------------------------------
+
+    def _register_routes(self) -> None:
+        """Registers the human client's HTTP routes."""
+        mcp = self.mcp
+
+        @mcp.custom_route("/status", methods=["GET"])
+        async def status(_request: Request) -> JSONResponse:
+            return JSONResponse(self.status_json())
+
+        @mcp.custom_route("/human/events", methods=["GET"])
+        async def events(request: Request) -> JSONResponse:
+            # Long poll: hold until an entry newer than since_seq exists, or the hold ends.
+            since = int(request.query_params.get("since_seq", "0"))
+            started = time.monotonic()
+            while self.engine.status().last_seq <= since and not self._stopping:
+                remaining = HUMAN_HOLD_S - (time.monotonic() - started)
+                if remaining <= 0:
+                    break
+                await self._wait_change(remaining)
+            entries, _ = self.engine.read_transcript(None, since)
+            return JSONResponse(
+                {
+                    "entries": [e.to_json() for e in entries],
+                    "status": self.status_json(),
+                }
+            )
+
+        @mcp.custom_route("/human/line", methods=["POST"])
+        async def line(request: Request) -> JSONResponse:
+            body = await request.json()
+            reply = handle_line(self.engine, str(body.get("line", "")))
+            self.notify()
+            self.console.info(
+                f"human: {'ok' if reply.ok else 'refused'}: {str(body.get('line', ''))[:60]!r}"
+            )
+            return JSONResponse(
+                {"ok": reply.ok, "text": reply.text, "queued": reply.queued}
+            )
+
+    def status_json(self) -> dict[str, Any]:
+        """Returns the session snapshot as JSON-ready data for the human client."""
+        s = self.engine.status()
+        return {
+            "state": str(s.state),
+            "round": s.round,
+            "holder": s.holder,
+            "deadline": _deadline_text(s.deadline) if s.deadline else None,
+            "pause_reason": s.pause_reason,
+            "pause_pending": s.pause_pending,
+            "goal": s.goal,
+            "roster": s.roster,
+            "last_seq": s.last_seq,
+            "queued": s.queued,
+            "limits": s.limits,
+        }
+
+    # ----- Lifecycle -------------------------------------------------------------------------
+
+    async def _deadline_loop(self) -> None:
+        """Applies turn timeouts as their deadlines pass, for as long as the hub runs."""
+        while True:
+            deadline = self.engine.next_deadline()
+            if deadline is None:
+                await self._wait_change(3600.0)
+                continue
+            delay = deadline - time.time()
+            if delay > 0:
+                await self._wait_change(delay)
+                continue
+            before = self.engine.version
+            self.engine.tick()
+            if self.engine.version != before:
+                self.notify()
+
+    def stop(self) -> None:
+        """Records the stop and releases every waiting call. Call once, on an interrupt."""
+        if self._stopping:
+            return
+        self._stopping = True
+        self.engine.record_stop()
+        self.console.info("interrupt: answering open waits and stopping")
+        self.notify()
+
+    async def serve(self) -> None:
+        """Runs the HTTP server and the deadline timer until an interrupt stops them.
+
+        Raises:
+            OSError: The port could not be bound.
+        """
+        app = self.mcp.streamable_http_app(host="127.0.0.1")
+        config = uvicorn.Config(
+            app,
+            host="127.0.0.1",
+            port=self.port,
+            log_level="warning",
+            timeout_graceful_shutdown=5,
+        )
+        server = _HubServer(config, self)
+        timer = asyncio.create_task(self._deadline_loop())
+        try:
+            await server.serve()
+        finally:
+            timer.cancel()
+        if not server.started:
+            raise OSError(f"could not listen on 127.0.0.1:{self.port}")
+
+
+class _HubServer(uvicorn.Server):
+    """The web server, changed so an interrupt first releases the hub's held calls.
+
+    Without this, the server's graceful shutdown would wait on calls the hub is holding open.
+    """
+
+    def __init__(self, config: uvicorn.Config, hub: Hub) -> None:
+        """Creates the server.
+
+        Args:
+            config: Web server settings.
+            hub: The hub to stop when an interrupt arrives.
+        """
+        super().__init__(config)
+        self._hub = hub
+
+    def handle_exit(self, sig: int, frame: Any) -> None:
+        """Stops the hub, then lets the web server shut down as usual."""
+        # Signal handlers run on the main thread; hand the stop to the event loop.
+        asyncio.get_event_loop().call_soon_threadsafe(self._hub.stop)
+        super().handle_exit(sig, frame)
+
+
+def _deadline_text(epoch_s: float | None) -> str:
+    """Formats a turn deadline as UTC time with the seconds remaining."""
+    if epoch_s is None:
+        return "no deadline"
+    remaining = max(0, round(epoch_s - time.time()))
+    moment = datetime.datetime.fromtimestamp(epoch_s, datetime.UTC).strftime(
+        "%H:%M:%SZ"
+    )
+    return f"{moment} (in {remaining} s)"
