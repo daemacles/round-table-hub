@@ -42,8 +42,9 @@ class Limits:
     max_message_chars: int = 8000
     checkpoint_rounds: int = 0
     timeout_pause_after: int = 2
-    # Placeholder until the harness measurements in docs/notes/harness-limits.md set it.
-    wait_hold_s: int = 50
+    # Below the shortest default harness limit measured, so no harness needs configuring
+    # (docs/notes/harness-limits.md).
+    wait_hold_s: int = 150
     history_page: int = 50
     max_seats: int = 4
     verbose: bool = False

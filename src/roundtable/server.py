@@ -22,7 +22,7 @@ import time
 from typing import Any, Literal
 
 import uvicorn
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -35,6 +35,11 @@ from roundtable.human_commands import handle_line
 # Longest hold of one human-client events request, in seconds. The human client is ours, so
 # no harness limit applies; this only bounds how long a dropped client's request lingers.
 HUMAN_HOLD_S = 25.0
+
+# Seconds between progress notifications while a waiting call is held. Claude Code aborts a
+# call after a stretch with no response or progress (docs/notes/harness-limits.md), so this
+# must stay well below that stretch.
+PROGRESS_INTERVAL_S = 30.0
 
 TOOL_JOIN = (
     "Join the round-table discussion. Call this once, first. Give a short unique name, such as "
@@ -138,8 +143,8 @@ class Hub:
             return self._render_join(result)
 
         @mcp.tool(description=TOOL_WAIT)
-        async def wait_for_turn(key: str) -> str:
-            return await self._wait_for_turn(key)
+        async def wait_for_turn(key: str, ctx: Context) -> str:
+            return await self._wait_for_turn(key, ctx)
 
         @mcp.tool(description=TOOL_POST)
         async def post(
@@ -168,8 +173,13 @@ class Hub:
             self._call(self.engine.leave, key)
             return "You have left the session. Make no further roundtable calls."
 
-    async def _wait_for_turn(self, key: str) -> str:
+    async def _wait_for_turn(self, key: str, ctx: Context | None = None) -> str:
         """Holds a waiting call until the caller's turn, the end, a stop, or the hold limit.
+
+        Args:
+            key: The agent's key from joining.
+            ctx: The tool call's context, used to send progress while holding; `None` sends
+                none.
 
         Returns:
             The status, the entries the caller has not seen, and the next step, as text.
@@ -188,10 +198,12 @@ class Hub:
             status not in (TurnStatus.YOUR_TURN, TurnStatus.ENDED)
             and not self._stopping
         ):
-            remaining = hold - (time.monotonic() - started)
+            elapsed = time.monotonic() - started
+            remaining = hold - elapsed
             if remaining <= 0:
                 break
-            await self._wait_change(remaining)
+            await self._wait_change(min(remaining, PROGRESS_INTERVAL_S))
+            await self._progress(ctx, time.monotonic() - started, hold)
             try:
                 status = self.engine.status_for(key)
             except Refusal as exc:
@@ -203,6 +215,17 @@ class Hub:
             f"wait end {ctx['name']} status={status} entries={len(entries)}"
         )
         return self._render_wait(status, entries, ctx)
+
+    async def _progress(
+        self, ctx: Context | None, elapsed_s: float, hold_s: float
+    ) -> None:
+        """Sends one progress notification for a held call, ignoring clients that cannot take it."""
+        if ctx is None:
+            return
+        try:
+            await ctx.report_progress(round(elapsed_s), hold_s, "waiting for your turn")
+        except Exception as exc:  # noqa: BLE001 - progress is best effort; the wait must go on.
+            self.console.detail(f"progress not sent: {type(exc).__name__}")
 
     # ----- Rendering -------------------------------------------------------------------------
 
