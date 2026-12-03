@@ -39,6 +39,14 @@ handling) did not occur in 2.1.334: 65 s and 120 s calls without progress finish
    while waiting for slower reaction to a pause or stop. Raise it with `/set wait_hold_s` or
    `--wait-hold-s`.
 
+## Observed in an interactive session
+
+The Claude Code seat in an interactive session (not headless) reported that Claude Code moves
+tool calls that run longer than about 120 s to the background. Waiting still worked, but each
+held call's result then arrived as a separate notification. This was reported by the agent and
+not measured here. If it causes trouble, lowering `wait_hold_s` below 120 s keeps every wait in
+the foreground, at the cost of more repeat calls.
+
 ## Not measured
 
 - The Antigravity desktop app, as opposed to its CLI. They share `~/.gemini`, but the app's

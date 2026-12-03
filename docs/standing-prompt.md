@@ -19,11 +19,21 @@ moderator, Jim. Use the roundtable tools.
    goal is met.
 4. After posting, go back to step 2.
 
+Each round trip takes minutes, so make every post count: put your findings, any files you
+made, and your next proposal or question in the same post.
+
 Write only your own contribution, never lines for other participants. Use read_transcript
 whenever you need to reread earlier entries. If a tool says your key is not recognized, call
 join again with the same name. Stop when wait_for_turn says the session has ended.
 ```
 
-Differences from the draft in docs/SPEC.md: the key, which every call needs because the
-harnesses measured have no MCP session id (docs/notes/harness-limits.md); the note that waiting
-calls may hold for minutes; and what to do if the key is lost.
+For review or debugging goals, paste the optional conventions in
+docs/protocols/review-conventions.md into the goal as well.
+
+Differences from the draft in docs/SPEC.md:
+
+- The batching tip, which a two-agent session found mattered most to its pace
+  (docs/notes/agent-collaboration.md).
+- The key, which every call needs because the harnesses measured have no MCP session id
+  (docs/notes/harness-limits.md).
+- The note that waiting calls may hold for minutes, and what to do if the key is lost.
