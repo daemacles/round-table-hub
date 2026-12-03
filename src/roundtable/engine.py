@@ -102,6 +102,8 @@ class JoinResult:
         more_from: First sequence number not included in `entries`, or `None` when the page
             reached the end of the transcript.
         rejoined: True when this join reclaimed an existing seat.
+        skipped: First and last sequence numbers of unread entries left out before the page,
+            or `None` when nothing unread was left out.
     """
 
     key: str
@@ -111,6 +113,7 @@ class JoinResult:
     entries: list[Entry]
     more_from: int | None
     rejoined: bool
+    skipped: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -240,8 +243,10 @@ class Engine:
             name: Unique participant name, such as `claude`. Not the human's or the hub's name.
             description: One line saying who the agent is, shown to the others.
             start_seq: First sequence number of the transcript page to return; at least 1.
-                `None` means from the start for a new agent, and for a returning one from just
-                after the last entry it was given, so a reconnect does not resend history.
+                `None` means the unread entries: all of them for a new agent, and for a
+                returning one those after the last entry it was given, so a reconnect does
+                not resend history. When they fill more than a page, the newest page is
+                returned and the rest is reported as skipped.
 
         Returns:
             The new key, the seat number, the roster, the goal and one page of transcript.
@@ -284,10 +289,19 @@ class Engine:
                     "enters_round": enters,
                 },
             )
+        skipped = None
         if start_seq is None:
             start_seq = seat.cursor + 1 if rejoined else 1
+            # Later waits deliver only entries after this join, so a page taken from the
+            # start of a long unread stretch would hide everything between it and now. The
+            # newest page keeps the agent current; the skipped span stays readable through
+            # read_transcript (transcript of 2026-12-03, entry 161).
+            newest_page = self._last_seq() - self.limits.history_page + 1
+            if newest_page > start_seq:
+                skipped = (start_seq, newest_page - 1)
+                start_seq = newest_page
         page, more_from = self._page(max(1, start_seq), self.limits.history_page)
-        # The agent will catch up on older history through read_transcript, so later waits
+        # The agent catches up on anything skipped through read_transcript, so later waits
         # deliver only what happens after this join.
         seat.cursor = self._last_seq()
         return JoinResult(
@@ -298,6 +312,7 @@ class Engine:
             entries=page,
             more_from=more_from,
             rejoined=rejoined,
+            skipped=skipped,
         )
 
     def status_for(self, key: str) -> TurnStatus:

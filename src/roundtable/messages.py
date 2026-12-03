@@ -306,18 +306,30 @@ def next_after_post(seq: int) -> str:
     return f"Posted as entry {seq}. Your turn is over. Call wait_for_turn now."
 
 
-def next_after_join(more_from: int | None) -> str:
-    """Returns the next step after joining.
+def next_after_join(
+    more_from: int | None, skipped: tuple[int, int] | None = None
+) -> str:
+    """Returns the next step after joining, pointing to any transcript the page left out.
 
     Args:
-        more_from: Where older history continues, or `None` when the page reached the end.
+        more_from: Where entries after the page continue, or `None` when the page reached the
+            end of the transcript.
+        skipped: First and last sequence numbers of unread entries before the page, or `None`
+            when there are none.
     """
-    more = (
-        f" Older history continues from entry {more_from}; call read_transcript with since_seq={more_from - 1} to read it."
-        if more_from
-        else ""
-    )
-    return f"You have joined.{more} Now call wait_for_turn, and keep calling it until it says it is your turn."
+    notes = ""
+    if skipped:
+        first, last = skipped
+        notes += (
+            f" Entries {first} to {last} came before this page and were left out; call "
+            f"read_transcript with since_seq={first - 1} to read them."
+        )
+    if more_from:
+        notes += (
+            f" Later entries continue from entry {more_from}; call read_transcript with "
+            f"since_seq={more_from - 1} to read them."
+        )
+    return f"You have joined.{notes} Now call wait_for_turn, and keep calling it until it says it is your turn."
 
 
 def next_hub_stopping() -> str:

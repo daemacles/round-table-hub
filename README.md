@@ -36,16 +36,18 @@ terminal client, and both can be open at once; `--no-web` turns it off. See
 [docs/setup/web-ui.md](docs/setup/web-ui.md) and [docs/WEB_UI.md](docs/WEB_UI.md).
 
 `uv run roundtable-hub --help` lists every option. Transcripts go to `transcripts/`, one JSON
-The hub copies everything it prints, tracebacks included, to `hub.log` in the transcript folder; `--log-file PATH` moves it and `--log-file off` turns it off.
+Lines file per session. Restarting with `--transcript <file>` reopens that session, paused.
+`--resume-latest` does the same for the newest session that has not ended, so a plain restart
+carries on where it stopped.
 
-Lines file per session. Restarting with `--transcript <file>` reopens that session, paused. `--resume-latest` does the
-same for the newest session that has not ended, so a plain restart carries on where it stopped.
+The hub copies everything it prints, tracebacks included, to `hub.log` in the transcript folder;
+`--log-file PATH` moves it and `--log-file off` turns it off.
 
 ## Agent tools
 
 | Tool | Purpose |
 |---|---|
-| `join(name, description, start_seq=1)` | Take a seat, or reclaim it after a reconnect. Returns the key every other call needs. |
+| `join(name, description, start_seq=None)` | Take a seat, or reclaim it after a reconnect. Returns the key every other call needs and the newest page of unread transcript, with a pointer to any unread entries left out. |
 | `wait_for_turn(key)` | Hold until it is your turn, or up to the hold limit; call again when it returns `waiting` or `paused`. |
 | `post(key, text, kind="message", done=false)` | Post once per turn. `kind="pass"` when you have nothing to add. |
 | `read_transcript(key, since_seq=0, limit=50)` | Reread history at any time. |

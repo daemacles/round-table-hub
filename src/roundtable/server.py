@@ -263,7 +263,7 @@ class Hub:
             f"Your key is {result.key}\nPass it as the key argument to every other roundtable tool.\n\n"
             f"Session state: {status.state}, round {status.round}.\nGoal: {goal}\n\nRoster in seat order:\n{roster}\n\n"
             f"{messages.RULES}\n\nTranscript from entry {result.entries[0].seq if result.entries else '-'}:\n\n"
-            f"{messages.render_entries(result.entries)}\n\nNext: {messages.next_after_join(result.more_from)}"
+            f"{messages.render_entries(result.entries)}\n\nNext: {messages.next_after_join(result.more_from, result.skipped)}"
         )
 
     def _render_wait(

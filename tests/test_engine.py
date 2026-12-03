@@ -96,6 +96,39 @@ def test_join_returns_one_page_and_points_to_the_rest() -> None:
     assert late.more_from == 4
 
 
+def test_new_agent_on_a_long_transcript_gets_the_newest_page() -> None:
+    # The first page used to be the oldest one, and the next wait jumped to the newest entry,
+    # silently dropping everything between them.
+    engine, _, _ = make(history_page=3, max_seats=8)
+    for i in range(5):
+        engine.join(f"n{i}", "x")
+    last = engine.status().last_seq
+    late = engine.join("late", "new")
+    assert [e.seq for e in late.entries] == [last - 1, last, last + 1]
+    assert late.skipped == (1, last - 2)
+    assert late.more_from is None
+
+
+def test_far_behind_rejoin_gets_the_newest_page_and_the_skipped_span() -> None:
+    engine, _, _ = make(history_page=3, max_seats=8)
+    engine.join("a", "x")
+    seen = engine.status().last_seq
+    for i in range(5):
+        engine.join(f"n{i}", "x")
+    again = engine.join("a", "rejoin")
+    last = engine.status().last_seq
+    assert [e.seq for e in again.entries] == [last - 2, last - 1, last]
+    assert again.skipped == (seen + 1, last - 3)
+
+
+def test_short_unread_stretch_skips_nothing() -> None:
+    engine, _, _ = make(history_page=50)
+    engine.join("a", "x")
+    late = engine.join("b", "x")
+    assert late.entries[0].seq == 1
+    assert late.skipped is None
+
+
 def test_rejoin_resends_only_entries_after_the_last_ones_delivered() -> None:
     # A reconnect should not refill the agent's context with history it already has.
     engine, _, _, (a, _b) = seated(2)

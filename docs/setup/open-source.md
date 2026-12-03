@@ -1,6 +1,7 @@
 # Setting up an open-source harness seat (stub)
 
-Not done for v1: the harness and local model are not yet chosen (docs/SPEC.md, Open questions).
+OpenCode is the first one set up: see docs/setup/opencode.md. This page lists what any other
+candidate harness needs.
 
 What a candidate harness needs:
 
