@@ -320,6 +320,72 @@
       });
   }
 
+  function renderMentionsInDom(container, mentions) {
+    if (!Array.isArray(mentions) || !mentions.length) return;
+    const tokenMap = new Map();
+    for (const item of mentions) {
+      if (!item || !item.token || !item.name) continue;
+      const rawToken = String(item.token);
+      const key = (rawToken.startsWith("@") ? rawToken : `@${rawToken}`).toLowerCase();
+      if (!tokenMap.has(key)) tokenMap.set(key, String(item.name));
+    }
+    if (!tokenMap.size) return;
+
+    const sortedTokens = Array.from(tokenMap.keys()).sort((a, b) => b.length - a.length);
+    const mentionRe = new RegExp(
+      `(?<![A-Za-z0-9_])(${sortedTokens.map(escapeRegExp).join("|")})(?![A-Za-z0-9_-])`,
+      "gi"
+    );
+    const human = humanName();
+    const humanLower = human.toLowerCase();
+
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    const targets = [];
+    let node = walker.nextNode();
+    while (node) {
+      const parent = node.parentElement;
+      if (parent && !parent.closest("code, pre, a, .katex, .rt-mermaid-box, .rt-mention")) {
+        mentionRe.lastIndex = 0;
+        if (mentionRe.test(node.nodeValue)) {
+          targets.push(node);
+        }
+      }
+      node = walker.nextNode();
+    }
+
+    for (const textNode of targets) {
+      const value = textNode.nodeValue;
+      const frag = document.createDocumentFragment();
+      let lastIdx = 0;
+      mentionRe.lastIndex = 0;
+      let match = mentionRe.exec(value);
+      while (match) {
+        if (match.index > lastIdx) {
+          frag.appendChild(document.createTextNode(value.slice(lastIdx, match.index)));
+        }
+        const matchedText = match[1];
+        const resolvedName = tokenMap.get(matchedText.toLowerCase());
+        if (resolvedName) {
+          const isHumanMention = resolvedName.toLowerCase() === humanLower;
+          const badge = document.createElement("span");
+          badge.className = isHumanMention ? "rt-mention rt-mention-human" : "rt-mention rt-mention-agent";
+          badge.title = isHumanMention ? `${resolvedName} (human)` : resolvedName;
+          badge.dataset.mentionName = resolvedName;
+          badge.textContent = matchedText;
+          frag.appendChild(badge);
+        } else {
+          frag.appendChild(document.createTextNode(matchedText));
+        }
+        lastIdx = match.index + matchedText.length;
+        match = mentionRe.exec(value);
+      }
+      if (lastIdx < value.length) {
+        frag.appendChild(document.createTextNode(value.slice(lastIdx)));
+      }
+      textNode.parentNode.replaceChild(frag, textNode);
+    }
+  }
+
   function highlightAgentCallouts(container) {
     const human = humanName();
     const escapedHuman = escapeRegExp(human);
@@ -330,6 +396,7 @@
     for (const child of Array.from(container.children)) {
       if (child.tagName !== "P") continue;
       const text = child.textContent || "";
+      const hasHumanMentionPill = Boolean(child.querySelector(".rt-mention-human"));
       if (askRe.test(text)) {
         child.classList.add("rt-ask-callout");
         const badges = el("span", "inline-flex items-center gap-1 mr-1.5 align-baseline");
@@ -340,7 +407,7 @@
             "ASK"
           )
         );
-        if (mentionRe.test(text)) {
+        if (mentionRe.test(text) || hasHumanMentionPill) {
           badges.appendChild(
             el(
               "span",
@@ -350,17 +417,18 @@
           );
         }
         child.insertBefore(badges, child.firstChild);
-      } else if (addressRe.test(text)) {
+      } else if (addressRe.test(text) || hasHumanMentionPill) {
         child.classList.add("rt-human-callout");
       }
     }
   }
 
-  function renderMessageBody(rawText, isHuman, shouldScroll) {
+  function renderMessageBody(rawText, isHuman, shouldScroll, mentions) {
     const container = el("div", "rt-md text-sm text-slate-100 leading-relaxed break-words");
     if (!window.marked || !window.DOMPurify) {
       container.classList.add("whitespace-pre-wrap");
       container.textContent = String(rawText ?? "");
+      renderMentionsInDom(container, mentions);
       return container;
     }
 
@@ -391,6 +459,7 @@
 
     renderMathTokens(container, mathBlocks);
     hydrateMermaidBlocks(container, shouldScroll);
+    renderMentionsInDom(container, mentions);
     if (!isHuman) {
       highlightAgentCallouts(container);
     }
@@ -449,7 +518,9 @@
         );
       }
       if (entry.text) {
-        row.appendChild(el("span", "text-slate-300 break-words", entry.text));
+        const passText = el("span", "text-slate-300 break-words", entry.text);
+        renderMentionsInDom(passText, entry.mentions);
+        row.appendChild(passText);
       }
       if (timeText) row.appendChild(el("span", "ml-auto font-mono text-[11px] text-slate-600", timeText));
       els.transcript.appendChild(row);
@@ -471,7 +542,7 @@
         );
       }
       if (timeText) head.appendChild(el("span", "ml-auto font-mono text-[11px] text-slate-500", timeText));
-      const body = renderMessageBody(entry.text, isHuman, shouldScroll);
+      const body = renderMessageBody(entry.text, isHuman, shouldScroll, entry.mentions);
       card.appendChild(head);
       card.appendChild(body);
       els.transcript.appendChild(card);
@@ -743,15 +814,74 @@
     }
   }
 
+  function mentionCandidates(replaceStart, replaceEnd, query) {
+    const items = [];
+    const roster = (state.status && state.status.roster) || [];
+    roster.forEach((seat, idx) => {
+      const seatNum = idx + 1;
+      items.push({
+        kind: "mention",
+        label: `@${seat.name}`,
+        detail: `seat ${seatNum}${seat.description ? ` — ${seat.description}` : ""}`,
+        insert: `@${seat.name}`,
+        search: `${seat.name} ${seatNum}`.toLowerCase(),
+        replaceStart,
+        replaceEnd,
+      });
+      items.push({
+        kind: "mention",
+        label: `@${seatNum}`,
+        detail: `${seat.name} (seat ${seatNum})`,
+        insert: `@${seatNum}`,
+        search: `${seatNum} ${seat.name}`.toLowerCase(),
+        replaceStart,
+        replaceEnd,
+      });
+    });
+    const human = humanName();
+    items.push({
+      kind: "mention",
+      label: `@${human}`,
+      detail: "human moderator",
+      insert: `@${human}`,
+      search: human.toLowerCase(),
+      replaceStart,
+      replaceEnd,
+    });
+    const q = query.toLowerCase();
+    if (!q) return items;
+    return items.filter(
+      (item) => item.label.slice(1).toLowerCase().startsWith(q) || item.search.includes(q)
+    );
+  }
+
   function updateSlashMenu() {
     const val = els.lineInput.value;
-    const commands = (state.meta && state.meta.commands) || [];
-    if (!val.startsWith("/") || val.includes(" ") || val.includes("\n") || !commands.length) {
-      hideSlashMenu();
-      return;
+    const cursor = els.lineInput.selectionStart ?? val.length;
+    const beforeCursor = val.slice(0, cursor);
+    let matches = [];
+
+    if (val.startsWith("/") && !val.includes(" ") && !val.includes("\n")) {
+      const commands = (state.meta && state.meta.commands) || [];
+      const prefix = val.toLowerCase();
+      matches = commands
+        .filter((c) => c.name.toLowerCase().startsWith(prefix))
+        .map((c) => ({
+          kind: "command",
+          label: c.usage || c.name,
+          detail: c.help || "",
+          insert: Boolean(c.usage && c.usage.includes(" ")) ? `${c.name} ` : c.name,
+        }));
+    } else {
+      const atMatch = /(?:^|[\s([{"'])(@([A-Za-z0-9_-]*))$/.exec(beforeCursor);
+      if (atMatch) {
+        const tokenWithAt = atMatch[1];
+        const query = atMatch[2];
+        const replaceStart = cursor - tokenWithAt.length;
+        matches = mentionCandidates(replaceStart, cursor, query);
+      }
     }
-    const prefix = val.toLowerCase();
-    const matches = commands.filter((c) => c.name.toLowerCase().startsWith(prefix));
+
     if (!matches.length) {
       hideSlashMenu();
       return;
@@ -760,7 +890,7 @@
     if (state.slashIndex >= matches.length) state.slashIndex = 0;
 
     els.slashMenu.replaceChildren();
-    matches.forEach((cmd, idx) => {
+    matches.forEach((item, idx) => {
       const btn = el(
         "button",
         `w-full text-left px-3 py-2 flex items-baseline gap-3 text-xs cursor-pointer ${
@@ -770,11 +900,11 @@
       btn.type = "button";
       btn.setAttribute("role", "option");
       btn.setAttribute("aria-selected", idx === state.slashIndex ? "true" : "false");
-      btn.appendChild(el("span", "font-mono font-semibold text-indigo-300 shrink-0", cmd.usage || cmd.name));
-      btn.appendChild(el("span", "text-slate-400 truncate", cmd.help || ""));
+      btn.appendChild(el("span", "font-mono font-semibold text-indigo-300 shrink-0", item.label));
+      btn.appendChild(el("span", "text-slate-400 truncate", item.detail));
       btn.addEventListener("mousedown", (e) => {
         e.preventDefault();
-        applySlashCompletion(cmd);
+        applySlashCompletion(item);
       });
       els.slashMenu.appendChild(btn);
     });
@@ -787,9 +917,18 @@
     els.slashMenu.classList.add("hidden");
   }
 
-  function applySlashCompletion(cmd) {
-    const needsArg = Boolean(cmd.usage && cmd.usage.includes(" "));
-    els.lineInput.value = needsArg ? `${cmd.name} ` : cmd.name;
+  function applySlashCompletion(item) {
+    if (item.kind === "mention") {
+      const val = els.lineInput.value;
+      const prefix = val.slice(0, item.replaceStart);
+      const suffix = val.slice(item.replaceEnd);
+      const inserted = `${item.insert} `;
+      els.lineInput.value = `${prefix}${inserted}${suffix}`;
+      const caret = prefix.length + inserted.length;
+      els.lineInput.setSelectionRange(caret, caret);
+    } else {
+      els.lineInput.value = item.insert;
+    }
     hideSlashMenu();
     autoResizeComposer();
     els.lineInput.focus();

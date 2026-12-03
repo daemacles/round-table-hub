@@ -289,6 +289,23 @@ async def run_cdp_assertions(
         assert resize["overflow25"] == "auto", resize
         print(f"PASS multi-line composer resize: {resize}")
 
+        mention_menu = await cdp.eval(
+            """(() => {
+              const ta = document.getElementById('line-input');
+              ta.value = 'hi @j';
+              ta.setSelectionRange(5, 5);
+              ta.dispatchEvent(new Event('input'));
+              const menu = document.getElementById('slash-menu');
+              const visible = !menu.classList.contains('hidden');
+              const labels = Array.from(menu.querySelectorAll('button')).map(b => b.firstChild?.textContent);
+              ta.value = '';
+              ta.dispatchEvent(new Event('input'));
+              return {visible, labels};
+            })()"""
+        )
+        assert mention_menu["visible"] and "@jim" in mention_menu["labels"], mention_menu
+        print(f"PASS @-mention autocomplete: {mention_menu}")
+
         if screenshot_path is not None:
             shot = await cdp.call("Page.captureScreenshot", {"format": "png"})
             screenshot_path.parent.mkdir(parents=True, exist_ok=True)
