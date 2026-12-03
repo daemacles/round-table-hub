@@ -35,6 +35,7 @@ and the pull request remain.
 | `human/client.py`, `roundtable-human` | `human_client.py`, `roundtable`; command parsing in `human_commands.py` on the hub | One flat package; the hub owns parsing so every client behaves the same |
 | Acceptance 9 and 10 run with Jim | Run headless by `scripts/live_acceptance.py`; the interactive run with Jim still to do | Both harnesses have a headless print mode |
 | — | A paused session holds `wait_for_turn` like a normal wait | Returning `paused` at once would make paused agents spin, spending a model call per call |
+| All-pass: every seat passes in one round (spec) | A human message, or a goal change, cancels the round's passes; a goal change also cancels done votes | Seats that passed had not seen the new input; found by the Claude and Gemini seats (docs/notes/agent-collaboration.md); kept by Jim, 2 Dec 2026 |
 
 ## Architecture in one paragraph
 
