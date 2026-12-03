@@ -119,6 +119,74 @@
     els.jumpLatestBtn.classList.add("hidden");
   }
 
+  function escapeRegExp(str) {
+    return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  function renderAgentBody(text) {
+    const container = el("div", "text-sm text-slate-100 leading-relaxed space-y-1.5");
+    const lines = String(text ?? "").split("\n");
+    const human = humanName();
+    const escapedHuman = escapeRegExp(human);
+    const askRe = /^\s*(?:\*\*)?Ask:(?:\*\*)?(?:\s|$)/i;
+    const mentionRe = new RegExp(`\\b${escapedHuman}\\b`, "i");
+    const addressRe = new RegExp(`^\\s*(?:\\*\\*)?@?${escapedHuman}[:,]|@${escapedHuman}\\b`, "i");
+
+    let normalBuffer = [];
+    const flushNormal = () => {
+      if (!normalBuffer.length) return;
+      container.appendChild(el("div", "whitespace-pre-wrap break-words", normalBuffer.join("\n")));
+      normalBuffer = [];
+    };
+
+    for (const line of lines) {
+      const isAsk = askRe.test(line);
+      const mentionsHuman = mentionRe.test(line);
+      const addressesHuman = addressRe.test(line);
+      if (isAsk) {
+        flushNormal();
+        const box = el(
+          "div",
+          "flex flex-wrap items-baseline gap-1.5 rounded-md border border-amber-500/40 bg-amber-950/50 px-2.5 py-1.5 text-amber-100 whitespace-pre-wrap break-words"
+        );
+        box.appendChild(
+          el("span", "px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-semibold uppercase tracking-wide shrink-0", "ASK")
+        );
+        if (mentionsHuman) {
+          box.appendChild(
+            el("span", "px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-semibold shrink-0", `for ${human}`)
+          );
+        }
+        box.appendChild(el("span", "min-w-0 flex-1 whitespace-pre-wrap break-words", line));
+        container.appendChild(box);
+      } else if (addressesHuman) {
+        flushNormal();
+        const box = el(
+          "div",
+          "rounded-r-md border-l-2 border-emerald-400 bg-emerald-950/40 pl-2.5 pr-2 py-1 text-emerald-100 whitespace-pre-wrap break-words"
+        );
+        box.textContent = line;
+        container.appendChild(box);
+      } else {
+        normalBuffer.push(line);
+      }
+    }
+    flushNormal();
+    return container;
+  }
+
+  function autoResizeComposer() {
+    const ta = els.lineInput;
+    ta.style.height = "auto";
+    const cs = window.getComputedStyle(ta);
+    const lineH = parseFloat(cs.lineHeight) || 20;
+    const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    const border = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+    const maxH = Math.round(lineH * 20 + pad + border);
+    ta.style.height = `${Math.min(ta.scrollHeight, maxH)}px`;
+    ta.style.overflowY = ta.scrollHeight > maxH ? "auto" : "hidden";
+  }
+
   function appendEntry(entry) {
     if (state.seenSeqs.has(entry.seq)) return;
     state.seenSeqs.add(entry.seq);
@@ -181,7 +249,9 @@
         );
       }
       if (timeText) head.appendChild(el("span", "ml-auto font-mono text-[11px] text-slate-500", timeText));
-      const body = el("div", "text-sm text-slate-100 whitespace-pre-wrap break-words leading-relaxed", entry.text);
+      const body = isHuman
+        ? el("div", "text-sm text-slate-100 whitespace-pre-wrap break-words leading-relaxed", entry.text)
+        : renderAgentBody(entry.text);
       card.appendChild(head);
       card.appendChild(body);
       els.transcript.appendChild(card);
@@ -456,7 +526,7 @@
   function updateSlashMenu() {
     const val = els.lineInput.value;
     const commands = (state.meta && state.meta.commands) || [];
-    if (!val.startsWith("/") || val.includes(" ") || !commands.length) {
+    if (!val.startsWith("/") || val.includes(" ") || val.includes("\n") || !commands.length) {
       hideSlashMenu();
       return;
     }
@@ -501,6 +571,7 @@
     const needsArg = Boolean(cmd.usage && cmd.usage.includes(" "));
     els.lineInput.value = needsArg ? `${cmd.name} ` : cmd.name;
     hideSlashMenu();
+    autoResizeComposer();
     els.lineInput.focus();
   }
 
@@ -549,7 +620,10 @@
       els.toggleSettingsBtn.setAttribute("aria-expanded", hidden ? "false" : "true");
     });
 
-    els.lineInput.addEventListener("input", updateSlashMenu);
+    els.lineInput.addEventListener("input", () => {
+      autoResizeComposer();
+      updateSlashMenu();
+    });
 
     els.lineInput.addEventListener("keydown", (e) => {
       if (!els.slashMenu.classList.contains("hidden") && state.slashMatches.length) {
@@ -575,11 +649,18 @@
           hideSlashMenu();
           return;
         }
-      } else {
+      }
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        els.composerForm.requestSubmit();
+        return;
+      }
+      if (!els.lineInput.value.includes("\n")) {
         if (e.key === "ArrowUp" && state.history.length) {
           e.preventDefault();
           if (state.historyIndex < state.history.length - 1) state.historyIndex += 1;
           els.lineInput.value = state.history[state.history.length - 1 - state.historyIndex];
+          autoResizeComposer();
           return;
         }
         if (e.key === "ArrowDown") {
@@ -591,6 +672,7 @@
             state.historyIndex = -1;
             els.lineInput.value = "";
           }
+          autoResizeComposer();
         }
       }
     });
@@ -603,6 +685,7 @@
       if (state.history.length > 50) state.history.shift();
       state.historyIndex = -1;
       els.lineInput.value = "";
+      autoResizeComposer();
       hideSlashMenu();
       await sendLine(line);
     });
@@ -633,6 +716,7 @@
 
   async function init() {
     bindEvents();
+    autoResizeComposer();
     await Promise.all([loadMeta(), refreshStatus()]);
     followLoop();
   }
