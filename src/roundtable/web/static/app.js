@@ -68,6 +68,10 @@
     endConfirmBox: document.getElementById("end-confirm-box"),
     btnEndCancel: document.getElementById("btn-end-cancel"),
     btnEndConfirm: document.getElementById("btn-end-confirm"),
+    btnRestart: document.getElementById("btn-restart"),
+    restartConfirmBox: document.getElementById("restart-confirm-box"),
+    btnRestartCancel: document.getElementById("btn-restart-cancel"),
+    btnRestartConfirm: document.getElementById("btn-restart-confirm"),
     limitsList: document.getElementById("limits-list"),
   };
 
@@ -100,6 +104,12 @@
 
   function setConnected(ok) {
     state.connected = ok;
+    if (els.btnRestart) {
+      els.btnRestart.disabled = !ok;
+      if (!ok && els.restartConfirmBox) {
+        els.restartConfirmBox.classList.add("hidden");
+      }
+    }
     if (ok) {
       els.connDot.className = "inline-block h-2.5 w-2.5 rounded-full bg-emerald-400 shrink-0";
       els.connDot.title = "Connected";
@@ -617,6 +627,7 @@
     els.btnSkip.disabled = !s.holder || isEnded;
     els.btnEnd.disabled = isEnded;
     if (isEnded) els.endConfirmBox.classList.add("hidden");
+    els.btnRestart.disabled = !state.connected;
 
     renderRoster(s);
     syncLimits(s.limits || {});
@@ -800,6 +811,7 @@
   async function sendLine(line) {
     const trimmed = line.trim();
     if (!trimmed) return;
+    const isRestart = trimmed.toLowerCase() === "/restart" || trimmed.toLowerCase().startsWith("/restart ");
     try {
       const resp = await fetch("/human/line", {
         method: "POST",
@@ -808,9 +820,15 @@
       });
       const data = await resp.json();
       showReply(Boolean(data.ok), data.text || "", trimmed.startsWith("/") ? trimmed.split(" ")[0] : "msg");
-      await refreshStatus();
+      if (!isRestart || !data.ok) {
+        await refreshStatus();
+      }
     } catch (err) {
-      showReply(false, `could not reach hub: ${err.message || err}`);
+      if (isRestart) {
+        showReply(true, "Restart requested; reconnecting...", "/restart");
+      } else {
+        showReply(false, `could not reach hub: ${err.message || err}`);
+      }
     }
   }
 
@@ -947,18 +965,35 @@
   }
 
   async function followLoop() {
+    let hadDisconnect = false;
     while (true) {
       try {
         const resp = await fetch(`/human/events?since_seq=${state.lastSeq}`);
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const data = await resp.json();
         setConnected(true);
+        if (hadDisconnect) {
+          hadDisconnect = false;
+          await loadMeta();
+        }
+        if (
+          data.status &&
+          typeof data.status.last_seq === "number" &&
+          data.status.last_seq < state.lastSeq
+        ) {
+          state.lastSeq = 0;
+          state.seenSeqs.clear();
+          els.transcript.replaceChildren();
+          renderStatus(data.status);
+          continue;
+        }
         if (data.status) renderStatus(data.status);
         for (const entry of data.entries || []) {
           appendEntry(entry);
         }
         document.documentElement.dataset.rtReady = "true";
       } catch (_err) {
+        hadDisconnect = true;
         setConnected(false);
         await new Promise((resolve) => setTimeout(resolve, 2000));
       }
@@ -1063,6 +1098,7 @@
     els.btnResume.addEventListener("click", () => sendLine("/resume"));
     els.btnSkip.addEventListener("click", () => sendLine("/skip"));
     els.btnEnd.addEventListener("click", () => {
+      els.restartConfirmBox.classList.add("hidden");
       els.endConfirmBox.classList.remove("hidden");
     });
     els.btnEndCancel.addEventListener("click", () => {
@@ -1071,6 +1107,17 @@
     els.btnEndConfirm.addEventListener("click", async () => {
       els.endConfirmBox.classList.add("hidden");
       await sendLine("/end");
+    });
+    els.btnRestart.addEventListener("click", () => {
+      els.endConfirmBox.classList.add("hidden");
+      els.restartConfirmBox.classList.remove("hidden");
+    });
+    els.btnRestartCancel.addEventListener("click", () => {
+      els.restartConfirmBox.classList.add("hidden");
+    });
+    els.btnRestartConfirm.addEventListener("click", async () => {
+      els.restartConfirmBox.classList.add("hidden");
+      await sendLine("/restart");
     });
   }
 
