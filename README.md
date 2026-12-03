@@ -30,6 +30,11 @@ Human client commands: `/start <goal>`, `/pause`, `/resume`, `/skip`, `/goal <te
 `/set <name> <value>`, `/get [name]`, `/end`. Any other line is a message, delivered at the next
 turn boundary.
 
+The hub also serves a browser client at http://127.0.0.1:8765/ui/, with the transcript, the same
+input line and commands, and a settings panel for the limits. It follows the same session as the
+terminal client, and both can be open at once; `--no-web` turns it off. See
+[docs/setup/web-ui.md](docs/setup/web-ui.md) and [docs/WEB_UI.md](docs/WEB_UI.md).
+
 `uv run roundtable-hub --help` lists every option. Transcripts go to `transcripts/`, one JSON
 Lines file per session. Restarting with `--transcript <file>` reopens that session, paused.
 
@@ -46,7 +51,7 @@ Lines file per session. Restarting with `--transcript <file>` reopens that sessi
 ## Development
 
 ```sh
-uv run pytest                          # 63 tests, about 40 s; no models needed
+uv run pytest                          # 76 tests, about 45 s; no models needed
 uv run ruff check --select D .         # documentation lint gate
 uv run python scripts/live_acceptance.py wait|live   # acceptance 9 and 10 with real harnesses
 ```
