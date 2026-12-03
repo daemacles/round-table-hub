@@ -31,6 +31,9 @@
     slashMatches: [],
     slashIndex: 0,
     limitsRendered: false,
+    mermaidPromise: null,
+    mermaidCounter: 0,
+    mermaidPending: 0,
   };
 
   const els = {
@@ -119,6 +122,293 @@
     els.jumpLatestBtn.classList.add("hidden");
   }
 
+  function escapeRegExp(str) {
+    return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  function extractMathAndIsolateAsk(rawText, isHuman) {
+    const mathBlocks = [];
+    const lines = String(rawText ?? "").split("\n");
+    const chunks = [];
+    let nonFence = [];
+    let fenceBuf = [];
+    let inFence = false;
+    let fenceChar = "";
+    let fenceLen = 0;
+
+    const flushNonFence = () => {
+      if (!nonFence.length) return;
+      let text = nonFence.join("\n");
+      nonFence = [];
+
+      // Single-pass scan skips inline code spans so `$x$` inside backticks stays literal.
+      text = text.replace(
+        /(`+)([^`\n]+?)\1|\$\$([\s\S]+?)\$\$|(?<!\\)\$(?!\s)([^$\n]+?)(?<!\s)\$/g,
+        (match, tick, _code, displayTex, inlineTex) => {
+          if (tick) return match;
+          const idx = mathBlocks.length;
+          if (displayTex !== undefined) {
+            mathBlocks.push({ display: true, tex: displayTex.trim() });
+          } else {
+            mathBlocks.push({ display: false, tex: inlineTex.trim() });
+          }
+          return `RTKMATH${idx}END`;
+        }
+      );
+
+      if (!isHuman) {
+        text = text.replace(
+          /^[ \t]*((?:\*\*)?Ask:(?:\*\*)?(?:[ \t].*)?)$/gim,
+          "\n\n$1\n\n"
+        );
+      }
+      chunks.push(text);
+    };
+
+    for (const line of lines) {
+      if (!inFence) {
+        const open = /^[ \t]*(`{3,}|~{3,})/.exec(line);
+        if (open) {
+          flushNonFence();
+          inFence = true;
+          fenceChar = open[1][0];
+          fenceLen = open[1].length;
+          fenceBuf = [line];
+        } else {
+          nonFence.push(line);
+        }
+      } else {
+        fenceBuf.push(line);
+        const closeRe = new RegExp(`^[ \\t]*${fenceChar}{${fenceLen},}[ \\t]*$`);
+        if (closeRe.test(line)) {
+          chunks.push(fenceBuf.join("\n"));
+          fenceBuf = [];
+          inFence = false;
+        }
+      }
+    }
+    flushNonFence();
+    if (fenceBuf.length) chunks.push(fenceBuf.join("\n"));
+    return { prepared: chunks.join("\n"), mathBlocks };
+  }
+
+  function renderMathTokens(container, mathBlocks) {
+    if (!mathBlocks.length) return;
+    const tokenRe = /RTKMATH(\d+)END/g;
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    const targets = [];
+    let node = walker.nextNode();
+    while (node) {
+      const parentTag = node.parentElement ? node.parentElement.tagName : "";
+      if (parentTag !== "CODE" && parentTag !== "PRE" && /RTKMATH\d+END/.test(node.nodeValue)) {
+        targets.push(node);
+      }
+      node = walker.nextNode();
+    }
+
+    for (const textNode of targets) {
+      const value = textNode.nodeValue;
+      const frag = document.createDocumentFragment();
+      let lastIdx = 0;
+      tokenRe.lastIndex = 0;
+      let match = tokenRe.exec(value);
+      while (match) {
+        if (match.index > lastIdx) {
+          frag.appendChild(document.createTextNode(value.slice(lastIdx, match.index)));
+        }
+        const item = mathBlocks[Number(match[1])];
+        if (item) {
+          const span = document.createElement("span");
+          if (item.display) span.className = "rt-math-display";
+          if (window.katex && typeof window.katex.render === "function") {
+            window.katex.render(item.tex, span, {
+              displayMode: item.display,
+              throwOnError: false,
+              strict: false,
+              trust: false,
+            });
+          } else {
+            span.textContent = item.display ? `$$${item.tex}$$` : `$${item.tex}$`;
+          }
+          frag.appendChild(span);
+        }
+        lastIdx = match.index + match[0].length;
+        match = tokenRe.exec(value);
+      }
+      if (lastIdx < value.length) {
+        frag.appendChild(document.createTextNode(value.slice(lastIdx)));
+      }
+      textNode.parentNode.replaceChild(frag, textNode);
+    }
+  }
+
+  function loadMermaid() {
+    if (window.mermaid) return Promise.resolve(window.mermaid);
+    if (state.mermaidPromise) return state.mermaidPromise;
+    state.mermaidPromise = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = `${uiBase}static/vendor/mermaid.min.js`;
+      script.async = true;
+      script.onload = () => {
+        if (!window.mermaid) {
+          reject(new Error("mermaid did not initialize"));
+          return;
+        }
+        window.mermaid.initialize({
+          startOnLoad: false,
+          theme: "dark",
+          securityLevel: "strict",
+        });
+        resolve(window.mermaid);
+      };
+      script.onerror = () => reject(new Error("failed to load mermaid.min.js"));
+      document.head.appendChild(script);
+    });
+    return state.mermaidPromise;
+  }
+
+  function hydrateMermaidBlocks(container, shouldScroll) {
+    const codeNodes = container.querySelectorAll("pre > code.language-mermaid");
+    if (!codeNodes.length) return;
+
+    const jobs = [];
+    for (const codeEl of codeNodes) {
+      const pre = codeEl.parentElement;
+      const source = codeEl.textContent || "";
+      const box = el("div", "rt-mermaid-box");
+      const fallback = document.createElement("pre");
+      const fallbackCode = document.createElement("code");
+      fallbackCode.textContent = source;
+      fallback.appendChild(fallbackCode);
+      box.appendChild(fallback);
+      pre.replaceWith(box);
+      jobs.push({ box, source });
+    }
+
+    state.mermaidPending += jobs.length;
+    document.documentElement.dataset.rtMermaidPending = String(state.mermaidPending);
+
+    loadMermaid()
+      .then(async (mermaid) => {
+        for (const job of jobs) {
+          const id = `rt-mermaid-${++state.mermaidCounter}`;
+          try {
+            const rendered = await mermaid.render(id, job.source);
+            const safeSvg = window.DOMPurify
+              ? window.DOMPurify.sanitize(rendered.svg, {
+                  USE_PROFILES: { svg: true, svgFilters: true, html: true },
+                  ADD_TAGS: ["foreignObject"],
+                  HTML_INTEGRATION_POINTS: { foreignobject: true },
+                  FORBID_TAGS: ["script", "iframe", "object", "embed"],
+                })
+              : rendered.svg;
+            job.box.innerHTML = safeSvg;
+          } catch (err) {
+            job.box.appendChild(
+              el("p", "mt-1.5 text-[11px] text-rose-400", `Mermaid render error: ${err.message || err}`)
+            );
+          } finally {
+            state.mermaidPending = Math.max(0, state.mermaidPending - 1);
+            document.documentElement.dataset.rtMermaidPending = String(state.mermaidPending);
+          }
+        }
+        if (shouldScroll) scrollToBottom();
+      })
+      .catch(() => {
+        state.mermaidPending = Math.max(0, state.mermaidPending - jobs.length);
+        document.documentElement.dataset.rtMermaidPending = String(state.mermaidPending);
+      });
+  }
+
+  function highlightAgentCallouts(container) {
+    const human = humanName();
+    const escapedHuman = escapeRegExp(human);
+    const askRe = /^\s*Ask:(?:\s|$)/i;
+    const mentionRe = new RegExp(`\\b${escapedHuman}\\b`, "i");
+    const addressRe = new RegExp(`^\\s*@?${escapedHuman}[:,]|@${escapedHuman}\\b`, "i");
+
+    for (const child of Array.from(container.children)) {
+      if (child.tagName !== "P") continue;
+      const text = child.textContent || "";
+      if (askRe.test(text)) {
+        child.classList.add("rt-ask-callout");
+        const badges = el("span", "inline-flex items-center gap-1 mr-1.5 align-baseline");
+        badges.appendChild(
+          el(
+            "span",
+            "px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-semibold uppercase tracking-wide",
+            "ASK"
+          )
+        );
+        if (mentionRe.test(text)) {
+          badges.appendChild(
+            el(
+              "span",
+              "px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-semibold",
+              `for ${human}`
+            )
+          );
+        }
+        child.insertBefore(badges, child.firstChild);
+      } else if (addressRe.test(text)) {
+        child.classList.add("rt-human-callout");
+      }
+    }
+  }
+
+  function renderMessageBody(rawText, isHuman, shouldScroll) {
+    const container = el("div", "rt-md text-sm text-slate-100 leading-relaxed break-words");
+    if (!window.marked || !window.DOMPurify) {
+      container.classList.add("whitespace-pre-wrap");
+      container.textContent = String(rawText ?? "");
+      return container;
+    }
+
+    const { prepared, mathBlocks } = extractMathAndIsolateAsk(rawText, isHuman);
+    const rawHtml = window.marked.parse(prepared, { gfm: true, breaks: true });
+    const cleanHtml = window.DOMPurify.sanitize(rawHtml, {
+      USE_PROFILES: { html: true },
+      FORBID_TAGS: ["style", "iframe", "object", "embed", "form"],
+      FORBID_ATTR: ["style"],
+    });
+    container.innerHTML = cleanHtml;
+
+    for (const anchor of container.querySelectorAll("a")) {
+      const href = anchor.getAttribute("href");
+      if (!href) continue;
+      try {
+        const parsed = new URL(href, window.location.href);
+        if (parsed.protocol === "http:" || parsed.protocol === "https:" || parsed.protocol === "mailto:") {
+          anchor.setAttribute("target", "_blank");
+          anchor.setAttribute("rel", "noopener noreferrer");
+        } else {
+          anchor.removeAttribute("href");
+        }
+      } catch (_err) {
+        anchor.removeAttribute("href");
+      }
+    }
+
+    renderMathTokens(container, mathBlocks);
+    hydrateMermaidBlocks(container, shouldScroll);
+    if (!isHuman) {
+      highlightAgentCallouts(container);
+    }
+    return container;
+  }
+
+  function autoResizeComposer() {
+    const ta = els.lineInput;
+    ta.style.height = "auto";
+    const cs = window.getComputedStyle(ta);
+    const lineH = parseFloat(cs.lineHeight) || 20;
+    const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    const border = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+    const maxH = Math.round(lineH * 20 + pad + border);
+    ta.style.height = `${Math.min(ta.scrollHeight, maxH)}px`;
+    ta.style.overflowY = ta.scrollHeight > maxH ? "auto" : "hidden";
+  }
+
   function appendEntry(entry) {
     if (state.seenSeqs.has(entry.seq)) return;
     state.seenSeqs.add(entry.seq);
@@ -181,7 +471,7 @@
         );
       }
       if (timeText) head.appendChild(el("span", "ml-auto font-mono text-[11px] text-slate-500", timeText));
-      const body = el("div", "text-sm text-slate-100 whitespace-pre-wrap break-words leading-relaxed", entry.text);
+      const body = renderMessageBody(entry.text, isHuman, shouldScroll);
       card.appendChild(head);
       card.appendChild(body);
       els.transcript.appendChild(card);
@@ -456,7 +746,7 @@
   function updateSlashMenu() {
     const val = els.lineInput.value;
     const commands = (state.meta && state.meta.commands) || [];
-    if (!val.startsWith("/") || val.includes(" ") || !commands.length) {
+    if (!val.startsWith("/") || val.includes(" ") || val.includes("\n") || !commands.length) {
       hideSlashMenu();
       return;
     }
@@ -501,6 +791,7 @@
     const needsArg = Boolean(cmd.usage && cmd.usage.includes(" "));
     els.lineInput.value = needsArg ? `${cmd.name} ` : cmd.name;
     hideSlashMenu();
+    autoResizeComposer();
     els.lineInput.focus();
   }
 
@@ -527,6 +818,7 @@
         for (const entry of data.entries || []) {
           appendEntry(entry);
         }
+        document.documentElement.dataset.rtReady = "true";
       } catch (_err) {
         setConnected(false);
         await new Promise((resolve) => setTimeout(resolve, 2000));
@@ -549,7 +841,10 @@
       els.toggleSettingsBtn.setAttribute("aria-expanded", hidden ? "false" : "true");
     });
 
-    els.lineInput.addEventListener("input", updateSlashMenu);
+    els.lineInput.addEventListener("input", () => {
+      autoResizeComposer();
+      updateSlashMenu();
+    });
 
     els.lineInput.addEventListener("keydown", (e) => {
       if (!els.slashMenu.classList.contains("hidden") && state.slashMatches.length) {
@@ -575,11 +870,18 @@
           hideSlashMenu();
           return;
         }
-      } else {
+      }
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        els.composerForm.requestSubmit();
+        return;
+      }
+      if (!els.lineInput.value.includes("\n")) {
         if (e.key === "ArrowUp" && state.history.length) {
           e.preventDefault();
           if (state.historyIndex < state.history.length - 1) state.historyIndex += 1;
           els.lineInput.value = state.history[state.history.length - 1 - state.historyIndex];
+          autoResizeComposer();
           return;
         }
         if (e.key === "ArrowDown") {
@@ -591,6 +893,7 @@
             state.historyIndex = -1;
             els.lineInput.value = "";
           }
+          autoResizeComposer();
         }
       }
     });
@@ -603,6 +906,7 @@
       if (state.history.length > 50) state.history.shift();
       state.historyIndex = -1;
       els.lineInput.value = "";
+      autoResizeComposer();
       hideSlashMenu();
       await sendLine(line);
     });
@@ -632,7 +936,9 @@
   }
 
   async function init() {
+    document.documentElement.dataset.rtMermaidPending = "0";
     bindEvents();
+    autoResizeComposer();
     await Promise.all([loadMeta(), refreshStatus()]);
     followLoop();
   }

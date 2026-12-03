@@ -111,3 +111,11 @@ async def test_client_follows_and_formats_entries(
 def test_toolbar_reports_unreachable_hub(tmp_path: Path) -> None:
     client = human_client.Client("http://127.0.0.1:9")
     assert "unreachable" in client.toolbar().value
+
+
+def test_command_argument_may_start_on_the_next_line() -> None:
+    # The web client's input box is multi-line, so the goal can follow the command on a new line.
+    engine = engine_with_two()
+    reply = handle_line(engine, "/start\nfirst line\nsecond line")
+    assert reply.ok, reply.text
+    assert engine.status().goal == "first line\nsecond line"
