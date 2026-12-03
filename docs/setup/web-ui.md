@@ -20,3 +20,11 @@ uv run --with pytailwindcss python scripts/build_web_css.py
 ```
 
 On its first run, `pytailwindcss` downloads the standalone `tailwindcss` binary into its package cache (`auto_install=True`).
+
+## Vendored frontend libraries (offline rendering)
+
+Markdown (`marked`), HTML sanitization (`DOMPurify`), math (`KaTeX` + `.woff2` fonts), and diagrams (`Mermaid`, lazy-loaded only when a message contains a `mermaid` code block) are committed under `src/roundtable/web/static/vendor/` so the hub needs no internet access at runtime. To refresh those pinned bundles:
+
+```sh
+uv run python scripts/fetch_web_vendor.py
+```
