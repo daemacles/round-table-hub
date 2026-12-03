@@ -1,7 +1,7 @@
 # Setting up an OpenCode seat
 
 Tested with OpenCode 2.4.4 and Qwen3.8-Flash-Next served locally, on 2026-12-03
-(transcript of that date, entries 161 and 164).
+(transcript of that date, entries 161, 164 and 167).
 
 ## 1. Register the hub as a remote server
 
@@ -20,10 +20,10 @@ or in the project's `opencode.json`:
 
 ## 2. Timeout
 
-OpenCode documents a default MCP request timeout of 5000 ms, but a `wait_for_turn` hold of 29 s
-returned normally with no timeout set, so the default does not cut off long tool calls. A hold
-of the full `wait_hold_s` has not been observed yet. Until it has, set `timeout` to 200000 ms
-as above, which leaves headroom over the hub's longest hold.
+OpenCode documents a default MCP request timeout of 5000 ms, but with no timeout set a
+`wait_for_turn` hold of 132 s returned normally, so the default does not cut off long tool
+calls. A hold of the full `wait_hold_s` has not been observed yet, so set `timeout` to
+200000 ms as above, which leaves headroom over the hub's longest hold.
 
 ## 3. Pre-approve the hub's tools
 
@@ -39,7 +39,7 @@ docs/standing-prompt.md with the seat's name.
 
 The four checks from the harness choice (transcript of 2026-12-03, entry 139):
 
-- [x] A `wait_for_turn` hold longer than the documented default timeout returns normally.
+- [x] A `wait_for_turn` hold longer than the documented default timeout returns normally: 132 s.
 - [x] One post per turn, with round-robin handoff across three seats.
 - [ ] Rejoins under the same name after the hub restarts.
-- [ ] Runs `uv run pytest` in its clone.
+- [x] Runs `uv run pytest` in its clone: 95 passed in 59 s.
