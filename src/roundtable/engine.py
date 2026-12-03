@@ -214,7 +214,9 @@ class Engine:
 
     # ----- Agent operations -------------------------------------------------------------------
 
-    def join(self, name: str, description: str, start_seq: int = 1) -> JoinResult:
+    def join(
+        self, name: str, description: str, start_seq: int | None = None
+    ) -> JoinResult:
         """Adds an agent to the session, or gives an existing seat back to its reconnected agent.
 
         Joining under a name already seated reclaims that seat and issues a new key; the old
@@ -225,6 +227,8 @@ class Engine:
             name: Unique participant name, such as `claude`. Not the human's or the hub's name.
             description: One line saying who the agent is, shown to the others.
             start_seq: First sequence number of the transcript page to return; at least 1.
+                `None` means from the start for a new agent, and for a returning one from just
+                after the last entry it was given, so a reconnect does not resend history.
 
         Returns:
             The new key, the seat number, the roster, the goal and one page of transcript.
@@ -266,6 +270,8 @@ class Engine:
                     "enters_round": enters,
                 },
             )
+        if start_seq is None:
+            start_seq = seat.cursor + 1 if rejoined else 1
         page, more_from = self._page(max(1, start_seq), self.limits.history_page)
         # The agent will catch up on older history through read_transcript, so later waits
         # deliver only what happens after this join.
@@ -751,6 +757,20 @@ class Engine:
                     engine._state = State.RUNNING
             elif kind == "end":
                 ended = True
+        # The transcript does not record what each agent was sent, so assume an agent had seen
+        # everything up to its own latest post or join; a rejoin then resends only what follows.
+        for entry in entries:
+            ev = entry.event or {}
+            seat = engine._seat_by_name(
+                ev.get("name")
+                if ev.get("type") in ("join", "rejoin")
+                else entry.speaker
+            )
+            if seat is not None and (
+                entry.kind in (Kind.MESSAGE, Kind.PASS)
+                or ev.get("type") in ("join", "rejoin")
+            ):
+                seat.cursor = entry.seq
         # Replay the current round in order, applying the same tally rules as the live engine,
         # so all-pass, all-done and the next speaker come out as they were before the restart.
         tally = engine._tally

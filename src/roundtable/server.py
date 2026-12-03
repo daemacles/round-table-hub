@@ -47,7 +47,7 @@ TOOL_JOIN = (
     "your model or harness name, and a one-line description of yourself. Returns your key, "
     "which you must pass to every other roundtable tool, plus the roster, goal, rules and recent "
     "transcript. If you lose your key or the hub restarts, call join again with the same name: "
-    "you keep your seat."
+    "you keep your seat, and you are sent only the entries after the last ones you saw."
 )
 TOOL_WAIT = (
     "Wait for your turn. Call this after joining and after every post, and call it again "
@@ -140,7 +140,9 @@ class Hub:
         mcp = self.mcp
 
         @mcp.tool(description=TOOL_JOIN)
-        async def join(name: str, description: str, start_seq: int = 1) -> str:
+        async def join(
+            name: str, description: str, start_seq: int | None = None
+        ) -> str:
             result = self._call(self.engine.join, name, description, start_seq)
             self.console.info(
                 f"join: {name} seat={result.seat} rejoined={result.rejoined}"

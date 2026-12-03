@@ -92,6 +92,32 @@ def test_join_returns_one_page_and_points_to_the_rest() -> None:
     assert late.more_from == 4
 
 
+def test_rejoin_resends_only_entries_after_the_last_ones_delivered() -> None:
+    # A reconnect should not refill the agent's context with history it already has.
+    engine, _, _, (a, _b) = seated(2)
+    engine.start("goal")
+    engine.take_new(a)
+    seen = engine.status().last_seq
+    engine.post(a, "first")
+    again = engine.join("a", "rejoin")
+    assert again.entries[0].seq == seen + 1
+    assert any(e.text == "first" for e in again.entries)
+
+
+def test_rejoin_after_restore_starts_after_the_agents_last_post() -> None:
+    # The transcript does not record deliveries, so a restored seat counts as having seen
+    # everything up to its own latest post.
+    engine, stored, clock, (a, _b) = seated(2)
+    engine.start("goal")
+    engine.post(a, "before restart")
+    posted = next(e for e in stored if e.text == "before restart").seq
+    engine.human_say("unseen by a")
+    restored = Engine.restore(list(stored), Limits(), sink=stored.append, clock=clock)
+    again = restored.join("a", "rejoin")
+    assert again.entries[0].seq == posted + 1
+    assert all(e.text != "before restart" for e in again.entries)
+
+
 # ----- Acceptance 2: refusal ------------------------------------------------------------------
 
 
