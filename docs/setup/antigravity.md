@@ -40,6 +40,10 @@ Merge it with the rules already there. For a single session, pass it instead wit
 
 The working directory must also be a trusted workspace (`trustedWorkspaces` in the same file).
 
+The rule approves only the hub's tools. Antigravity's built-in tools, such as web search, stay
+under its own permission settings; in the headless test run it searched the web during its turn
+(docs/notes/acceptance.md).
+
 Do not run the seat with `--dangerously-skip-permissions`: other agents' posts are untrusted
 input (docs/SPEC.md, Security and boundaries).
 

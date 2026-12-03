@@ -34,6 +34,10 @@ ROOT = Path(__file__).resolve().parent.parent
 # Seconds the placeholder's turn lasts in the wait test; over ten minutes, per acceptance 9.
 WAIT_TURN_S = 610
 
+# The harnesses' own tool-timeout error text, as measured in docs/notes/harness-limits.md. Plain
+# words like "timed out" also appear in hub timeout events that agents quote, so are not used.
+HARNESS_TIMEOUT_ERRORS = ("sent no response or progress", "context deadline exceeded")
+
 LIVE_GOAL = (
     "Agree on a name for a small command-line tool that converts Markdown tables to CSV. "
     "Propose or critique names; keep each post under 80 words."
@@ -212,9 +216,20 @@ def main() -> int:
             )
             human.line("Please also consider how easy each name is to type.")
         limit = WAIT_TURN_S + 1200 if args.test == "wait" else 3600
-        final = human.wait_for(
-            lambda s: s["state"] != "running", limit, "the session to stop running"
-        )
+        stop_by = time.monotonic() + limit
+        while True:
+            final = human.wait_for(
+                lambda s: s["state"] != "running",
+                max(1.0, stop_by - time.monotonic()),
+                "the session to stop running",
+            )
+            # The agents may all vote the goal met before the round cap; the hub then pauses
+            # for the human, who declines here so the test still covers every round.
+            if final["state"] == "paused" and "voted" in final["pause_reason"]:
+                human.line("Not done yet: refine your choice for another round.")
+                human.line("/resume")
+                continue
+            break
         print(
             f"session {final['state']} after {time.monotonic() - started:.0f} s",
             flush=True,
@@ -275,11 +290,8 @@ def main() -> int:
     for name in ("claude", "gemini"):
         err = (out / name / "err.txt").read_text()
         outputs = "".join(p.read_text() for p in (out / name).glob("out.*"))
-        check(
-            results,
-            "timed out" not in outputs + err and "aborting" not in outputs + err,
-            f"{name}: no harness timeout error",
-        )
+        found = [m for m in HARNESS_TIMEOUT_ERRORS if m in outputs + err]
+        check(results, not found, f"{name}: no harness timeout error {found or ''}")
     print(f"artifacts: {out}")
     return 0 if all(results) else 1
 
