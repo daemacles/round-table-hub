@@ -18,7 +18,7 @@ import sys
 import time
 from pathlib import Path
 
-from roundtable import transcript
+from roundtable import logfile, transcript
 from roundtable.console import Console
 from roundtable.engine import Engine, Refusal
 from roundtable.limits import DEFAULTS, LIMIT_INFO, LimitError, Limits
@@ -56,6 +56,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="reopen the newest session in --transcript-dir if it has not ended; "
         "otherwise start a new one",
+    )
+    parser.add_argument(
+        "--log-file",
+        help="copy everything the hub prints to this file, or 'off' "
+        "(default hub.log in --transcript-dir)",
     )
     parser.add_argument(
         "--no-web",
@@ -102,12 +107,24 @@ def main(argv: list[str] | None = None) -> int:
     }
     limits = Limits()
     console = Console(lambda: limits.verbose)
-
     if not port_free(args.port):
         console.warn(
             f"error: port {args.port} on 127.0.0.1 is already in use; choose another with --port"
         )
         return EXIT_CANNOT_START
+
+    # After the port check, which must write nothing (docs/SPEC.md, Hub functionality).
+    log_path = None
+    if args.log_file != "off":
+        log_path = (
+            Path(args.log_file) if args.log_file else args.transcript_dir / "hub.log"
+        )
+        try:
+            logfile.install(log_path)
+        except OSError as exc:
+            console.warn(f"warning: cannot write the log file {log_path}: {exc}")
+            log_path = None
+
 
     try:
         if args.resume_latest and not args.transcript:
@@ -158,6 +175,8 @@ def main(argv: list[str] | None = None) -> int:
     if not args.no_web:
         console.info(f"web client: http://127.0.0.1:{args.port}{MOUNT_PATH}/")
     console.info(f"transcript: {path.resolve()}")
+    if log_path:
+        console.info(f"log file: {log_path.resolve()}")
     hub = Hub(engine, console, args.port, web=not args.no_web)
     try:
         asyncio.run(hub.serve())

@@ -42,6 +42,11 @@ HUMAN_HOLD_S = 25.0
 # must stay well below that stretch.
 PROGRESS_INTERVAL_S = 30.0
 
+# Longest time a stop waits for released wait_for_turn calls to send their answers before it
+# ends the agents' MCP sessions, in seconds. Kept well inside the web server's own
+# graceful-shutdown limit, which this wait runs ahead of.
+STOP_REPLY_GRACE_S = 2.0
+
 TOOL_JOIN = (
     "Join the round-table discussion. Call this once, first. Give a short unique name, such as "
     "your model or harness name, and a one-line description of yourself. Returns your key, "
@@ -96,6 +101,8 @@ class Hub:
         """
         self.web = web
         self.restart_requested = False
+        # Agent wait_for_turn calls still running; stopping lets them answer before closing.
+        self._open_waits = 0
         self._server: uvicorn.Server | None = None
         self.engine = engine
         self.console = console
@@ -153,7 +160,11 @@ class Hub:
 
         @mcp.tool(description=TOOL_WAIT)
         async def wait_for_turn(key: str, ctx: Context) -> str:
-            return await self._wait_for_turn(key, ctx)
+            self._open_waits += 1
+            try:
+                return await self._wait_for_turn(key, ctx)
+            finally:
+                self._open_waits -= 1
 
         @mcp.tool(description=TOOL_POST)
         async def post(
@@ -389,6 +400,12 @@ class Hub:
         only after the web server has finished waiting for open connections, so without this the
         wait times out and the streams are cancelled with tracebacks.
         """
+        # Let the waits just released send their "hub stopping" answers first; ending a
+        # session cuts off any reply still on its way, and the library logs the cut.
+        deadline = time.monotonic() + STOP_REPLY_GRACE_S
+        while self._open_waits and time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.2)
         manager = self.mcp.session_manager
         # The library offers no public way to end its sessions early; this is its own table.
         for transport in list(getattr(manager, "_server_instances", {}).values()):

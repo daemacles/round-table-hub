@@ -2,9 +2,11 @@
 
 Invariants: an interrupt with an agent's MCP stream open still exits quickly and writes no error
 to the console; and `/restart` brings the same process back on the same port with the same
-session, paused.
+session, paused,
+answering any agent that was waiting and recording the restart in the hub's log file.
 """
 
+import asyncio
 import json
 import threading
 import time
@@ -13,6 +15,8 @@ from pathlib import Path
 
 import httpx
 from conftest import start_hub, stop_hub
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
 
 
 def open_mcp_stream(base: str) -> threading.Thread:
@@ -90,5 +94,46 @@ def test_restart_command_reopens_the_session_in_the_same_process(
         assert any("reopened" in t for t in texts), json.dumps(texts)
         assert hub.proc.poll() is None
         assert len(list(hub.transcript_dir.glob("*.jsonl"))) == 1
+    finally:
+        stop_hub(hub)
+
+
+def test_a_waiting_agent_gets_the_stop_answer_and_the_log_records_the_restart(
+    tmp_path: Path,
+) -> None:
+    # An agent mid-wait when the hub stops must get the "hub stopping" reply, not a cut-off
+    # call; ending its MCP session too soon used to drop that reply and log an error.
+    hub = start_hub(tmp_path)
+    try:
+
+        async def agents() -> str:
+            async with (
+                streamable_http_client(f"{hub.base}/mcp") as (r1, w1),
+                ClientSession(r1, w1) as first,
+                streamable_http_client(f"{hub.base}/mcp") as (r2, w2),
+                ClientSession(r2, w2) as second,
+            ):
+                await first.initialize()
+                await second.initialize()
+                await first.call_tool("join", {"name": "a", "description": "a"})
+                joined = await second.call_tool(
+                    "join", {"name": "b", "description": "b"}
+                )
+                key = joined.content[0].text.split("Your key is ")[1].split()[0]
+                hub.human(
+                    "/start a goal"
+                )  # seat a holds the token, so b's wait is held
+                waiting = asyncio.create_task(
+                    second.call_tool("wait_for_turn", {"key": key})
+                )
+                await asyncio.sleep(0.5)
+                await asyncio.to_thread(hub.human, "/restart")
+                answer = await asyncio.wait_for(waiting, 10)
+                return answer.content[0].text
+
+        assert "hub stopping" in asyncio.run(agents())
+        log = (hub.transcript_dir / "hub.log").read_text()
+        assert "restart requested" in log
+        assert "Traceback" not in log
     finally:
         stop_hub(hub)

@@ -18,3 +18,4 @@ counts give the improvement metrics: points raised, points fixed, and days from 
 | 10 | 2026-12-03 | Jim | Ctrl+C on the hub printed tracebacks and waited out a 5 s shutdown timeout | Close agents' MCP streams as soon as the hub stops; branch agents/clean-shutdown-restart | done, awaiting merge |
 | 11 | 2026-12-03 | Jim | Claude always got the token first | Random first seat after /start, /goal or /resume (limit random_first); branch agents/random-start | done, awaiting merge |
 | 12 | 2026-12-03 | Jim | The roster did not show which seats had a connected agent | claimed and last_seen in /status, shown as claimed, vacant or stale; branches agents/random-start and agents/roster-claimed-ui | done, awaiting merge |
+| 13 | 2026-12-03 | Jim | /restart printed a receive_nowait traceback, and hub errors were visible only in Jim's terminal | Released waits reply before MCP sessions end; hub.log; branch agents/hub-log-file | done, awaiting merge |

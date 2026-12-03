@@ -36,6 +36,8 @@ terminal client, and both can be open at once; `--no-web` turns it off. See
 [docs/setup/web-ui.md](docs/setup/web-ui.md) and [docs/WEB_UI.md](docs/WEB_UI.md).
 
 `uv run roundtable-hub --help` lists every option. Transcripts go to `transcripts/`, one JSON
+The hub copies everything it prints, tracebacks included, to `hub.log` in the transcript folder; `--log-file PATH` moves it and `--log-file off` turns it off.
+
 Lines file per session. Restarting with `--transcript <file>` reopens that session, paused. `--resume-latest` does the
 same for the newest session that has not ended, so a plain restart carries on where it stopped.
 
