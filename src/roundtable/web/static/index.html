@@ -60,7 +60,7 @@
 
       <!-- Input composer + Slash autocomplete -->
       <footer class="shrink-0 border-t border-slate-800 bg-slate-900 p-3 relative">
-        <div id="slash-menu" class="hidden absolute bottom-full left-3 right-3 mb-1.5 max-h-56 overflow-y-auto rounded-lg border border-slate-700 bg-slate-900 shadow-2xl divide-y divide-slate-800 z-20" role="listbox" aria-label="Slash commands"></div>
+        <div id="slash-menu" class="hidden absolute bottom-full left-3 right-3 mb-1.5 max-h-56 overflow-y-auto rounded-lg border border-slate-700 bg-slate-900 shadow-2xl divide-y divide-slate-800 z-20" role="listbox" aria-label="Completions"></div>
         <form id="composer-form" class="flex items-end gap-2">
           <label for="line-input" class="sr-only">Message or slash command</label>
           <textarea id="line-input" rows="1" autocomplete="off" spellcheck="true" placeholder="Type a message or /command (Enter to send, Shift+Enter for newline)..." class="flex-1 min-w-0 resize-none overflow-y-hidden rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm leading-5 text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></textarea>
@@ -68,7 +68,7 @@
             Send
           </button>
         </form>
-        <p class="mt-1 text-[11px] text-slate-500">Enter sends · Shift+Enter newline · / for commands</p>
+        <p class="mt-1 text-[11px] text-slate-500">Enter sends · Shift+Enter newline · / commands · @ mentions</p>
       </footer>
     </main>
 
