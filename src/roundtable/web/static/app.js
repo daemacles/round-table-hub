@@ -33,6 +33,7 @@
     limitsRendered: false,
     mermaidPromise: null,
     mermaidCounter: 0,
+    mermaidPending: 0,
   };
 
   const els = {
@@ -284,6 +285,9 @@
       jobs.push({ box, source });
     }
 
+    state.mermaidPending += jobs.length;
+    document.documentElement.dataset.rtMermaidPending = String(state.mermaidPending);
+
     loadMermaid()
       .then(async (mermaid) => {
         for (const job of jobs) {
@@ -293,6 +297,8 @@
             const safeSvg = window.DOMPurify
               ? window.DOMPurify.sanitize(rendered.svg, {
                   USE_PROFILES: { svg: true, svgFilters: true, html: true },
+                  ADD_TAGS: ["foreignObject"],
+                  HTML_INTEGRATION_POINTS: { foreignobject: true },
                   FORBID_TAGS: ["script", "iframe", "object", "embed"],
                 })
               : rendered.svg;
@@ -301,12 +307,16 @@
             job.box.appendChild(
               el("p", "mt-1.5 text-[11px] text-rose-400", `Mermaid render error: ${err.message || err}`)
             );
+          } finally {
+            state.mermaidPending = Math.max(0, state.mermaidPending - 1);
+            document.documentElement.dataset.rtMermaidPending = String(state.mermaidPending);
           }
         }
         if (shouldScroll) scrollToBottom();
       })
       .catch(() => {
-        // Keep the plain source <pre> fallback visible if mermaid failed to load.
+        state.mermaidPending = Math.max(0, state.mermaidPending - jobs.length);
+        document.documentElement.dataset.rtMermaidPending = String(state.mermaidPending);
       });
   }
 
@@ -808,6 +818,7 @@
         for (const entry of data.entries || []) {
           appendEntry(entry);
         }
+        document.documentElement.dataset.rtReady = "true";
       } catch (_err) {
         setConnected(false);
         await new Promise((resolve) => setTimeout(resolve, 2000));
@@ -925,6 +936,7 @@
   }
 
   async function init() {
+    document.documentElement.dataset.rtMermaidPending = "0";
     bindEvents();
     autoResizeComposer();
     await Promise.all([loadMeta(), refreshStatus()]);

@@ -1,0 +1,378 @@
+"""End-to-end headless Chrome verification script for the Round Table web UI.
+
+Starts a temporary `roundtable-hub` process on an ephemeral port, opens `/ui/` in headless
+Chrome over the Chrome DevTools Protocol, waits deterministically for hydration and lazy
+Mermaid rendering to finish, verifies Markdown, KaTeX, Mermaid node labels, XSS sanitization,
+lazy Mermaid loading, and 1-20 line composer resizing, and optionally saves a PNG screenshot.
+
+Run via:
+    uv run --with websockets python scripts/ui_check.py [--screenshot PATH]
+"""
+
+import argparse
+import asyncio
+import base64
+import json
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+import websockets
+
+VENDOR_ASSETS = (
+    "/ui/static/vendor/marked.min.js",
+    "/ui/static/vendor/purify.min.js",
+    "/ui/static/vendor/katex/katex.min.js",
+    "/ui/static/vendor/katex/katex.min.css",
+    "/ui/static/vendor/mermaid.min.js",
+)
+
+TEST_PAYLOAD = """### Rendered Heading
+| Key | Value |
+|---|---|
+| mode | offline |
+
+<script>window.__xss=1</script>
+<img src=x onerror="window.__xss=2">
+[badlink](javascript:window.__xss=3)
+
+Inline math $E=mc^2$ and display math:
+$$\\sum_{i=1}^n i$$
+
+```mermaid
+graph LR
+  Alpha --> Beta
+```"""
+
+
+def free_port() -> int:
+    """Return an unused localhost TCP port."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+class CdpClient:
+    """Minimal Chrome DevTools Protocol client over one page WebSocket."""
+
+    def __init__(self, ws: Any) -> None:
+        """Bind to an open CDP WebSocket connection.
+
+        Args:
+            ws: Connected `websockets` client pointing at a Chrome page target.
+        """
+        self._ws = ws
+        self._next_id = 0
+
+    async def call(
+        self, method: str, params: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Send one CDP JSON-RPC command and return its result payload.
+
+        Args:
+            method: CDP method name, such as `Runtime.evaluate`.
+            params: Optional CDP parameter mapping.
+
+        Returns:
+            The `result` dict from the matching CDP response.
+
+        Raises:
+            RuntimeError: CDP returned a protocol error.
+        """
+        self._next_id += 1
+        cmd_id = self._next_id
+        await self._ws.send(
+            json.dumps({"id": cmd_id, "method": method, "params": params or {}})
+        )
+        while True:
+            msg = json.loads(await self._ws.recv())
+            if msg.get("id") != cmd_id:
+                continue
+            if "error" in msg:
+                raise RuntimeError(f"CDP error on {method}: {msg['error']}")
+            return msg["result"]
+
+    async def eval(self, expression: str) -> Any:
+        """Evaluate a JavaScript expression in the page and return its JSON value.
+
+        Args:
+            expression: JavaScript source to evaluate, supporting promises.
+
+        Returns:
+            The resolved `value` returned by Chrome, or `None` when undefined.
+
+        Raises:
+            RuntimeError: Evaluation threw an uncaught JavaScript exception.
+        """
+        res = await self.call(
+            "Runtime.evaluate",
+            {
+                "expression": expression,
+                "returnByValue": True,
+                "awaitPromise": True,
+            },
+        )
+        if "exceptionDetails" in res:
+            raise RuntimeError(f"JS exception: {res['exceptionDetails']}")
+        return res.get("result", {}).get("value")
+
+    async def wait_until(
+        self, expression: str, *, timeout_s: float = 15.0, interval_s: float = 0.1
+    ) -> Any:
+        """Poll a JavaScript condition until truthy or until `timeout_s` elapses.
+
+        Args:
+            expression: JavaScript expression that becomes truthy when ready.
+            timeout_s: Maximum seconds to wait before raising.
+            interval_s: Seconds between polls.
+
+        Returns:
+            The truthy value returned by `expression`.
+
+        Raises:
+            TimeoutError: The condition did not become truthy within `timeout_s`.
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout_s
+        while loop.time() < deadline:
+            val = await self.eval(expression)
+            if val:
+                return val
+            await asyncio.sleep(interval_s)
+        raise TimeoutError(f"timed out waiting for: {expression}")
+
+
+def wait_for_http(url: str, timeout_s: float = 10.0) -> None:
+    """Wait until an HTTP endpoint responds with status 200.
+
+    Args:
+        url: Full URL to poll.
+        timeout_s: Maximum seconds to wait before failing.
+
+    Raises:
+        TimeoutError: The endpoint did not return 200 within `timeout_s`.
+    """
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        try:
+            if httpx.get(url, timeout=1.0).status_code == 200:
+                return
+        except httpx.HTTPError:
+            pass
+        time.sleep(0.1)
+    raise TimeoutError(f"timed out waiting for {url}")
+
+
+def find_page_ws(cdp_port: int, timeout_s: float = 10.0) -> str:
+    """Return the WebSocket debugger URL for the first Chrome page target.
+
+    Args:
+        cdp_port: Localhost port where Chrome serves `/json/list`.
+        timeout_s: Maximum seconds to wait for a page target.
+
+    Returns:
+        WebSocket URL string for connecting via CDP.
+
+    Raises:
+        TimeoutError: No page target appeared within `timeout_s`.
+    """
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        try:
+            targets = httpx.get(
+                f"http://127.0.0.1:{cdp_port}/json/list", timeout=1.0
+            ).json()
+            for target in targets:
+                if target.get("type") == "page" and "webSocketDebuggerUrl" in target:
+                    return str(target["webSocketDebuggerUrl"])
+        except (httpx.HTTPError, ValueError):
+            pass
+        time.sleep(0.1)
+    raise TimeoutError("Chrome CDP page target did not appear")
+
+
+async def run_cdp_assertions(
+    base: str, ws_url: str, screenshot_path: Path | None
+) -> None:
+    """Connect to Chrome over CDP and run DOM, XSS, rendering, and resize assertions.
+
+    Args:
+        base: Base HTTP URL of the temporary hub, without a trailing slash.
+        ws_url: WebSocket URL of the Chrome page target.
+        screenshot_path: Optional PNG path to save after rendering completes.
+
+    Raises:
+        AssertionError: Any DOM, XSS, rendering, or resizing check failed.
+        TimeoutError: Page hydration or Mermaid rendering did not settle in time.
+    """
+    async with (
+        httpx.AsyncClient(timeout=5.0) as client,
+        websockets.connect(ws_url, max_size=8_000_000) as ws,
+    ):
+        cdp = CdpClient(ws)
+        await cdp.wait_until(
+            "document.documentElement.dataset.rtReady === 'true' && "
+            "document.getElementById('conn-label')?.textContent === 'connected'"
+        )
+        assert await cdp.eval("Boolean(window.mermaid)") is False, (
+            "mermaid.min.js loaded eagerly without any mermaid block"
+        )
+        print("PASS lazy-load check: mermaid absent before diagram post")
+
+        posted = (
+            await client.post(f"{base}/human/line", json={"line": TEST_PAYLOAD})
+        ).json()
+        assert posted["ok"], posted
+
+        await cdp.wait_until(
+            "document.querySelectorAll('#transcript article').length >= 1 && "
+            "document.documentElement.dataset.rtMermaidPending === '0' && "
+            "document.querySelectorAll('#transcript .rt-mermaid-box svg').length >= 1"
+        )
+
+        dom = await cdp.eval(
+            """(() => {
+              const svg = document.querySelector('#transcript .rt-mermaid-box svg');
+              const links = Array.from(document.querySelectorAll('#transcript a'));
+              return {
+                xss: window.__xss ?? null,
+                scripts: document.querySelectorAll('#transcript script').length,
+                onerrorAttrs: document.querySelectorAll('#transcript [onerror]').length,
+                jsLinks: links.filter(a => (a.getAttribute('href') || '').startsWith('javascript:')).length,
+                headings: document.querySelectorAll('#transcript h3').length,
+                tables: document.querySelectorAll('#transcript table').length,
+                katexCount: document.querySelectorAll('#transcript .katex').length,
+                mermaidLoaded: Boolean(window.mermaid),
+                mermaidText: svg ? svg.textContent : '',
+              };
+            })()"""
+        )
+        assert dom["xss"] is None, f"XSS executed: {dom}"
+        assert dom["scripts"] == 0, f"script tag survived: {dom}"
+        assert dom["onerrorAttrs"] == 0, f"onerror survived: {dom}"
+        assert dom["jsLinks"] == 0, f"javascript: link survived: {dom}"
+        assert dom["headings"] >= 1 and dom["tables"] >= 1, dom
+        assert dom["katexCount"] >= 2, dom
+        assert dom["mermaidLoaded"] is True, dom
+        assert "Alpha" in dom["mermaidText"] and "Beta" in dom["mermaidText"], (
+            f"mermaid labels stripped from SVG: {dom['mermaidText'][:200]}"
+        )
+        print("PASS markdown, KaTeX, Mermaid labels (Alpha/Beta), and XSS sanitization")
+
+        resize = await cdp.eval(
+            """(() => {
+              const ta = document.getElementById('line-input');
+              ta.value = 'line1';
+              ta.dispatchEvent(new Event('input'));
+              const h1 = ta.getBoundingClientRect().height;
+              ta.value = Array.from({length: 5}, (_, i) => 'line' + i).join('\\n');
+              ta.dispatchEvent(new Event('input'));
+              const h5 = ta.getBoundingClientRect().height;
+              const overflow5 = ta.style.overflowY;
+              ta.value = Array.from({length: 25}, (_, i) => 'line' + i).join('\\n');
+              ta.dispatchEvent(new Event('input'));
+              const h25 = ta.getBoundingClientRect().height;
+              const overflow25 = ta.style.overflowY;
+              ta.value = '';
+              ta.dispatchEvent(new Event('input'));
+              return {h1, h5, h25, overflow5, overflow25};
+            })()"""
+        )
+        assert resize["h5"] > resize["h1"], resize
+        assert resize["overflow5"] == "hidden", resize
+        assert resize["h25"] > resize["h5"], resize
+        assert resize["overflow25"] == "auto", resize
+        print(f"PASS multi-line composer resize: {resize}")
+
+        if screenshot_path is not None:
+            shot = await cdp.call("Page.captureScreenshot", {"format": "png"})
+            screenshot_path.parent.mkdir(parents=True, exist_ok=True)
+            screenshot_path.write_bytes(base64.b64decode(shot["data"]))
+            print(f"PASS saved screenshot to {screenshot_path}")
+
+
+def run_checks(screenshot_path: Path | None) -> None:
+    """Launch a temporary hub and headless Chrome, then run all UI assertions.
+
+    Args:
+        screenshot_path: Optional file path to save a PNG screenshot after checks pass.
+
+    Raises:
+        AssertionError: Any HTTP, DOM, XSS, rendering, or resizing check failed.
+        TimeoutError: Hub or Chrome failed to become ready in time.
+    """
+    hub_port = free_port()
+    cdp_port = free_port()
+    with tempfile.TemporaryDirectory() as td, tempfile.TemporaryDirectory() as cdir:
+        hub = subprocess.Popen(
+            [
+                "uv",
+                "run",
+                "roundtable-hub",
+                "--port",
+                str(hub_port),
+                "--transcript-dir",
+                td,
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        chrome: subprocess.Popen[bytes] | None = None
+        try:
+            base = f"http://127.0.0.1:{hub_port}"
+            wait_for_http(f"{base}/status")
+
+            for asset in VENDOR_ASSETS:
+                resp = httpx.get(f"{base}{asset}", timeout=5.0)
+                assert resp.status_code == 200, (
+                    f"missing vendor asset {asset}: {resp.status_code}"
+                )
+
+            chrome = subprocess.Popen(
+                [
+                    "google-chrome",
+                    "--headless=new",
+                    f"--remote-debugging-port={cdp_port}",
+                    f"--user-data-dir={cdir}",
+                    "--no-sandbox",
+                    "--disable-gpu",
+                    "--window-size=1280,900",
+                    f"{base}/ui/",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            ws_url = find_page_ws(cdp_port)
+            asyncio.run(run_cdp_assertions(base, ws_url, screenshot_path))
+        finally:
+            if chrome is not None:
+                chrome.terminate()
+                chrome.wait(timeout=5)
+            hub.terminate()
+            hub.wait(timeout=5)
+
+
+def main() -> int:
+    """Parse CLI options and run the headless Chrome UI check."""
+    parser = argparse.ArgumentParser(
+        description="Verify the Round Table web UI in Chrome."
+    )
+    parser.add_argument(
+        "--screenshot",
+        type=Path,
+        default=None,
+        help="Optional PNG path to save after hydration and Mermaid rendering settle.",
+    )
+    args = parser.parse_args()
+    run_checks(args.screenshot)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

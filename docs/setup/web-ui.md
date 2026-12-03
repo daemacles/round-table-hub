@@ -28,3 +28,13 @@ Markdown (`marked`), HTML sanitization (`DOMPurify`), math (`KaTeX` + `.woff2` f
 ```sh
 uv run python scripts/fetch_web_vendor.py
 ```
+
+## Verifying the rendered UI in headless Chrome
+
+To test hydration, Markdown, KaTeX math, lazy-loaded Mermaid node labels, XSS sanitization, and the auto-resizing composer against a live temporary hub:
+
+```sh
+uv run --with websockets python scripts/ui_check.py
+```
+
+Pass `--screenshot /tmp/rt-ui.png` to save a PNG after all async rendering settles.
