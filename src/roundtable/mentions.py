@@ -14,12 +14,18 @@ import re
 # so `a@b.com` is not a mention.
 _MENTION = re.compile(r"(?<![\w@.])@([A-Za-z0-9_-]+)")
 
+# Fenced blocks first, then inline spans: text quoted as code is an example, not a call-out.
+_CODE = re.compile(r"```.*?(?:```|$)|`[^`\n]*`", re.DOTALL)
+
+# A seat number counts from 1 with no leading zero, so `@0` and `@01` stay plain text.
+_SEAT_NUMBER = re.compile(r"[1-9][0-9]*")
+
 
 def resolve(text: str, seats: list[str], human: str) -> list[dict[str, str]]:
     """Lists the mentions in a text that name a participant.
 
     Args:
-        text: The post to scan.
+        text: The post to scan. Handles inside Markdown code, fenced or inline, are ignored.
         seats: Agent names in roster order; `@1` is the first.
         human: The human's name, which may also be mentioned.
 
@@ -31,9 +37,12 @@ def resolve(text: str, seats: list[str], human: str) -> list[dict[str, str]]:
     by_name = {name.lower(): name for name in [*seats, human]}
     found: list[dict[str, str]] = []
     seen: set[str] = set()
-    for match in _MENTION.finditer(text):
+    prose = _CODE.sub(" ", text)
+    for match in _MENTION.finditer(prose):
         handle = match.group(1)
         if handle.isdigit():
+            if not _SEAT_NUMBER.fullmatch(handle):
+                continue
             index = int(handle)
             name = seats[index - 1] if 1 <= index <= len(seats) else None
         else:

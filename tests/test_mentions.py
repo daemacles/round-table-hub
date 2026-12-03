@@ -32,6 +32,13 @@ def test_numbers_and_names_resolve_and_strangers_do_not() -> None:
     ]
 
 
+def test_code_and_malformed_seat_numbers_are_not_mentions() -> None:
+    text = "see `@1` and\n```\n@Claude here\n```\nbut @0, @01 and @2 x"
+    assert resolve(text, ["Claude", "Gemini"], "jim") == [
+        {"token": "@2", "name": "Gemini"}
+    ]
+
+
 def test_email_addresses_and_repeats_are_not_extra_mentions() -> None:
     found = resolve("mail a@claude.com, @Claude @Claude", ["Claude"], "jim")
     assert found == [{"token": "@Claude", "name": "Claude"}]

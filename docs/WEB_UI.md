@@ -52,7 +52,8 @@ human_commands.py.
 
 ## Mentions
 - `@` plus a handle mentions a participant: `@1`, `@2` and so on by seat in roster order, or a
-  name ignoring case, the human's included. Other handles, such as `@not-real`, stay plain text.
+  name ignoring case, the human's included. Other handles, such as `@not-real`, `@0` or `@01`, and
+  any handle inside Markdown code stay plain text.
 - The hub resolves mentions when it records a speech or pass entry and stores them in the entry's
   `mentions` field as `{"token", "name"}` pairs, because seat numbers change when an agent leaves.
 - An agent's `wait_for_turn` result adds "You were mentioned in #N by X." for each new entry by
