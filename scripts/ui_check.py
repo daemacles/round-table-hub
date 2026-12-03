@@ -306,6 +306,36 @@ async def run_cdp_assertions(
         assert mention_menu["visible"] and "@jim" in mention_menu["labels"], mention_menu
         print(f"PASS @-mention autocomplete: {mention_menu}")
 
+        arrow_draft = await cdp.eval(
+            """(() => {
+              const ta = document.getElementById('line-input');
+              const form = document.getElementById('composer-form');
+              ta.value = 'prior prompt';
+              form.dispatchEvent(new Event('submit', {cancelable: true}));
+              const draft = 'long single-line draft that must not vanish';
+              ta.value = draft;
+              ta.setSelectionRange(draft.length, draft.length);
+              ta.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true, cancelable: true}));
+              const afterDownAtEnd = ta.value;
+              ta.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowUp', bubbles: true, cancelable: true}));
+              const afterUpAtEnd = ta.value;
+              ta.value = 'my unsent draft';
+              ta.setSelectionRange(0, 0);
+              ta.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowUp', bubbles: true, cancelable: true}));
+              const recalled = ta.value;
+              ta.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true, cancelable: true}));
+              const restored = ta.value;
+              ta.value = '';
+              ta.dispatchEvent(new Event('input'));
+              return {afterDownAtEnd, afterUpAtEnd, recalled, restored};
+            })()"""
+        )
+        assert arrow_draft["afterDownAtEnd"] == "long single-line draft that must not vanish", arrow_draft
+        assert arrow_draft["afterUpAtEnd"] == "long single-line draft that must not vanish", arrow_draft
+        assert arrow_draft["recalled"] == "prior prompt", arrow_draft
+        assert arrow_draft["restored"] == "my unsent draft", arrow_draft
+        print(f"PASS composer ArrowDown/ArrowUp preserves drafts: {arrow_draft}")
+
         if screenshot_path is not None:
             shot = await cdp.call("Page.captureScreenshot", {"format": "png"})
             screenshot_path.parent.mkdir(parents=True, exist_ok=True)

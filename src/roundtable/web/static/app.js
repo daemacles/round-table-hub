@@ -28,6 +28,7 @@
     autoScroll: true,
     history: [],
     historyIndex: -1,
+    historyDraft: "",
     slashMatches: [],
     slashIndex: 0,
     limitsRendered: false,
@@ -1061,6 +1062,10 @@
     });
 
     els.lineInput.addEventListener("input", () => {
+      if (state.historyIndex !== -1) {
+        state.historyIndex = -1;
+        state.historyDraft = "";
+      }
       autoResizeComposer();
       updateSlashMenu();
     });
@@ -1096,21 +1101,35 @@
         return;
       }
       if (!els.lineInput.value.includes("\n")) {
-        if (e.key === "ArrowUp" && state.history.length) {
+        const atStart =
+          els.lineInput.selectionStart === 0 && els.lineInput.selectionEnd === 0;
+        if (
+          e.key === "ArrowUp" &&
+          state.history.length &&
+          (state.historyIndex >= 0 || els.lineInput.value === "" || atStart)
+        ) {
           e.preventDefault();
-          if (state.historyIndex < state.history.length - 1) state.historyIndex += 1;
-          els.lineInput.value = state.history[state.history.length - 1 - state.historyIndex];
+          if (state.historyIndex === -1) {
+            state.historyDraft = els.lineInput.value;
+            state.historyIndex = 0;
+          } else if (state.historyIndex < state.history.length - 1) {
+            state.historyIndex += 1;
+          }
+          els.lineInput.value =
+            state.history[state.history.length - 1 - state.historyIndex];
           autoResizeComposer();
           return;
         }
-        if (e.key === "ArrowDown") {
+        if (e.key === "ArrowDown" && state.historyIndex >= 0) {
           e.preventDefault();
           if (state.historyIndex > 0) {
             state.historyIndex -= 1;
-            els.lineInput.value = state.history[state.history.length - 1 - state.historyIndex];
+            els.lineInput.value =
+              state.history[state.history.length - 1 - state.historyIndex];
           } else {
             state.historyIndex = -1;
-            els.lineInput.value = "";
+            els.lineInput.value = state.historyDraft;
+            state.historyDraft = "";
           }
           autoResizeComposer();
         }
@@ -1124,6 +1143,7 @@
       state.history.push(line);
       if (state.history.length > 50) state.history.shift();
       state.historyIndex = -1;
+      state.historyDraft = "";
       els.lineInput.value = "";
       autoResizeComposer();
       hideSlashMenu();
