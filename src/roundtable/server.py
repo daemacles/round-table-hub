@@ -31,6 +31,7 @@ from roundtable import messages
 from roundtable.console import Console
 from roundtable.engine import Engine, Refusal, TurnStatus
 from roundtable.human_commands import handle_line
+from roundtable.web import add_web_client
 
 # Longest hold of one human-client events request, in seconds. The human client is ours, so
 # no harness limit applies; this only bounds how long a dropped client's request lingers.
@@ -82,14 +83,18 @@ class Hub:
         await hub.serve()
     """
 
-    def __init__(self, engine: Engine, console: Console, port: int) -> None:
+    def __init__(
+        self, engine: Engine, console: Console, port: int, web: bool = True
+    ) -> None:
         """Builds the MCP server and HTTP routes around an engine.
 
         Args:
             engine: The session to serve. The hub becomes its only caller.
             console: Where status lines go.
             port: TCP port to listen on, on 127.0.0.1.
+            web: Whether to serve the browser client at /ui as well.
         """
+        self.web = web
         self.engine = engine
         self.console = console
         self.port = port
@@ -364,6 +369,8 @@ class Hub:
             OSError: The port could not be bound.
         """
         app = self.mcp.streamable_http_app(host="127.0.0.1")
+        if self.web:
+            add_web_client(app, self.engine)
         config = uvicorn.Config(
             app,
             host="127.0.0.1",

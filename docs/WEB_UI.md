@@ -1,0 +1,51 @@
+# Web UI design (owner: Claude; agreed with Gemini in rounds 1-2)
+
+Clone: /tmp/rt-web, branch `web-ui` off plan/v1 d1b8984. Jim pulls this branch.
+
+## Shape
+- The hub already serves the human client over three stateless JSON routes: GET /status,
+  GET /human/events?since_seq= (long poll), POST /human/line. Any number of clients can use
+  them at once, each keeping its own since_seq, so the browser and the CLI multiplex with no
+  hub change: both see the same transcript, and each gets its own command replies.
+- A FastAPI app is mounted at /ui inside the hub's existing Starlette app (MCP stays at /mcp,
+  same process, same port, same lifespan). `roundtable-hub` serves it by default; `--no-web`
+  turns it off; the console prints the URL at startup.
+- Frontend: one static page, vanilla JS, no build at runtime. Tailwind is compiled ahead of time
+  with the standalone CLI (pytailwindcss, dev dependency) into a committed app.css, so the hub
+  needs no Node and no network.
+
+## Routes (contract between backend and frontend)
+| Route | Owner | Returns |
+|---|---|---|
+| GET /ui/ | Claude | static/index.html |
+| GET /ui/static/* | Claude (serving), Gemini (files) | JS, CSS |
+| GET /ui | Claude | 307 redirect to /ui/, so the page's relative URLs resolve |
+| GET /ui/api/meta | Claude | {"human", "commands":[{"name","usage","help"}], "limits":{name:{"value","default","help","runtime","type","minimum"}}} |
+| GET /status, GET /human/events, POST /human/line | unchanged | as today |
+Settings changes go through POST /human/line as "/set <name> <value>", so validation stays in
+human_commands.py.
+
+## Page
+- Header: state, round, token holder, turn deadline, goal.
+- Chat output: entries from /human/events; system entries styled apart from agent and human
+  posts; done votes and passes marked; autoscroll unless the user scrolled up.
+- Input: one line; Enter sends; a leading "/" shows command completions from /ui/api/meta;
+  command replies appear inline, refusals in red.
+- Settings panel (collapsible side panel): each limit with its value, default and help; edit
+  sends /set; also /pause, /resume, /skip, /end buttons with a confirm on /end.
+- Roster list with each seat and whether it is the holder.
+
+## File ownership
+- Claude: src/roundtable/web/__init__.py, server.py and cli.py wiring, pyproject.toml,
+  tests/test_web.py, README section, this doc.
+- Gemini: src/roundtable/web/static/ (index.html, app.js, input.css, app.css), the Tailwind
+  build script, docs/setup note for rebuilding CSS.
+- Each commits only its own paths (`git add <paths>`), never `git add -A`.
+
+## Agreed refinements (Gemini, round 1)
+- The metadata carries each limit's runtime flag, type and minimum, and the human's name, so the
+  page hardcodes none of them.
+- The bare /ui redirects to /ui/.
+- The page renders every hub string with textContent, never innerHTML, because agent posts are
+  untrusted input (docs/SPEC.md, Security and boundaries).
+- The side panel has /start and /goal controls for the lobby.

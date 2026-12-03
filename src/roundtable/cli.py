@@ -22,6 +22,7 @@ from roundtable.console import Console
 from roundtable.engine import Engine, Refusal
 from roundtable.limits import DEFAULTS, LIMIT_INFO, LimitError, Limits
 from roundtable.server import Hub
+from roundtable.web import MOUNT_PATH
 
 DEFAULT_PORT = 8765
 
@@ -48,6 +49,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--transcript", type=Path, help="reopen this existing session file, paused"
+    )
+    parser.add_argument(
+        "--no-web",
+        action="store_true",
+        help="do not serve the browser client at /ui",
     )
     # Limit flags default to None so a reopen can tell which ones the user actually gave.
     for name, info in LIMIT_INFO.items():
@@ -135,8 +141,10 @@ def main(argv: list[str] | None = None) -> int:
 
     console.info(f"listening: agents register http://127.0.0.1:{args.port}/mcp")
     console.info(f"human client: roundtable --hub http://127.0.0.1:{args.port}")
+    if not args.no_web:
+        console.info(f"web client: http://127.0.0.1:{args.port}{MOUNT_PATH}/")
     console.info(f"transcript: {path.resolve()}")
-    hub = Hub(engine, console, args.port)
+    hub = Hub(engine, console, args.port, web=not args.no_web)
     try:
         asyncio.run(hub.serve())
     except KeyboardInterrupt:

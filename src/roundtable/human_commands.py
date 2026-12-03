@@ -10,11 +10,6 @@ from dataclasses import dataclass
 from roundtable.engine import Engine, Refusal
 from roundtable.limits import DEFAULTS, LIMIT_INFO
 
-COMMAND_HELP = (
-    "Commands: /start <goal>, /pause, /resume, /skip, /goal <text>, /who, "
-    "/set <name> <value>, /get [name], /end. Any other line is a message."
-)
-
 
 @dataclass(frozen=True)
 class Reply:
@@ -29,6 +24,41 @@ class Reply:
     ok: bool
     text: str
     queued: bool = False
+
+
+@dataclass(frozen=True)
+class Command:
+    """One slash command, as a client lists it for completion or help.
+
+    Attributes:
+        name: The command word, slash included.
+        usage: The command as typed, with its arguments in angle or square brackets.
+        help: One line saying what it does.
+    """
+
+    name: str
+    usage: str
+    help: str
+
+
+# Listed in the order the help line names them; `handle_line` does the parsing.
+COMMANDS: tuple[Command, ...] = (
+    Command("/start", "/start <goal>", "Start the session with a goal"),
+    Command("/pause", "/pause", "Pause at the next turn boundary"),
+    Command("/resume", "/resume", "Resume a paused session"),
+    Command("/skip", "/skip", "End the current turn and pass the token on"),
+    Command("/goal", "/goal <text>", "Replace the session goal"),
+    Command("/who", "/who", "Show the roster and who holds the token"),
+    Command("/set", "/set <name> <value>", "Change a limit"),
+    Command("/get", "/get [name]", "Show one limit, or all of them"),
+    Command("/end", "/end", "End the session for good"),
+)
+
+COMMAND_HELP = (
+    "Commands: "
+    + ", ".join(c.usage for c in COMMANDS)
+    + ". Any other line is a message."
+)
 
 
 def handle_line(engine: Engine, line: str) -> Reply:
