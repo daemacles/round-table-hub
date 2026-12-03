@@ -19,11 +19,13 @@ class Reply:
         ok: False when the line was refused or not understood.
         text: What to show the human.
         queued: True when a message waits for the current turn to end.
+        restart: True when the hub should stop and start again; the server acts on it.
     """
 
     ok: bool
     text: str
     queued: bool = False
+    restart: bool = False
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,11 @@ COMMANDS: tuple[Command, ...] = (
     Command("/set", "/set <name> <value>", "Change a limit"),
     Command("/get", "/get [name]", "Show one limit, or all of them"),
     Command("/end", "/end", "End the session for good"),
+    Command(
+        "/restart",
+        "/restart",
+        "Restart the hub on the code now on disk, keeping the session",
+    ),
 )
 
 COMMAND_HELP = (
@@ -119,6 +126,12 @@ def handle_line(engine: Engine, line: str) -> Reply:
             case "/end":
                 engine.end()
                 return Reply(True, "Session ended.")
+            case "/restart":
+                return Reply(
+                    True,
+                    "Restarting the hub; this session reopens, paused.",
+                    restart=True,
+                )
             case "/help":
                 return Reply(True, COMMAND_HELP)
             case _:

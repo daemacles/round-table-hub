@@ -95,6 +95,8 @@ class Hub:
             web: Whether to serve the browser client at /ui as well.
         """
         self.web = web
+        self.restart_requested = False
+        self._server: uvicorn.Server | None = None
         self.engine = engine
         self.console = console
         self.port = port
@@ -313,6 +315,8 @@ class Hub:
         async def line(request: Request) -> JSONResponse:
             body = await request.json()
             reply = handle_line(self.engine, str(body.get("line", "")))
+            if reply.restart:
+                self.request_restart()
             self.notify()
             self.console.info(
                 f"human: {'ok' if reply.ok else 'refused'}: {str(body.get('line', ''))[:60]!r}"
@@ -364,6 +368,34 @@ class Hub:
         self.engine.record_stop()
         self.console.info("interrupt: answering open waits and stopping")
         self.notify()
+        self._closing = asyncio.get_event_loop().create_task(self._close_mcp_streams())
+
+    def request_restart(self) -> None:
+        """Stops the hub so that its caller starts it again; see `restart_requested`.
+
+        Side effects:
+            Everything `stop` does, then the web server shuts down as on an interrupt.
+        """
+        self.restart_requested = True
+        self.console.info("restart requested")
+        self.stop()
+        if self._server is not None:
+            self._server.should_exit = True
+
+    async def _close_mcp_streams(self) -> None:
+        """Ends every open MCP session so the web server's graceful shutdown has nothing to wait on.
+
+        Agents' harnesses keep a stream open for server messages. The MCP library closes those
+        only after the web server has finished waiting for open connections, so without this the
+        wait times out and the streams are cancelled with tracebacks.
+        """
+        manager = self.mcp.session_manager
+        # The library offers no public way to end its sessions early; this is its own table.
+        for transport in list(getattr(manager, "_server_instances", {}).values()):
+            try:
+                await transport.terminate()
+            except Exception as exc:  # noqa: BLE001 - one stream's failure must not stop the rest.
+                self.console.detail(f"stream not closed: {type(exc).__name__}")
 
     async def serve(self) -> None:
         """Runs the HTTP server and the deadline timer until an interrupt stops them.
@@ -382,6 +414,7 @@ class Hub:
             timeout_graceful_shutdown=5,
         )
         server = _HubServer(config, self)
+        self._server = server
         timer = asyncio.create_task(self._deadline_loop())
         try:
             await server.serve()

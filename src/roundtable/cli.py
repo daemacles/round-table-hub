@@ -12,6 +12,7 @@ recorded as changes, so the transcript still explains every value in force.
 import argparse
 import asyncio
 import datetime
+import os
 import socket
 import sys
 import time
@@ -163,8 +164,27 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_CANNOT_START
     finally:
         writer.close()
+    if hub.restart_requested:
+        restart(console, sys.argv[1:] if argv is None else argv)
     console.info("stopped")
     return 0
+
+
+def restart(console: Console, argv: list[str]) -> None:
+    """Replaces this process with a fresh hub on the code now on disk, reopening the session.
+
+    Args:
+        console: Where to report the restart.
+        argv: The options this hub was started with. `--resume-latest` is added unless a
+            transcript was named, so the new hub reopens the session that was running.
+
+    Side effects:
+        Does not return: the process image is replaced, keeping its process id and terminal.
+    """
+    if "--transcript" not in argv and "--resume-latest" not in argv:
+        argv = [*argv, "--resume-latest"]
+    console.info("restarting")
+    os.execv(sys.executable, [sys.executable, "-m", "roundtable.cli", *argv])
 
 
 if __name__ == "__main__":
