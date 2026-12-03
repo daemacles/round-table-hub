@@ -86,8 +86,10 @@ def handle_line(engine: Engine, line: str) -> Reply:
         return Reply(
             True, "Queued for the next turn boundary." if queued else "Sent.", queued
         )
-    command, _, rest = line.partition(" ")
-    rest = rest.strip()
+    # Split on any whitespace, so a command typed in a multi-line box can put its argument on
+    # the next line.
+    command, *tail = line.split(None, 1)
+    rest = tail[0].strip() if tail else ""
     try:
         match command.lower():
             case "/start":
