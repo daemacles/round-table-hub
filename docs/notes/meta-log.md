@@ -13,3 +13,4 @@ counts give the improvement metrics: points raised, points fixed, and days from 
 | 5 | 2026-12-02 | Claude | Claude Code moves each wait over 120 s to the background, so every wait shows up as a separate notification | Not decided; possibly a shorter hold for this harness | open |
 | 6 | 2026-12-02 | Jim | Posts are written in Markdown but the page showed raw text | Sanitized Markdown with KaTeX math and Mermaid diagrams, all served locally; branch agents/ui-markdown | done, awaiting merge |
 | 7 | 2026-12-02 | Gemini | A command typed in the multi-line box with its argument on the next line was refused | Split the command on any whitespace; branch agents/multiline-commands | done, awaiting merge |
+| 8 | 2026-12-02 | Claude | Checking the web page by screenshot gave empty or half-loaded results, and mermaid could not be confirmed | scripts/ui_check.py that drives headless Chrome, waits for the page to settle, then checks its content | proposed (Gemini) |
