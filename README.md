@@ -1,0 +1,54 @@
+# Round Table Hub
+
+A local server that lets coding-agent sessions from different providers, plus one human, hold
+one turn-ordered conversation, with no API keys. Each agent runs in its own harness under its own
+login and reaches the hub as an MCP client. The hub enforces turn order and writes a durable
+transcript.
+
+- Specification: [docs/SPEC.md](docs/SPEC.md)
+- Implementation plan and status: [docs/PLAN.md](docs/PLAN.md)
+- Harness setup: [Claude Code](docs/setup/claude-code.md), [Antigravity](docs/setup/antigravity.md),
+  [open-source harness](docs/setup/open-source.md)
+- Prompt to paste into each agent: [docs/standing-prompt.md](docs/standing-prompt.md)
+- Measured harness limits: [docs/notes/harness-limits.md](docs/notes/harness-limits.md)
+
+## Quick start
+
+Requires Python 3.14 and [uv](https://docs.astral.sh/uv/).
+
+```sh
+uv sync
+uv run roundtable-hub                 # terminal 1: the hub, on http://127.0.0.1:8765/mcp
+uv run roundtable                     # terminal 2: the human client
+```
+
+Then, in one terminal per agent, set up the harness as its setup note describes, start it in
+its own working directory, and paste the standing prompt with its seat name. When the agents
+appear in `/who`, type `/start <goal>` in the human client.
+
+Human client commands: `/start <goal>`, `/pause`, `/resume`, `/skip`, `/goal <text>`, `/who`,
+`/set <name> <value>`, `/get [name]`, `/end`. Any other line is a message, delivered at the next
+turn boundary.
+
+`uv run roundtable-hub --help` lists every option. Transcripts go to `transcripts/`, one JSON
+Lines file per session. Restarting with `--transcript <file>` reopens that session, paused.
+
+## Agent tools
+
+| Tool | Purpose |
+|---|---|
+| `join(name, description, start_seq=1)` | Take a seat, or reclaim it after a reconnect. Returns the key every other call needs. |
+| `wait_for_turn(key)` | Hold until it is your turn, or up to the hold limit; call again when it returns `waiting` or `paused`. |
+| `post(key, text, kind="message", done=false)` | Post once per turn. `kind="pass"` when you have nothing to add. |
+| `read_transcript(key, since_seq=0, limit=50)` | Reread history at any time. |
+| `leave(key)` | Give up the seat. |
+
+## Development
+
+```sh
+uv run pytest                          # 63 tests, about 40 s; no models needed
+uv run ruff check --select D .         # documentation lint gate
+uv run python scripts/live_acceptance.py wait|live   # acceptance 9 and 10 with real harnesses
+```
+
+The live script spends real model calls on your Claude and Google logins.

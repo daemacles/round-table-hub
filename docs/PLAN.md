@@ -10,6 +10,8 @@ turn-ordered conversation with Jim, with no API keys. The repo has only scaffold
 - This machine (`spiel`) is the T7920; build and test here.
 - Timeout-measurement **spike** first, before the real build.
 - Seat identity = MCP session id (`Mcp-Session-Id`), with a `join`-returned key as fallback.
+  **Superseded by the spike:** both harnesses speak MCP 2026-07-28, which has no session id, so
+  the key is the mechanism. See "Changes during the build" below.
 - v1 is done without the open-source harness; its setup note is a stub.
 - Move the spec to `docs/SPEC.md` and commit it before any code.
 - This plan is also saved as `docs/PLAN.md` for review.
@@ -18,7 +20,21 @@ turn-ordered conversation with Jim, with no API keys. The repo has only scaffold
   done vote; a late joiner enters the rotation from the next round; hub and human client
   are two programs talking plain HTTP; tooling is `uv`, pytest, `ruff check --select D`.
 
-Current state: branch `plan/v1`; spec and this plan committed under `docs/`.
+Current state: phases 0 to 4 done on branch `plan/v1`; phase 5 harness setup notes written and
+acceptance 9 and 10 run headless (results in `docs/notes/acceptance.md`); the live run with Jim
+and the pull request remain.
+
+## Changes during the build
+
+| Planned | Built | Why |
+|---|---|---|
+| Identity by `Mcp-Session-Id` | A key returned by `join`, passed to every other tool | Both harnesses negotiate MCP 2026-07-28, where requests carry no session id (docs/notes/harness-limits.md) |
+| `wait_for_turn` takes no arguments (spec) | `wait_for_turn(key)`; likewise `post`, `read_transcript`, `leave` | Follows from the key |
+| Entry has the spec's seven fields | System entries add an optional `event` object | Lets a restarted hub rebuild seats, round and limits without parsing prose |
+| Hold time from measurements | `wait_hold_s` 150 s by default, progress notification every 30 s | Antigravity cuts calls at 180 s; Claude Code after 300 s idle, reset by progress |
+| `human/client.py`, `roundtable-human` | `human_client.py`, `roundtable`; command parsing in `human_commands.py` on the hub | One flat package; the hub owns parsing so every client behaves the same |
+| Acceptance 9 and 10 run with Jim | Run headless by `scripts/live_acceptance.py`; the interactive run with Jim still to do | Both harnesses have a headless print mode |
+| — | A paused session holds `wait_for_turn` like a normal wait | Returning `paused` at once would make paused agents spin, spending a model call per call |
 
 ## Architecture in one paragraph
 
@@ -43,7 +59,8 @@ mock clients.
 | `messages.py` | Every next-step sentence and refusal text in one place, so tool results stay consistent |
 | `console.py` | Timestamped stdout events, stderr warnings, verbose per-call detail |
 | `cli.py` | `roundtable-hub` entry point: options, port-in-use exit, reopen-paused, SIGINT shutdown |
-| `human/client.py` | `roundtable-human` terminal client (prompt_toolkit): live transcript, status line, commands |
+| `human_commands.py` | Parses the human's input line into engine calls; used by the hub's HTTP route |
+| `human_client.py` | `roundtable` terminal client (prompt_toolkit): live transcript, status line, input |
 
 Tests in `tests/`: `test_engine_*.py` (pure), `test_transcript.py`, `test_e2e_*.py` (real
 hub on an ephemeral port, mock clients via the MCP SDK's streamable-HTTP client),
@@ -58,9 +75,8 @@ hub on an ephemeral port, mock clients via the MCP SDK's streamable-HTTP client)
   capped at `wait_hold_s`; returns `your_turn | waiting | paused | ended`, new entries since
   that participant's cursor, round, and the turn deadline. The spike decides whether
   progress notifications during the hold keep a harness's call alive.
-- **Identity:** bind participant ↔ `Mcp-Session-Id` at `join`. Rejoin by name rebinds the
-  seat to the new session id (system event). Calls from an unbound session are refused
-  with "call join first".
+- **Identity:** `join` returns a key; every other tool takes it. Rejoin by name issues a new
+  key and invalidates the old one (system event). An unknown key is refused with "call join".
 - **Turn boundary:** on a post, timeout, skip or holder leave → append post, flush queued
   human messages, apply pending leaves/late joins, evaluate round-end rules, grant next.
 - **Round-end rules, in order:** round cap → Ended; all done → Paused, awaiting human
@@ -101,7 +117,7 @@ Each phase ends with its gate: tests green, `ruff check --select D` clean, commi
    written to stand alone with no prompt. E2E tests rerun 1–7 over HTTP with mock clients;
    `test_durability.py` covers 8 (kill -9, restart, no gaps or duplicates, reopens Paused).
    Also test port-in-use exit status and the SIGINT shutdown that answers open waits.
-4. **Human client.** `human/client.py` with all nine commands, queued-message indicator,
+4. **Human client.** `human_client.py` with all nine commands, queued-message indicator,
    distinct system-event styling, status line. E2E test drives the HTTP routes; manual run
    for the terminal UI.
 5. **Real harnesses.** `docs/setup/claude-code.md`, `docs/setup/antigravity.md`,

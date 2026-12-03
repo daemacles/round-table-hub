@@ -31,7 +31,7 @@ def ev_joined(name: str, seat: int, description: str, enters_round: int | None) 
             the session started.
     """
     when = f" It takes turns from round {enters_round}." if enters_round else ""
-    return f"{name} joined in seat {seat}: {description}.{when}"
+    return f"{name} joined in seat {seat}: {description.rstrip().rstrip('.')}.{when}"
 
 
 def ev_rejoined(name: str) -> str:
