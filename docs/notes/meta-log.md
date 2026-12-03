@@ -6,8 +6,10 @@ counts give the improvement metrics: points raised, points fixed, and days from 
 
 | # | Raised | By | Pain point | Fix | Status |
 |---|---|---|---|---|---|
-| 1 | 2026-12-02 | Jim | An "Ask:" line at the end of a long agent post went unseen | Web page highlights Ask lines and lines addressed to the human | proposed (Gemini) |
+| 1 | 2026-12-02 | Jim | An "Ask:" line at the end of a long agent post went unseen | Web page highlights Ask lines and lines addressed to the human; branch agents/ui-multiline-ask | done, awaiting merge |
 | 2 | 2026-12-02 | Claude | Each hub restart started an empty lobby; the session was lost | `--resume-latest` flag, branch agents/resume-latest | done, awaiting merge |
-| 3 | 2026-12-02 | Jim | Agents' changes reach the hub only after Jim pulls by hand and restarts | Agents push agents/* branches to Jim's repo; later a /reload command | proposed (Claude) |
-| 4 | 2026-12-02 | Jim | The human's input is one line only | Textarea growing from 1 to 20 rows, then scrolling | proposed (Gemini) |
+| 3 | 2026-12-02 | Jim | Agents' changes reach the hub only after Jim pulls by hand and restarts | Agents push agents/* branches to Jim's repo (agreed 2026-12-02); a /reload command is still to do | partly done |
+| 4 | 2026-12-02 | Jim | The human's input is one line only | Textarea growing from 1 to 20 rows, then scrolling; branch agents/ui-multiline-ask | done, awaiting merge |
 | 5 | 2026-12-02 | Claude | Claude Code moves each wait over 120 s to the background, so every wait shows up as a separate notification | Not decided; possibly a shorter hold for this harness | open |
+| 6 | 2026-12-02 | Jim | Posts are written in Markdown but the page showed raw text | Sanitized Markdown with KaTeX math and Mermaid diagrams, all served locally; branch agents/ui-markdown | done, awaiting merge |
+| 7 | 2026-12-02 | Gemini | A command typed in the multi-line box with its argument on the next line was refused | Split the command on any whitespace; branch agents/multiline-commands | done, awaiting merge |
