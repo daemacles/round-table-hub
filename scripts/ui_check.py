@@ -336,6 +336,70 @@ async def run_cdp_assertions(
         assert arrow_draft["restored"] == "my unsent draft", arrow_draft
         print(f"PASS composer ArrowDown/ArrowUp preserves drafts: {arrow_draft}")
 
+        menu_keys = await cdp.eval(
+            """(() => {
+              const ta = document.getElementById('line-input');
+              const menu = document.getElementById('slash-menu');
+              const form = document.getElementById('composer-form');
+              let submits = 0;
+              const onSubmit = (ev) => { submits += 1; ev.preventDefault(); ev.stopImmediatePropagation(); };
+              form.addEventListener('submit', onSubmit, true);
+
+              ta.value = 'hi @j';
+              ta.setSelectionRange(5, 5);
+              ta.dispatchEvent(new Event('input'));
+              ta.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+              const afterMentionEnter = ta.value;
+              const hiddenAfterMentionEnter = menu.classList.contains('hidden');
+              const submitsAfterMentionEnter = submits;
+
+              ta.value = '/res';
+              ta.setSelectionRange(4, 4);
+              ta.dispatchEvent(new Event('input'));
+              const slashVisible = !menu.classList.contains('hidden');
+              ta.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+              const afterSlashEnter = ta.value;
+              const hiddenAfterSlashEnter = menu.classList.contains('hidden');
+              const submitsAfterSlashEnter = submits;
+
+              ta.value = 'hi @j';
+              ta.setSelectionRange(5, 5);
+              ta.dispatchEvent(new Event('input'));
+              ta.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+              const afterEsc = ta.value;
+              const hiddenAfterEsc = menu.classList.contains('hidden');
+              ta.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+              const submitsAfterClosedEnter = submits;
+
+              form.removeEventListener('submit', onSubmit, true);
+              ta.value = '';
+              ta.dispatchEvent(new Event('input'));
+              return {
+                afterMentionEnter,
+                hiddenAfterMentionEnter,
+                submitsAfterMentionEnter,
+                slashVisible,
+                afterSlashEnter,
+                hiddenAfterSlashEnter,
+                submitsAfterSlashEnter,
+                afterEsc,
+                hiddenAfterEsc,
+                submitsAfterClosedEnter,
+              };
+            })()"""
+        )
+        assert menu_keys["afterMentionEnter"] == "hi @jim ", menu_keys
+        assert menu_keys["hiddenAfterMentionEnter"] is True, menu_keys
+        assert menu_keys["submitsAfterMentionEnter"] == 0, menu_keys
+        assert menu_keys["slashVisible"] is True, menu_keys
+        assert menu_keys["afterSlashEnter"] == "/resume", menu_keys
+        assert menu_keys["hiddenAfterSlashEnter"] is True, menu_keys
+        assert menu_keys["submitsAfterSlashEnter"] == 0, menu_keys
+        assert menu_keys["afterEsc"] == "hi @j", menu_keys
+        assert menu_keys["hiddenAfterEsc"] is True, menu_keys
+        assert menu_keys["submitsAfterClosedEnter"] == 1, menu_keys
+        print(f"PASS menu Enter/Esc completion behavior: {menu_keys}")
+
         if screenshot_path is not None:
             shot = await cdp.call("Page.captureScreenshot", {"format": "png"})
             screenshot_path.parent.mkdir(parents=True, exist_ok=True)

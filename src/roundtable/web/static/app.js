@@ -1084,7 +1084,7 @@
           updateSlashMenu();
           return;
         }
-        if (e.key === "Tab") {
+        if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !e.isComposing)) {
           e.preventDefault();
           applySlashCompletion(state.slashMatches[state.slashIndex]);
           return;
