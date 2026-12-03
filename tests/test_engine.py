@@ -6,6 +6,8 @@ rejoining, limit changes and restoring a session from its transcript. Acceptance
 durability across a real crash, is in test_durability.py.
 """
 
+import random
+
 import pytest
 
 from roundtable.engine import HUMAN, Engine, Refusal, State, TurnStatus
@@ -30,6 +32,8 @@ def make(**limit_overrides: object) -> tuple[Engine, list[Entry], FakeClock]:
     """Builds an engine whose sink collects entries into a list the test can inspect."""
     stored: list[Entry] = []
     clock = FakeClock()
+    # Seat order unless a test asks otherwise, so turn sequences are predictable.
+    limit_overrides.setdefault("random_first", False)
     engine = Engine(Limits(**limit_overrides), sink=stored.append, clock=clock)
     return engine, stored, clock
 
@@ -587,3 +591,72 @@ def test_restore_drops_passes_made_before_a_human_message() -> None:
     restored.resume()
     restored.post(keys["c"], "", kind="pass")
     assert restored.state is State.RUNNING
+
+
+# ----- Random first seat ----------------------------------------------------------------------
+
+
+def test_start_begins_at_a_random_seat_and_the_round_wraps_round_the_roster() -> None:
+    # A seeded generator makes the random choice repeatable; the order must still wrap.
+    engine, stored, _ = make(random_first=True)
+    for name in "abc":
+        engine.join(name, name)
+    engine._rng = random.Random(1)
+    engine.start("goal")
+    first = events(stored, "round_first")[0].event["name"]
+    order = []
+    for _ in range(3):
+        holder = engine.status().holder
+        order.append(holder)
+        engine.post(engine._seat_by_name(holder).key, "x")
+    names = list("abc")
+    at = names.index(first)
+    assert order == names[at:] + names[:at]
+
+
+def test_resume_between_rounds_picks_a_new_random_seat_and_every_seat_gets_picked() -> (
+    None
+):
+    picked = set()
+    for seed in range(20):
+        engine, _, _ = make(random_first=True)
+        keys = {n: engine.join(n, n).key for n in "abc"}
+        engine._rng = random.Random(seed)
+        engine.start("goal")
+        for _ in range(2):
+            engine.post(keys[engine.status().holder], "x")
+        engine.pause()  # takes effect when the last seat's turn ends the round
+        engine.post(keys[engine.status().holder], "x")
+        assert engine.status().round == 2 and engine.status().holder is None
+        engine.resume()
+        picked.add(engine.status().holder)
+    assert picked == set("abc")
+
+
+def test_restore_keeps_the_rounds_first_seat() -> None:
+    engine, stored, clock = make(random_first=True)
+    keys = {n: engine.join(n, n).key for n in "abc"}
+    engine._rng = random.Random(3)
+    engine.start("goal")
+    first = engine.status().holder
+    engine.post(keys[first], "x")
+    expected_next = engine.status().holder
+    restored = Engine.restore(
+        list(stored), Limits(random_first=True), sink=stored.append, clock=clock
+    )
+    assert restored._rotation()[0] == first
+    assert restored._resume_to == expected_next
+
+
+def test_roster_shows_claimed_seats_and_last_call_time() -> None:
+    engine, stored, clock = make()
+    a = engine.join("a", "x").key
+    engine.join("b", "y")
+    clock.now = 50.0
+    engine.status_for(a)
+    roster = {s["name"]: s for s in engine.status().roster}
+    assert roster["a"]["claimed"] and roster["a"]["last_seen"].startswith(
+        "1970-01-01T00:00:50"
+    )
+    restored = Engine.restore(list(stored), Limits(), sink=lambda e: None, clock=clock)
+    assert all(not s["claimed"] for s in restored.status().roster)

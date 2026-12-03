@@ -59,6 +59,11 @@ def ev_paused(reason: str) -> str:
     return f"Session paused: {reason}"
 
 
+def ev_round_first(round_no: int, name: str) -> str:
+    """Returns the text recorded when a round's first speaker is chosen at random."""
+    return f"Round {round_no} starts with {name}."
+
+
 def ev_resumed() -> str:
     """Returns the text recorded when the human resumes the session."""
     return "Session resumed."

@@ -121,7 +121,12 @@ def main(argv: list[str] | None = None) -> int:
             )
             for name, value in given.items():
                 if LIMIT_INFO[name].runtime:
-                    engine.set_limit(name, value)
+                    # Only a real change is recorded, so restarting with the same flags adds
+                    # nothing to the transcript.
+                    wanted = Limits()
+                    wanted.set_from_text(name, value, at_runtime=True)
+                    if getattr(wanted, name) != getattr(engine.limits, name):
+                        engine.set_limit(name, value)
                 else:
                     flag = name.replace("_", "-")
                     console.warn(

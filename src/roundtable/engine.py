@@ -20,6 +20,7 @@ Seat identity uses a key returned by `join`, not the transport's session id. Bot
 measured so far speak an MCP protocol revision with no sessions (docs/notes/harness-limits.md).
 """
 
+import random
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -74,6 +75,8 @@ class Seat:
         leaving: True once the agent asked to leave; the seat is removed at the next boundary.
         cursor: Highest sequence number already delivered to this agent.
         timeouts: Consecutive turn timeouts; reset when the agent posts.
+        last_seen: When the agent last made a call with its key, in Unix-epoch seconds; `None`
+            since a restart until it calls again.
     """
 
     name: str
@@ -83,6 +86,7 @@ class Seat:
     leaving: bool = False
     cursor: int = 0
     timeouts: int = 0
+    last_seen: float | None = None
 
 
 @dataclass(frozen=True)
@@ -174,6 +178,7 @@ class Engine:
         clock: Callable[[], float],
         log: Callable[[str], None] | None = None,
         *,
+        rng: random.Random | None = None,
         _restoring: bool = False,
     ) -> None:
         """Creates the object; see the class description for its lifecycle.
@@ -184,8 +189,16 @@ class Engine:
                 returns. It must store the entry durably or raise.
             clock: Returns the current time in Unix-epoch seconds.
             log: Receives one line of text per console-worthy status change; `None` discards them.
+            rng: Chooses which seat starts a round after a start, goal change or resume; a
+                seeded one makes the order repeatable in tests. `None` uses a fresh one.
         """
         self.limits = limits
+        self._rng = rng or random.Random()
+        # The seat each round starts from; rounds go round the roster from here. None means
+        # the first seat. Changed only at the start of a round, so a round never skips a seat.
+        self._first: str | None = None
+        # Set by a goal change or resume; the next round to start picks a random first seat.
+        self._reshuffle = False
         self._sink = sink
         self._clock = clock
         self._log = log or (lambda _line: None)
@@ -247,6 +260,7 @@ class Engine:
         rejoined = seat is not None
         if seat is not None:
             seat.key = key
+            seat.last_seen = self._clock()
             seat.description = description or seat.description
             seat.leaving = False
             self._system(messages.ev_rejoined(name), {"type": "rejoin", "name": name})
@@ -254,7 +268,7 @@ class Engine:
             if len(self._seats) >= self.limits.max_seats:
                 raise Refusal(messages.refuse_full(self.limits.max_seats))
             enters = 1 if self._state is State.LOBBY else self._round + 1
-            seat = Seat(name, description, key, enters)
+            seat = Seat(name, description, key, enters, last_seen=self._clock())
             self._seats.append(seat)
             self._system(
                 messages.ev_joined(
@@ -468,6 +482,7 @@ class Engine:
         self._state = State.RUNNING
         self._round = 1
         self._system(messages.ev_started(goal), {"type": "start", "goal": goal})
+        self._pick_first()
         self._grant(self._rotation()[0])
 
     def pause(self) -> str:
@@ -509,6 +524,12 @@ class Engine:
         rotation = self._rotation()
         if not rotation:
             raise Refusal(messages.refuse_no_seats())
+        self._reshuffle = True
+        if not self._tally.took_turn:
+            # No one has spoken this round, so it can start afresh from a random seat.
+            self._pick_first()
+            rotation = self._rotation()
+            self._resume_to = rotation[0]
         target = self._resume_to if self._resume_to in rotation else rotation[0]
         self._state = State.RUNNING
         self._pause_reason = ""
@@ -554,6 +575,7 @@ class Engine:
         self._goal = goal
         self._tally.passed.clear()
         self._tally.done.clear()
+        self._reshuffle = True
         self._system(messages.ev_goal(goal), {"type": "goal", "goal": goal})
 
     def set_limit(self, name: str, text: str) -> Any:
@@ -671,6 +693,9 @@ class Engine:
                     "description": s.description,
                     "in_rotation": s.name in rotation,
                     "leaving": s.leaving,
+                    # A restored seat has no key until its agent joins again.
+                    "claimed": bool(s.key),
+                    "last_seen": format_ts(s.last_seen) if s.last_seen else None,
                 }
                 for s in self._seats
             ],
@@ -755,6 +780,8 @@ class Engine:
                 engine._goal = ev["goal"]
                 if kind == "start":
                     engine._state = State.RUNNING
+            elif kind == "round_first":
+                engine._first = ev["name"]
             elif kind == "end":
                 ended = True
         # The transcript does not record what each agent was sent, so assume an agent had seen
@@ -851,6 +878,8 @@ class Engine:
                 pause_reason = messages.reason_checkpoint(completed)
             self._round += 1
             self._tally = _RoundTally()
+            if self._reshuffle:
+                self._pick_first()
             rotation = self._rotation()
             nxt = rotation[0] if rotation else None
             if nxt is None:
@@ -902,9 +931,32 @@ class Engine:
             )
 
     def _rotation(self) -> list[str]:
-        """Returns the names of the seats taking turns in the current round, in seat order."""
+        """Returns the seats taking turns in the current round, in turn order.
+
+        Turn order is seat order, started at this round's first seat and wrapping round.
+        """
         current = max(self._round, 1)
-        return [s.name for s in self._seats if s.enters_round <= current]
+        names = [s.name for s in self._seats if s.enters_round <= current]
+        if self._first in names:
+            at = names.index(self._first)
+            names = names[at:] + names[:at]
+        return names
+
+    def _pick_first(self) -> None:
+        """Chooses at random the seat that starts the current round, and records the choice.
+
+        Recorded so a restarted hub rebuilds the same turn order; see `restore`.
+        """
+        self._reshuffle = False
+        self._first = None
+        names = self._rotation()
+        if not names or not self.limits.random_first:
+            return
+        self._first = self._rng.choice(names)
+        self._system(
+            messages.ev_round_first(self._round, self._first),
+            {"type": "round_first", "round": self._round, "name": self._first},
+        )
 
     def _system(self, text: str, event: dict[str, Any]) -> Entry:
         """Records a hub event as a system entry and logs it to the console."""
@@ -968,10 +1020,14 @@ class Engine:
     def _seat_by_key(self, key: str) -> Seat:
         """Finds the seat a key belongs to.
 
+        Side effects:
+            Records the time as the seat's `last_seen`, since every agent call passes here.
+
         Raises:
             Refusal: No seat has this key.
         """
         for seat in self._seats:
             if seat.key and secrets.compare_digest(seat.key, key):
+                seat.last_seen = self._clock()
                 return seat
         raise Refusal(messages.refuse_bad_key())

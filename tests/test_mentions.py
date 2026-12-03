@@ -46,7 +46,7 @@ def test_email_addresses_and_repeats_are_not_extra_mentions() -> None:
 
 def test_posts_store_mentions_that_survive_a_restart_and_match_the_schema() -> None:
     stored: list[Entry] = []
-    engine = Engine(Limits(), sink=stored.append, clock=lambda: 0.0)
+    engine = Engine(Limits(random_first=False), sink=stored.append, clock=lambda: 0.0)
     a = engine.join("Claude", "x").key
     engine.join("Gemini", "y")
     engine.start("goal")

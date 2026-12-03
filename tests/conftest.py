@@ -117,6 +117,10 @@ def start_hub(
         str(port),
         "--transcript-dir",
         str(tdir),
+        # Seat order, so scripted agents know who speaks first; tests of the random order
+        # pass the flag again to turn it on.
+        "--random-first",
+        "off",
         *extra,
     ]
     proc = subprocess.Popen(

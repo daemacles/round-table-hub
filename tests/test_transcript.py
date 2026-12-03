@@ -31,7 +31,9 @@ def run_session(path: Path) -> Engine:
     """Plays a short session covering every entry kind, writing it to a real file."""
     writer = TranscriptWriter(path)
     clock = iter(range(1_800_000_000, 1_800_100_000)).__next__
-    engine = Engine(Limits(), sink=writer.append, clock=lambda: float(clock()))
+    engine = Engine(
+        Limits(random_first=False), sink=writer.append, clock=lambda: float(clock())
+    )
     a = engine.join("a", "agent a").key
     b = engine.join("b", "agent b").key
     engine.set_limit("max_rounds", "5")
@@ -77,7 +79,7 @@ def test_sink_failure_leaves_entry_unrecorded() -> None:
         if len(calls) > 1:
             raise OSError("disk full")
 
-    engine = Engine(Limits(), sink=failing_sink, clock=lambda: 0.0)
+    engine = Engine(Limits(random_first=False), sink=failing_sink, clock=lambda: 0.0)
     with pytest.raises(OSError):
         engine.join("a", "x")
     assert len(engine.entries) == 1
@@ -133,7 +135,15 @@ def test_restore_from_file_matches_live_state(tmp_path: Path) -> None:
     writer.close()
     assert restored.state is State.PAUSED
     assert limits.max_rounds == 5
-    assert restored.status().roster == live.status().roster
+
+    # Whether an agent is connected is not session state, so a restore starts with none.
+    def seats(engine: Engine) -> list[dict]:
+        return [
+            {k: v for k, v in s.items() if k not in ("claimed", "last_seen")}
+            for s in engine.status().roster
+        ]
+
+    assert seats(restored) == seats(live)
     assert restored.status().round == live.status().round
     assert restored.status().goal == live.status().goal
     assert [e.seq for e in load(path)] == list(range(1, len(live.entries) + 2))

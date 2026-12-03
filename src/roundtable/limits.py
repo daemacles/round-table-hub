@@ -35,6 +35,8 @@ class Limits:
         history_page: Most transcript entries returned by one join or transcript read.
         max_seats: Most agent seats in a session.
         verbose: Whether the console prints per-call detail.
+        random_first: Whether a start, goal change or resume makes the next round begin at a
+            random seat instead of the first.
     """
 
     max_rounds: int = 20
@@ -48,6 +50,7 @@ class Limits:
     history_page: int = 50
     max_seats: int = 4
     verbose: bool = False
+    random_first: bool = True
 
     def as_dict(self) -> dict[str, Any]:
         """Returns every limit as a name-to-value mapping, in declaration order."""
@@ -115,6 +118,9 @@ LIMIT_INFO: dict[str, LimitInfo] = {
     ),
     "max_seats": LimitInfo(False, 1, "Most agent seats in a session"),
     "verbose": LimitInfo(True, 0, "Print per-call detail to the console"),
+    "random_first": LimitInfo(
+        True, 0, "After a start, goal change or resume, begin the next round at a random seat"
+    ),
 }
 
 DEFAULTS = Limits()

@@ -19,7 +19,7 @@ from roundtable.limits import Limits
 
 def engine_with_two() -> Engine:
     """Returns an engine in the lobby with agents a and b joined."""
-    engine = Engine(Limits(), sink=lambda e: None, clock=lambda: 0.0)
+    engine = Engine(Limits(random_first=False), sink=lambda e: None, clock=lambda: 0.0)
     engine.join("a", "first")
     engine.join("b", "second")
     return engine
