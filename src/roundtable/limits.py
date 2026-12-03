@@ -1,0 +1,149 @@
+"""Session limits: the tunable numbers that govern turns, rounds and message size.
+
+The hub's command line sets their starting values, and the human can change most of them while
+the session runs with `/set` (docs/SPEC.md, Options). The engine reads them on every decision,
+so a change takes effect at the next point the engine consults that limit. Options that only
+the command line sets, such as the port or transcript directory, are not limits and live in the
+hub's command-line module.
+"""
+
+from dataclasses import asdict, dataclass, fields
+from typing import Any
+
+
+class LimitError(ValueError):
+    """Raised when a limit name is unknown, not settable at run time, or given a bad value."""
+
+
+@dataclass
+class Limits:
+    """The current value of every session limit.
+
+    One instance belongs to the engine for the whole session. It is changed only through
+    `set_from_text`, which validates the value, so every field always holds a legal value.
+
+    Attributes:
+        max_rounds: Round cap. The session ends after this many complete rounds. Zero means
+            no cap: the session runs until the human ends it.
+        turn_timeout_s: Seconds a token holder has to post before the hub moves the token on.
+        max_message_chars: Longest agent post accepted, in characters.
+        checkpoint_rounds: Pause for the human after every this many rounds. Zero turns
+            checkpoints off.
+        timeout_pause_after: Consecutive timeouts by one seat that make the hub pause.
+        wait_hold_s: Longest time, in seconds, the hub holds one waiting call open. Must stay
+            below the shortest tool-call limit of any harness in use.
+        history_page: Most transcript entries returned by one join or transcript read.
+        max_seats: Most agent seats in a session.
+        verbose: Whether the console prints per-call detail.
+    """
+
+    max_rounds: int = 20
+    turn_timeout_s: int = 600
+    max_message_chars: int = 8000
+    checkpoint_rounds: int = 0
+    timeout_pause_after: int = 2
+    # Placeholder until the harness measurements in docs/notes/harness-limits.md set it.
+    wait_hold_s: int = 50
+    history_page: int = 50
+    max_seats: int = 4
+    verbose: bool = False
+
+    def as_dict(self) -> dict[str, Any]:
+        """Returns every limit as a name-to-value mapping, in declaration order."""
+        return asdict(self)
+
+    def set_from_text(self, name: str, text: str, *, at_runtime: bool) -> Any:
+        """Validates a new value given as text and stores it.
+
+        Args:
+            name: The limit to change.
+            text: The new value as typed by a person. Integers for numeric limits;
+                `on`, `off`, `true` or `false` for flags.
+            at_runtime: True when the change comes from the human during a session, which
+                refuses limits that only the command line may set.
+
+        Returns:
+            The value stored, converted to the limit's type.
+
+        Raises:
+            LimitError: The name is unknown, the limit is fixed at run time, or the value
+                cannot be parsed or is out of range. Nothing is changed.
+        """
+        if name not in LIMIT_INFO:
+            raise LimitError(
+                f"Unknown limit '{name}'. Known limits: {', '.join(LIMIT_INFO)}."
+            )
+        info = LIMIT_INFO[name]
+        if at_runtime and not info.runtime:
+            raise LimitError(f"'{name}' can only be set when the hub starts.")
+        value = _parse(name, text, info.minimum)
+        setattr(self, name, value)
+        return value
+
+
+@dataclass(frozen=True)
+class LimitInfo:
+    """What the human client needs to know about one limit beyond its value.
+
+    Attributes:
+        runtime: Whether `/set` may change it while the hub runs.
+        minimum: Smallest legal value for a numeric limit; ignored for flags.
+        help: One line describing the limit, shown by `/get`.
+    """
+
+    runtime: bool
+    minimum: int
+    help: str
+
+
+LIMIT_INFO: dict[str, LimitInfo] = {
+    "max_rounds": LimitInfo(True, 0, "Round cap; 0 means no cap"),
+    "turn_timeout_s": LimitInfo(True, 1, "Seconds a token holder has to post"),
+    "max_message_chars": LimitInfo(
+        True, 1, "Longest agent post accepted, in characters"
+    ),
+    "checkpoint_rounds": LimitInfo(
+        True, 0, "Pause for the human every N rounds; 0 is off"
+    ),
+    "timeout_pause_after": LimitInfo(
+        True, 1, "Consecutive timeouts by one seat before pausing"
+    ),
+    "wait_hold_s": LimitInfo(True, 1, "Longest hold of one waiting call, in seconds"),
+    "history_page": LimitInfo(
+        True, 1, "Most entries returned by one join or transcript read"
+    ),
+    "max_seats": LimitInfo(False, 1, "Most agent seats in a session"),
+    "verbose": LimitInfo(True, 0, "Print per-call detail to the console"),
+}
+
+DEFAULTS = Limits()
+
+# Every limit field must have its description above; checked once at import.
+assert set(LIMIT_INFO) == {f.name for f in fields(Limits)}
+
+
+def _parse(name: str, text: str, minimum: int) -> Any:
+    """Converts a typed value to the limit's type and checks its range.
+
+    Args:
+        name: The limit being set; its type is taken from the default value.
+        text: The value as typed.
+        minimum: Smallest legal value for numeric limits.
+
+    Raises:
+        LimitError: The text does not parse or is below the minimum.
+    """
+    if isinstance(getattr(DEFAULTS, name), bool):
+        lowered = text.strip().lower()
+        if lowered in ("on", "true", "yes", "1"):
+            return True
+        if lowered in ("off", "false", "no", "0"):
+            return False
+        raise LimitError(f"'{name}' takes on or off, not '{text}'.")
+    try:
+        value = int(text.strip())
+    except ValueError:
+        raise LimitError(f"'{name}' takes a whole number, not '{text}'.") from None
+    if value < minimum:
+        raise LimitError(f"'{name}' must be at least {minimum}.")
+    return value

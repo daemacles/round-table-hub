@@ -1,0 +1,465 @@
+"""Floor-control rules, tested on the engine alone with a fake clock and an in-memory sink.
+
+Covers acceptance tests 1 to 7 of docs/SPEC.md at the engine level, plus the rules around
+them: one post per turn, passes and done votes, checkpoints, skips, leaves, late joins,
+rejoining, limit changes and restoring a session from its transcript. Acceptance test 8,
+durability across a real crash, is in test_durability.py.
+"""
+
+import pytest
+
+from roundtable.engine import HUMAN, Engine, Refusal, State, TurnStatus
+from roundtable.entry import HUB, Entry, Kind
+from roundtable.limits import Limits
+
+
+class FakeClock:
+    """A clock that only moves when the test advances it, in seconds."""
+
+    def __init__(self, start: float = 1_800_000_000.0) -> None:
+        self.now = start
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def make(**limit_overrides: object) -> tuple[Engine, list[Entry], FakeClock]:
+    """Builds an engine whose sink collects entries into a list the test can inspect."""
+    stored: list[Entry] = []
+    clock = FakeClock()
+    engine = Engine(Limits(**limit_overrides), sink=stored.append, clock=clock)
+    return engine, stored, clock
+
+
+def seated(
+    n: int = 2, **limit_overrides: object
+) -> tuple[Engine, list[Entry], FakeClock, list[str]]:
+    """Builds an engine with n agents named a, b, c and so on joined, not yet started."""
+    engine, stored, clock = make(**limit_overrides)
+    keys = [engine.join(chr(ord("a") + i), f"agent {i}").key for i in range(n)]
+    return engine, stored, clock, keys
+
+
+def events(stored: list[Entry], kind: str) -> list[Entry]:
+    """Returns the system entries of one event type."""
+    return [e for e in stored if e.event and e.event["type"] == kind]
+
+
+# ----- Acceptance 1: join ---------------------------------------------------------------------
+
+
+def test_join_lists_roster_in_seat_order() -> None:
+    engine, stored, _ = make()
+    first = engine.join("claude", "Claude Code")
+    second = engine.join("gemini", "Antigravity")
+    assert (first.seat, second.seat) == (1, 2)
+    assert second.roster == [("claude", "Claude Code"), ("gemini", "Antigravity")]
+    assert [r["name"] for r in engine.status().roster] == ["claude", "gemini"]
+    assert len(events(stored, "join")) == 2
+
+
+def test_join_refuses_reserved_names_and_full_session() -> None:
+    engine, _, _ = make(max_seats=2)
+    for name in (HUMAN, HUB, "  "):
+        with pytest.raises(Refusal):
+            engine.join(name, "x")
+    engine.join("a", "x")
+    engine.join("b", "x")
+    with pytest.raises(Refusal, match="seats are taken"):
+        engine.join("c", "x")
+
+
+def test_rejoin_reclaims_seat_and_invalidates_old_key() -> None:
+    engine, stored, _, keys = seated(2)
+    again = engine.join("a", "agent 0 reconnected")
+    assert again.rejoined and again.seat == 1 and again.key != keys[0]
+    with pytest.raises(Refusal, match="key is not recognized"):
+        engine.status_for(keys[0])
+    assert engine.status_for(again.key) is TurnStatus.WAITING
+    assert len(events(stored, "rejoin")) == 1
+
+
+def test_join_returns_one_page_and_points_to_the_rest() -> None:
+    engine, _, _ = make(history_page=3)
+    # Session start plus four joins makes five entries before the rejoin below.
+    for i in range(4):
+        engine.join(f"n{i}", "x")
+    late = engine.join("n0", "rejoin", start_seq=1)
+    assert [e.seq for e in late.entries] == [1, 2, 3]
+    assert late.more_from == 4
+
+
+# ----- Acceptance 2: refusal ------------------------------------------------------------------
+
+
+def test_out_of_turn_post_is_refused_names_holder_and_writes_nothing() -> None:
+    engine, stored, _, (_a, b) = seated(2)
+    engine.start("goal")
+    before = len(stored)
+    with pytest.raises(Refusal, match="a holds the token"):
+        engine.post(b, "hello")
+    assert len(stored) == before
+
+
+def test_second_post_in_one_turn_is_refused() -> None:
+    engine, _, _, (a, _b) = seated(2)
+    engine.start("goal")
+    engine.post(a, "one")
+    with pytest.raises(Refusal, match="b holds the token"):
+        engine.post(a, "two")
+
+
+def test_oversized_post_is_refused_with_the_limit() -> None:
+    engine, stored, _, (a, _b) = seated(2, max_message_chars=10)
+    engine.start("goal")
+    before = len(stored)
+    with pytest.raises(Refusal, match="limit is 10"):
+        engine.post(a, "x" * 11)
+    assert len(stored) == before
+    assert engine.status_for(a) is TurnStatus.YOUR_TURN
+
+
+def test_empty_message_and_unknown_kind_are_refused() -> None:
+    engine, _, _, (a, _b) = seated(2)
+    engine.start("goal")
+    with pytest.raises(Refusal):
+        engine.post(a, "   ")
+    with pytest.raises(Refusal):
+        engine.post(a, "hi", kind="shout")
+    engine.post(a, "", kind="pass")
+
+
+# ----- Acceptance 3: alternation --------------------------------------------------------------
+
+
+def test_two_agents_alternate_for_five_rounds() -> None:
+    engine, stored, _, (a, b) = seated(2, max_rounds=5)
+    engine.start("goal")
+    for rnd in range(1, 6):
+        for key, name in ((a, "a"), (b, "b")):
+            assert engine.status_for(key) is TurnStatus.YOUR_TURN
+            other = b if key == a else a
+            assert engine.status_for(other) is TurnStatus.WAITING
+            engine.post(key, f"{name} in round {rnd}")
+    speech = [(e.speaker, e.round) for e in stored if e.kind is Kind.MESSAGE]
+    assert speech == [(n, r) for r in range(1, 6) for n in ("a", "b")]
+    assert engine.state is State.ENDED
+
+
+def test_start_needs_two_agents_and_a_goal() -> None:
+    engine, _, _ = make()
+    engine.join("a", "x")
+    with pytest.raises(Refusal, match="at least two"):
+        engine.start("goal")
+    engine.join("b", "x")
+    with pytest.raises(Refusal):
+        engine.start("  ")
+    engine.start("goal")
+    with pytest.raises(Refusal):
+        engine.start("again")
+
+
+# ----- Acceptance 4: interjection -------------------------------------------------------------
+
+
+def test_human_message_lands_after_holder_post_and_reaches_next_speaker() -> None:
+    engine, stored, _, (a, b) = seated(2)
+    engine.start("goal")
+    engine.take_new(b)
+    assert engine.human_say("please consider X") is True
+    assert stored[-1].speaker != HUMAN
+    engine.post(a, "a speaks")
+    tail = [(e.speaker, e.text) for e in stored[-2:]]
+    assert tail == [("a", "a speaks"), (HUMAN, "please consider X")]
+    assert engine.status_for(b) is TurnStatus.YOUR_TURN
+    assert [e.speaker for e in engine.take_new(b)] == ["a", HUMAN]
+
+
+def test_human_message_outside_a_turn_is_recorded_at_once() -> None:
+    engine, stored, _, _ = seated(2)
+    assert engine.human_say("hello from the lobby") is False
+    assert stored[-1].speaker == HUMAN
+
+
+# ----- Acceptance 5: pause --------------------------------------------------------------------
+
+
+def test_pause_waits_for_turn_end_and_resume_continues_with_next_seat() -> None:
+    engine, _, _, (a, b) = seated(2)
+    engine.start("goal")
+    engine.pause()
+    assert engine.status_for(a) is TurnStatus.YOUR_TURN
+    engine.post(a, "finishing my turn")
+    assert engine.state is State.PAUSED
+    assert engine.status_for(b) is TurnStatus.PAUSED
+    with pytest.raises(Refusal):
+        engine.post(b, "sneaking in")
+    engine.resume()
+    assert engine.status_for(b) is TurnStatus.YOUR_TURN
+
+
+def test_resume_before_turn_end_cancels_pending_pause() -> None:
+    engine, _, _, (a, b) = seated(2)
+    engine.start("goal")
+    engine.pause()
+    engine.resume()
+    engine.post(a, "x")
+    assert engine.state is State.RUNNING
+    assert engine.status_for(b) is TurnStatus.YOUR_TURN
+
+
+# ----- Acceptance 6: timeout ------------------------------------------------------------------
+
+
+def test_silent_holder_times_out_and_token_moves_on() -> None:
+    engine, stored, clock, (a, b) = seated(2, turn_timeout_s=60)
+    engine.start("goal")
+    clock.advance(59)
+    engine.tick()
+    assert engine.status_for(a) is TurnStatus.YOUR_TURN
+    clock.advance(1)
+    engine.tick()
+    assert [e.event["name"] for e in events(stored, "timeout")] == ["a"]
+    assert engine.status_for(b) is TurnStatus.YOUR_TURN
+
+
+def test_repeated_timeouts_pause_the_session() -> None:
+    engine, _, clock, (_a, b) = seated(2, turn_timeout_s=10, timeout_pause_after=2)
+    engine.start("goal")
+    clock.advance(10)
+    engine.tick()
+    engine.post(b, "b speaks")
+    clock.advance(10)
+    engine.tick()
+    assert engine.state is State.PAUSED
+    assert "a timed out 2 turns" in engine.status().pause_reason
+
+
+def test_posting_resets_the_timeout_count() -> None:
+    engine, _, clock, (a, b) = seated(2, turn_timeout_s=10, timeout_pause_after=2)
+    engine.start("goal")
+    clock.advance(10)
+    engine.tick()
+    engine.post(b, "b")
+    engine.post(a, "a is back")
+    engine.post(b, "b")
+    clock.advance(10)
+    engine.tick()
+    assert engine.state is State.RUNNING
+
+
+# ----- Acceptance 7: end ----------------------------------------------------------------------
+
+
+def test_round_cap_ends_session_and_every_status_is_ended() -> None:
+    engine, stored, _, (a, b) = seated(2, max_rounds=1)
+    engine.start("goal")
+    engine.post(a, "x")
+    engine.post(b, "y")
+    assert engine.state is State.ENDED
+    assert engine.status_for(a) is TurnStatus.ENDED
+    assert engine.status_for(b) is TurnStatus.ENDED
+    assert "round cap" in events(stored, "end")[0].text
+    with pytest.raises(Refusal):
+        engine.post(a, "after the end")
+
+
+def test_zero_round_cap_means_no_cap() -> None:
+    engine, _, _, (a, b) = seated(2, max_rounds=0)
+    engine.start("goal")
+    for _ in range(30):
+        engine.post(a, "x")
+        engine.post(b, "y")
+    assert engine.state is State.RUNNING
+
+
+def test_human_end_flushes_queued_messages_first() -> None:
+    engine, stored, _, _ = seated(2)
+    engine.start("goal")
+    engine.human_say("last words")
+    engine.end()
+    assert [e.speaker for e in stored[-2:]] == [HUMAN, HUB]
+
+
+# ----- Round-end rules ------------------------------------------------------------------------
+
+
+def test_all_pass_round_pauses() -> None:
+    engine, _, _, (a, b) = seated(2)
+    engine.start("goal")
+    engine.post(a, "", kind="pass")
+    engine.post(b, "", kind="pass")
+    assert engine.state is State.PAUSED
+    assert "passed" in engine.status().pause_reason
+    engine.resume()
+    assert engine.status_for(a) is TurnStatus.YOUR_TURN
+    assert engine.status().round == 2
+
+
+def test_all_done_round_pauses_for_human_confirmation() -> None:
+    engine, _, _, (a, b) = seated(2)
+    engine.start("goal")
+    engine.post(a, "I think we're done", done=True)
+    engine.post(b, "", kind="pass", done=True)
+    assert engine.state is State.PAUSED
+    assert "/end" in engine.status().pause_reason
+
+
+def test_partial_done_vote_does_not_pause() -> None:
+    engine, _, _, (a, b) = seated(2)
+    engine.start("goal")
+    engine.post(a, "done", done=True)
+    engine.post(b, "not yet")
+    assert engine.state is State.RUNNING
+
+
+def test_checkpoint_pauses_every_n_rounds() -> None:
+    engine, _, _, (a, b) = seated(2, checkpoint_rounds=2)
+    engine.start("goal")
+    engine.post(a, "1")
+    engine.post(b, "1")
+    assert engine.state is State.RUNNING
+    engine.post(a, "2")
+    engine.post(b, "2")
+    assert engine.state is State.PAUSED
+    assert "checkpoint" in engine.status().pause_reason
+
+
+# ----- Skips, leaves, late joins --------------------------------------------------------------
+
+
+def test_skip_moves_token_without_counting_a_timeout() -> None:
+    engine, stored, _, (_a, b) = seated(2)
+    engine.start("goal")
+    engine.skip()
+    assert engine.status_for(b) is TurnStatus.YOUR_TURN
+    assert events(stored, "skip") and not events(stored, "timeout")
+
+
+def test_holder_leaving_ends_its_turn_now() -> None:
+    engine, stored, _, (a, b, _c) = seated(3)
+    engine.start("goal")
+    engine.leave(a)
+    assert engine.status_for(b) is TurnStatus.YOUR_TURN
+    assert [r["name"] for r in engine.status().roster] == ["b", "c"]
+    assert events(stored, "leave")[0].event["name"] == "a"
+
+
+def test_non_holder_leaving_is_removed_at_next_boundary() -> None:
+    engine, _, _, (a, b, c) = seated(3)
+    engine.start("goal")
+    engine.leave(b)
+    assert [r["name"] for r in engine.status().roster] == ["a", "b", "c"]
+    engine.post(a, "x")
+    assert [r["name"] for r in engine.status().roster] == ["a", "c"]
+    assert engine.status_for(c) is TurnStatus.YOUR_TURN
+
+
+def test_late_joiner_enters_next_round_in_last_seat() -> None:
+    engine, _, _, (a, b) = seated(2)
+    engine.start("goal")
+    late = engine.join("c", "late")
+    assert late.seat == 3
+    engine.post(a, "x")
+    engine.post(b, "y")
+    assert engine.status_for(a) is TurnStatus.YOUR_TURN
+    engine.post(a, "x")
+    engine.post(b, "y")
+    assert engine.status_for(late.key) is TurnStatus.YOUR_TURN
+
+
+def test_late_joiner_does_not_block_all_pass_in_its_first_round() -> None:
+    engine, _, _, (a, b) = seated(2)
+    engine.start("goal")
+    engine.join("c", "late")
+    engine.post(a, "", kind="pass")
+    engine.post(b, "", kind="pass")
+    assert engine.state is State.PAUSED
+
+
+# ----- Limits and goal ------------------------------------------------------------------------
+
+
+def test_set_limit_is_recorded_and_validated() -> None:
+    engine, stored, _, _ = seated(2)
+    assert engine.set_limit("max_rounds", "3") == 3
+    assert events(stored, "set")[-1].event == {
+        "type": "set",
+        "name": "max_rounds",
+        "value": 3,
+    }
+    for bad in (
+        ("max_rounds", "-1"),
+        ("max_seats", "6"),
+        ("nope", "1"),
+        ("turn_timeout_s", "abc"),
+    ):
+        with pytest.raises(Refusal):
+            engine.set_limit(*bad)
+
+
+def test_goal_change_is_recorded() -> None:
+    engine, stored, _, _ = seated(2)
+    engine.start("first goal")
+    engine.set_goal("second goal")
+    assert events(stored, "goal")[0].event["goal"] == "second goal"
+    assert engine.status().goal == "second goal"
+
+
+# ----- Delivery and transcript reads ----------------------------------------------------------
+
+
+def test_take_new_delivers_each_entry_once() -> None:
+    engine, _, _, (a, b) = seated(2)
+    engine.start("goal")
+    engine.post(a, "one")
+    first = engine.take_new(b)
+    assert first and engine.take_new(b) == []
+
+
+def test_read_transcript_pages_without_moving_delivery() -> None:
+    engine, _stored, _, (_a, b) = seated(2, history_page=2)
+    engine.start("goal")
+    page, more = engine.read_transcript(b, since_seq=0)
+    assert [e.seq for e in page] == [1, 2] and more == 3
+    page, more = engine.read_transcript(b, since_seq=2, limit=100)
+    assert [e.seq for e in page] == [3, 4]
+    assert engine.take_new(b)
+
+
+# ----- Restore --------------------------------------------------------------------------------
+
+
+def test_restore_reopens_paused_with_seats_round_and_next_speaker() -> None:
+    engine, stored, clock, (a, b, c) = seated(3, max_rounds=7)
+    engine.start("goal")
+    engine.post(a, "x")
+    engine.post(b, "y")
+    engine.post(c, "z")
+    engine.post(a, "round 2")
+    reopened: list[Entry] = []
+    limits = Limits()
+    restored = Engine.restore(list(stored), limits, sink=reopened.append, clock=clock)
+    assert restored.state is State.PAUSED
+    assert limits.max_rounds == 7
+    assert [r["name"] for r in restored.status().roster] == ["a", "b", "c"]
+    assert restored.status().round == 2
+    assert reopened[0].seq == len(stored) + 1
+    keys = {n: restored.join(n, "back").key for n in ("a", "b", "c")}
+    restored.resume()
+    assert restored.status_for(keys["b"]) is TurnStatus.YOUR_TURN
+
+
+def test_restore_after_round_end_starts_next_round() -> None:
+    engine, stored, clock, (a, b) = seated(2)
+    engine.start("goal")
+    engine.post(a, "x")
+    engine.post(b, "y")
+    restored = Engine.restore(list(stored), Limits(), sink=lambda e: None, clock=clock)
+    keys = {n: restored.join(n, "back").key for n in ("a", "b")}
+    restored.resume()
+    assert restored.status().round == 2
+    assert restored.status_for(keys["a"]) is TurnStatus.YOUR_TURN

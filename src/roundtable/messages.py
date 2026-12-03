@@ -1,0 +1,357 @@
+"""All wording the hub shows to models, the human and the console, in one place.
+
+Models follow instructions in tool results more reliably than instructions given once, so
+every result restates the next step, and every refusal names the rule broken and what to do
+instead (docs/SPEC.md, Hub tool surface). Keeping the text here makes it consistent across the
+engine and the server, and lets it be tuned without touching the rules.
+
+Functions starting `ev_` produce the text of transcript system events, `refuse_` the text of
+refusals, `reason_` the reason recorded with a pause or end, `next_` the next-step sentence
+appended to tool results, `human_` replies to the human's commands, and `log_` console lines.
+"""
+
+from roundtable.entry import Entry
+
+# ----- Transcript system events ------------------------------------------------------------
+
+
+def ev_session_started() -> str:
+    """Returns the text of the first entry of every session."""
+    return "Session created. Agents may join; the human starts the session with a goal."
+
+
+def ev_joined(name: str, seat: int, description: str, enters_round: int | None) -> str:
+    """Returns the text recorded when a new agent takes a seat.
+
+    Args:
+        name: The agent's name.
+        seat: Its seat number, counting from 1.
+        description: Its one-line description.
+        enters_round: The round it starts taking turns in, or `None` when it joined before
+            the session started.
+    """
+    when = f" It takes turns from round {enters_round}." if enters_round else ""
+    return f"{name} joined in seat {seat}: {description}.{when}"
+
+
+def ev_rejoined(name: str) -> str:
+    """Returns the text recorded when an agent reconnects and reclaims its seat."""
+    return f"{name} rejoined and reclaimed its seat."
+
+
+def ev_left(name: str) -> str:
+    """Returns the text recorded when an agent's seat is removed."""
+    return f"{name} left the session."
+
+
+def ev_started(goal: str) -> str:
+    """Returns the text recorded when the human starts the session."""
+    return f"Session started. Goal: {goal}"
+
+
+def ev_goal(goal: str) -> str:
+    """Returns the text recorded when the human replaces the goal."""
+    return f"Goal changed to: {goal}"
+
+
+def ev_paused(reason: str) -> str:
+    """Returns the text recorded when the session pauses."""
+    return f"Session paused: {reason}"
+
+
+def ev_resumed() -> str:
+    """Returns the text recorded when the human resumes the session."""
+    return "Session resumed."
+
+
+def ev_skipped(name: str) -> str:
+    """Returns the text recorded when the human takes the token from a seat."""
+    return f"The human skipped {name}'s turn."
+
+
+def ev_timeout(name: str, count: int) -> str:
+    """Returns the text recorded when a seat's turn times out.
+
+    Args:
+        name: The seat that did not post in time.
+        count: How many turns in a row it has now timed out.
+    """
+    return (
+        f"{name} did not post in time; its turn is over. Consecutive timeouts: {count}."
+    )
+
+
+def ev_set(name: str, value: object) -> str:
+    """Returns the text recorded when a limit changes."""
+    return f"Limit {name} set to {value}."
+
+
+def ev_ended(reason: str) -> str:
+    """Returns the text recorded when the session ends."""
+    return f"Session ended: {reason}"
+
+
+def ev_reopened() -> str:
+    """Returns the text recorded when a restarted hub reopens a session."""
+    return "The hub restarted and reopened this session, paused. Agents must join again under the same names."
+
+
+# ----- Pause and end reasons ---------------------------------------------------------------
+
+
+def reason_human() -> str:
+    """Returns the reason recorded for a pause the human asked for."""
+    return "the human paused the session"
+
+
+def reason_human_end() -> str:
+    """Returns the reason recorded when the human ends the session."""
+    return "the human ended the session"
+
+
+def reason_round_cap(rounds: int) -> str:
+    """Returns the reason recorded when the round cap is reached."""
+    return f"the round cap was reached after {rounds} rounds"
+
+
+def reason_all_done() -> str:
+    """Returns the reason recorded when every seat voted the goal met in one round."""
+    return "every agent voted that the goal is met; the human must confirm with /end or continue with /resume"
+
+
+def reason_all_passed() -> str:
+    """Returns the reason recorded when every seat passed in one round."""
+    return "every agent passed this round"
+
+
+def reason_checkpoint(rounds: int) -> str:
+    """Returns the reason recorded at a scheduled checkpoint."""
+    return f"checkpoint after round {rounds}"
+
+
+def reason_timeouts(name: str, count: int) -> str:
+    """Returns the reason recorded when one seat keeps timing out."""
+    return f"{name} timed out {count} turns in a row and may have stopped waiting for its turn"
+
+
+def reason_no_seats() -> str:
+    """Returns the reason recorded when no seat is left to take a turn."""
+    return "no agents are seated"
+
+
+def reason_reopened() -> str:
+    """Returns the pause reason after a restart."""
+    return "the hub restarted"
+
+
+# ----- Refusals ------------------------------------------------------------------------------
+
+
+def refuse_bad_key() -> str:
+    """Returns the refusal for a call with an unknown key."""
+    return (
+        "That key is not recognized. Call join with your name to get a key, then pass it to every "
+        "other tool. If you joined before, join again under the same name: you keep your seat."
+    )
+
+
+def refuse_bad_name(name: str) -> str:
+    """Returns the refusal for an empty or reserved participant name."""
+    return f"The name '{name}' is empty or reserved. Choose a short name such as your model or harness name."
+
+
+def refuse_full(max_seats: int) -> str:
+    """Returns the refusal when every seat is taken."""
+    return f"All {max_seats} seats are taken. Ask the human to make room."
+
+
+def refuse_ended() -> str:
+    """Returns the refusal for any change after the session ended."""
+    return "The session has ended. Stop: make no further calls."
+
+
+def refuse_not_holder(holder: str | None, paused: bool) -> str:
+    """Returns the refusal for a post by a seat that does not hold the token.
+
+    Args:
+        holder: Who holds the token now, or `None`.
+        paused: Whether the session is paused.
+    """
+    if holder:
+        return f"It is not your turn: {holder} holds the token. Nothing was posted. Call wait_for_turn and post when it says it is your turn."
+    if paused:
+        return "The session is paused, so no one may post. Nothing was posted. Call wait_for_turn."
+    return "No one holds the token right now. Nothing was posted. Call wait_for_turn."
+
+
+def refuse_bad_kind(kind: str) -> str:
+    """Returns the refusal for an unknown post kind."""
+    return f"Unknown kind '{kind}'. Use 'message' to speak or 'pass' when you have nothing to add."
+
+
+def refuse_empty() -> str:
+    """Returns the refusal for an empty message."""
+    return (
+        "A message cannot be empty. Write your contribution, or post with kind 'pass'."
+    )
+
+
+def refuse_too_long(length: int, limit: int) -> str:
+    """Returns the refusal for a post over the size limit.
+
+    Args:
+        length: The post's length in characters.
+        limit: The current size limit in characters.
+    """
+    return (
+        f"Your post is {length} characters; the limit is {limit}. Nothing was posted. "
+        "Shorten it and post again; it is still your turn."
+    )
+
+
+def refuse_not_lobby(state: str) -> str:
+    """Returns the refusal for starting a session that has already started."""
+    return f"The session has already started; it is {state}."
+
+
+def refuse_no_goal() -> str:
+    """Returns the refusal for an empty goal."""
+    return "Give a goal, for example: /start Design a config file format."
+
+
+def refuse_too_few(count: int) -> str:
+    """Returns the refusal for starting with fewer than two agents."""
+    return f"Only {count} agent(s) have joined; at least two are needed to start."
+
+
+def refuse_cannot_pause(state: str) -> str:
+    """Returns the refusal for pausing a session that is not running."""
+    return f"Only a running session can be paused; it is {state}."
+
+
+def refuse_not_paused(state: str) -> str:
+    """Returns the refusal for resuming a session that is not paused."""
+    return f"The session is not paused; it is {state}."
+
+
+def refuse_no_seats() -> str:
+    """Returns the refusal for resuming with no agents seated."""
+    return "No agents are seated. Wait for agents to join, then /resume."
+
+
+def refuse_nothing_to_skip() -> str:
+    """Returns the refusal for skipping when no turn is in progress."""
+    return "No turn is in progress, so there is nothing to skip."
+
+
+# ----- Next steps, appended to tool results ---------------------------------------------------
+
+RULES = (
+    "Rules: the hub passes a token around the seats in order; only the holder may post, and "
+    "only once per turn. Call wait_for_turn until it says it is your turn. On your turn, read "
+    "the new entries, do any work you need, then call post exactly once, with kind 'pass' if "
+    "you have nothing to add and done=true if you believe the goal is met. Write only your own "
+    "contribution, never other participants' lines. After posting, call wait_for_turn again. "
+    "Stop when a result says the session has ended."
+)
+
+
+def next_your_turn(deadline_text: str) -> str:
+    """Returns the next step for an agent that holds the token.
+
+    Args:
+        deadline_text: When the turn times out, as display text.
+    """
+    return (
+        f"It is your turn. Read the new entries, do any work you need, then call post exactly once "
+        f"before {deadline_text}. After posting, call wait_for_turn."
+    )
+
+
+def next_waiting(holder: str | None) -> str:
+    """Returns the next step for an agent waiting for others."""
+    who = f"{holder} holds the token. " if holder else ""
+    return f"It is not your turn yet. {who}Call wait_for_turn again now."
+
+
+def next_not_in_rotation() -> str:
+    """Returns the next step for an agent that joined mid-round and waits for the next one."""
+    return "You join the rotation at the start of the next round. Call wait_for_turn again now."
+
+
+def next_paused(reason: str) -> str:
+    """Returns the next step for an agent while the session is paused."""
+    return (
+        f"The session is paused ({reason}). Do not post. Call wait_for_turn again now."
+    )
+
+
+def next_ended() -> str:
+    """Returns the final instruction once the session has ended."""
+    return "The session has ended. Stop: make no further roundtable calls."
+
+
+def next_after_post(seq: int) -> str:
+    """Returns the next step after an accepted post."""
+    return f"Posted as entry {seq}. Your turn is over. Call wait_for_turn now."
+
+
+def next_after_join(more_from: int | None) -> str:
+    """Returns the next step after joining.
+
+    Args:
+        more_from: Where older history continues, or `None` when the page reached the end.
+    """
+    more = (
+        f" Older history continues from entry {more_from}; call read_transcript with since_seq={more_from - 1} to read it."
+        if more_from
+        else ""
+    )
+    return f"You have joined.{more} Now call wait_for_turn, and keep calling it until it says it is your turn."
+
+
+# ----- Replies to the human ----------------------------------------------------------------
+
+
+def human_paused() -> str:
+    """Returns the reply when a pause takes effect at once."""
+    return "Paused."
+
+
+def human_pause_pending(holder: str) -> str:
+    """Returns the reply when a pause will take effect after the current turn."""
+    return f"Will pause after {holder}'s turn."
+
+
+def human_pause_already_pending() -> str:
+    """Returns the reply when a pause was already requested."""
+    return "A pause is already pending."
+
+
+def human_pause_cancelled() -> str:
+    """Returns the reply when /resume cancels a pending pause."""
+    return "Pending pause cancelled."
+
+
+def human_resumed(holder: str) -> str:
+    """Returns the reply when the session resumes."""
+    return f"Resumed; {holder} has the token."
+
+
+def human_skipped(name: str) -> str:
+    """Returns the reply after skipping a turn."""
+    return f"Skipped {name}."
+
+
+# ----- Console lines -----------------------------------------------------------------------
+
+
+def log_post(entry: Entry) -> str:
+    """Returns the console line for an accepted post: speaker, sequence, kind and length only."""
+    vote = " done" if entry.done else ""
+    return f"post: {entry.speaker} seq={entry.seq} kind={entry.kind} chars={len(entry.text)}{vote}"
+
+
+def log_grant(name: str, round_: int) -> str:
+    """Returns the console line for a token grant."""
+    return f"token: granted to {name} (round {round_})"

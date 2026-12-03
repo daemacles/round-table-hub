@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://localhost/roundtable/entry.schema.json",
+  "title": "Round Table Hub transcript entry",
+  "description": "One line of a session's JSONL transcript. See docs/SPEC.md, Message model.",
+  "type": "object",
+  "required": ["seq", "ts", "speaker", "kind", "text", "round", "done"],
+  "additionalProperties": false,
+  "properties": {
+    "seq": {
+      "description": "Position in the transcript, starting at 1, with no gaps.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "ts": {
+      "description": "When the hub accepted the entry, ISO 8601 UTC with a Z suffix.",
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"
+    },
+    "speaker": {
+      "description": "A participant name, or 'hub' for system events.",
+      "type": "string",
+      "minLength": 1
+    },
+    "kind": {
+      "description": "Speech, a deliberate pass, or a hub event.",
+      "enum": ["message", "pass", "system"]
+    },
+    "text": {
+      "description": "The content; empty is allowed for a pass.",
+      "type": "string"
+    },
+    "round": {
+      "description": "The round the entry belongs to; 0 before the session starts.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "done": {
+      "description": "The speaker's vote that the goal is met.",
+      "type": "boolean"
+    },
+    "event": {
+      "description": "System entries only: the structured facts behind the text, so a restarted hub can rebuild its state.",
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "type": "string" }
+      }
+    }
+  },
+  "if": { "properties": { "kind": { "const": "system" } } },
+  "then": { "properties": { "speaker": { "const": "hub" }, "done": { "const": false } } },
+  "else": { "not": { "required": ["event"] } }
+}

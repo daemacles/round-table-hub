@@ -1,0 +1,938 @@
+"""Floor control: the rules for who may speak, when rounds end, and when the session stops.
+
+This is the hub's functional core. It holds the whole session state in memory and changes it
+only through the methods below. It does no networking, no waiting and no file handling of its
+own. The server wraps it: it turns tool calls and human commands into method calls, wakes
+waiting agents after each change, and calls `tick` when a turn deadline passes. Tests drive it
+directly with a fake clock.
+
+Terms, from docs/SPEC.md: a *seat* is an agent's place in the turn order; the *token* is the
+right to post, held by one seat at a time; a *turn* ends when the holder posts, times out, is
+skipped or leaves; a *round* is one pass of the token through every seat; the *turn boundary*
+is the moment between one turn's end and the next grant.
+
+Every change that the transcript must record becomes an entry passed to the sink before the
+method returns, so a caller that acknowledges after the method returns never acknowledges an
+unsaved entry. Status changes that are not transcript entries, such as token grants, go to the
+optional log callback for the console.
+
+Seat identity uses a key returned by `join`, not the transport's session id. Both harnesses
+measured so far speak an MCP protocol revision with no sessions (docs/notes/harness-limits.md).
+"""
+
+import secrets
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Any
+
+from roundtable import messages
+from roundtable.entry import HUB, Entry, Kind, format_ts
+from roundtable.limits import LimitError, Limits
+from roundtable.policy import next_seat
+
+# The human's fixed participant name (docs/SPEC.md, Participants and identity).
+HUMAN = "jim"
+
+
+class State(StrEnum):
+    """The session's lifecycle state (docs/SPEC.md, Session lifecycle)."""
+
+    LOBBY = "lobby"
+    RUNNING = "running"
+    PAUSED = "paused"
+    ENDED = "ended"
+
+
+class TurnStatus(StrEnum):
+    """What a waiting agent should do next."""
+
+    YOUR_TURN = "your_turn"
+    WAITING = "waiting"
+    PAUSED = "paused"
+    ENDED = "ended"
+
+
+class Refusal(Exception):
+    """Raised when a request breaks a rule. Nothing has changed and nothing was recorded.
+
+    The message states the rule broken and what to do instead, in words fit to show a model.
+    """
+
+
+@dataclass
+class Seat:
+    """One agent's membership in the session.
+
+    Attributes:
+        name: Unique participant name.
+        description: One-line self-description given at join.
+        key: The secret the agent passes on each call to prove it holds this seat. Replaced on
+            rejoin, which invalidates the old one.
+        enters_round: First round in which this seat takes turns. A seat that joins a running
+            session waits for the next round.
+        leaving: True once the agent asked to leave; the seat is removed at the next boundary.
+        cursor: Highest sequence number already delivered to this agent.
+        timeouts: Consecutive turn timeouts; reset when the agent posts.
+    """
+
+    name: str
+    description: str
+    key: str
+    enters_round: int
+    leaving: bool = False
+    cursor: int = 0
+    timeouts: int = 0
+
+
+@dataclass(frozen=True)
+class JoinResult:
+    """What a joining agent receives.
+
+    Attributes:
+        key: The secret to pass on every later call.
+        seat: The agent's position in seat order, counting from 1.
+        roster: Every seat in order, as name and description pairs.
+        goal: The session goal, or empty text before the human sets one.
+        entries: One page of the transcript, starting at the requested sequence number.
+        more_from: First sequence number not included in `entries`, or `None` when the page
+            reached the end of the transcript.
+        rejoined: True when this join reclaimed an existing seat.
+    """
+
+    key: str
+    seat: int
+    roster: list[tuple[str, str]]
+    goal: str
+    entries: list[Entry]
+    more_from: int | None
+    rejoined: bool
+
+
+@dataclass(frozen=True)
+class Status:
+    """A read-only snapshot of the session for the human client and the console.
+
+    Attributes:
+        state: Lifecycle state.
+        round: Current round; zero before the session starts.
+        holder: Name of the seat holding the token, or `None`.
+        deadline: When the holder's turn times out, in Unix-epoch seconds, or `None`.
+        pause_reason: Why the session is paused, or empty text.
+        pause_pending: True when a pause will take effect at the end of the current turn.
+        goal: The session goal.
+        roster: Seats in order, each with name, description and whether it is in the rotation.
+        last_seq: Sequence number of the newest entry.
+        queued: Human messages waiting for the next turn boundary.
+        limits: Every limit's current value.
+    """
+
+    state: State
+    round: int
+    holder: str | None
+    deadline: float | None
+    pause_reason: str
+    pause_pending: bool
+    goal: str
+    roster: list[dict[str, Any]]
+    last_seq: int
+    queued: int
+    limits: dict[str, Any]
+
+
+@dataclass
+class _RoundTally:
+    """What each seat did in the current round, for the all-pass and all-done rules."""
+
+    passed: set[str] = field(default_factory=set)
+    done: set[str] = field(default_factory=set)
+    took_turn: set[str] = field(default_factory=set)
+
+
+class Engine:
+    """One session's floor-control state machine.
+
+    Created once per session, either fresh or rebuilt from a transcript with `restore`. Every
+    method runs to completion without waiting, and none is safe to call concurrently: the
+    server calls them from one event loop. Methods that break a rule raise `Refusal` and
+    change nothing.
+
+    Usage:
+        engine = Engine(Limits(), sink=writer.append)
+        key = engine.join("claude", "Claude Code").key
+        engine.start("Design a parser")   # human command; grants the first turn
+        engine.status_for(key)            # YOUR_TURN, WAITING, PAUSED or ENDED
+        engine.take_new(key)              # entries this agent has not yet seen
+        engine.post(key, "My proposal ...")
+        engine.tick()                     # call at or after next_deadline()
+    """
+
+    def __init__(
+        self,
+        limits: Limits,
+        sink: Callable[[Entry], None],
+        clock: Callable[[], float],
+        log: Callable[[str], None] | None = None,
+        *,
+        _restoring: bool = False,
+    ) -> None:
+        """Creates the object; see the class description for its lifecycle.
+
+        Args:
+            limits: Starting limits. The engine keeps and mutates this object.
+            sink: Receives every new transcript entry, in order, before the creating method
+                returns. It must store the entry durably or raise.
+            clock: Returns the current time in Unix-epoch seconds.
+            log: Receives one line of text per console-worthy status change; `None` discards them.
+        """
+        self.limits = limits
+        self._sink = sink
+        self._clock = clock
+        self._log = log or (lambda _line: None)
+        self._entries: list[Entry] = []
+        self._seats: list[Seat] = []
+        self._state = State.LOBBY
+        self._round = 0
+        self._goal = ""
+        self._holder: str | None = None
+        self._deadline: float | None = None
+        self._pause_pending = False
+        # Why a pending pause was requested, when the hub rather than the human requested it.
+        self._pending_reason: str | None = None
+        self._pause_reason = ""
+        # The seat that will get the token when a pause ends; None means the first seat.
+        self._resume_to: str | None = None
+        self._tally = _RoundTally()
+        self._human_queue: list[str] = []
+        self._human_cursor = 0
+        # Incremented on every change, so the server can tell waiters something happened.
+        self.version = 0
+        if not _restoring:
+            self._system(
+                messages.ev_session_started(),
+                {"type": "session_start", "limits": limits.as_dict()},
+            )
+
+    # ----- Agent operations -------------------------------------------------------------------
+
+    def join(self, name: str, description: str, start_seq: int = 1) -> JoinResult:
+        """Adds an agent to the session, or gives an existing seat back to its reconnected agent.
+
+        Joining under a name already seated reclaims that seat and issues a new key; the old
+        key stops working. A new agent joining a running session takes the last seat and
+        starts taking turns in the next round.
+
+        Args:
+            name: Unique participant name, such as `claude`. Not the human's or the hub's name.
+            description: One line saying who the agent is, shown to the others.
+            start_seq: First sequence number of the transcript page to return; at least 1.
+
+        Returns:
+            The new key, the seat number, the roster, the goal and one page of transcript.
+
+        Raises:
+            Refusal: The name is reserved or empty, the session has ended, or every seat is
+                taken.
+        """
+        name = name.strip()
+        if not name or name.lower() in (HUMAN, HUB):
+            raise Refusal(messages.refuse_bad_name(name))
+        if self._state is State.ENDED:
+            raise Refusal(messages.refuse_ended())
+        key = f"{name}-{secrets.token_hex(3)}"
+        seat = self._seat_by_name(name)
+        rejoined = seat is not None
+        if seat is not None:
+            seat.key = key
+            seat.description = description or seat.description
+            seat.leaving = False
+            self._system(messages.ev_rejoined(name), {"type": "rejoin", "name": name})
+        else:
+            if len(self._seats) >= self.limits.max_seats:
+                raise Refusal(messages.refuse_full(self.limits.max_seats))
+            enters = 1 if self._state is State.LOBBY else self._round + 1
+            seat = Seat(name, description, key, enters)
+            self._seats.append(seat)
+            self._system(
+                messages.ev_joined(
+                    name,
+                    len(self._seats),
+                    description,
+                    enters if self._state is not State.LOBBY else None,
+                ),
+                {
+                    "type": "join",
+                    "name": name,
+                    "description": description,
+                    "enters_round": enters,
+                },
+            )
+        page, more_from = self._page(max(1, start_seq), self.limits.history_page)
+        # The agent will catch up on older history through read_transcript, so later waits
+        # deliver only what happens after this join.
+        seat.cursor = self._last_seq()
+        return JoinResult(
+            key=key,
+            seat=self._seats.index(seat) + 1,
+            roster=[(s.name, s.description) for s in self._seats],
+            goal=self._goal,
+            entries=page,
+            more_from=more_from,
+            rejoined=rejoined,
+        )
+
+    def status_for(self, key: str) -> TurnStatus:
+        """Tells an agent whether it holds the token, without consuming any entries.
+
+        Args:
+            key: The agent's key from `join`.
+
+        Raises:
+            Refusal: The key is unknown.
+        """
+        seat = self._seat_by_key(key)
+        if self._state is State.ENDED:
+            return TurnStatus.ENDED
+        if self._holder == seat.name:
+            return TurnStatus.YOUR_TURN
+        if self._state is State.PAUSED:
+            return TurnStatus.PAUSED
+        return TurnStatus.WAITING
+
+    def take_new(self, key: str) -> list[Entry]:
+        """Returns the entries an agent has not yet received and marks them delivered.
+
+        Args:
+            key: The agent's key from `join`.
+
+        Raises:
+            Refusal: The key is unknown.
+        """
+        seat = self._seat_by_key(key)
+        new = self._entries[seat.cursor :]
+        seat.cursor = self._last_seq()
+        return new
+
+    def post(
+        self, key: str, text: str, kind: str = "message", done: bool = False
+    ) -> int:
+        """Records the token holder's one contribution for this turn and passes the token on.
+
+        Args:
+            key: The agent's key from `join`.
+            text: The contribution. May be empty only for a pass.
+            kind: `message` for speech, or `pass` when the agent has nothing to add.
+            done: The agent's vote that the session goal is met.
+
+        Returns:
+            The sequence number the post was stored under.
+
+        Side effects:
+            Ends the turn: queued human messages are recorded after the post, round-end rules
+            are applied, and the token is granted to the next seat or the session pauses or
+            ends.
+
+        Raises:
+            Refusal: The key is unknown, the caller does not hold the token, the kind is
+                unknown, the text is empty for a message, or the text exceeds the size limit.
+                A second post in one turn is refused as not holding the token, because the
+                first post already passed it on. Nothing is recorded.
+        """
+        seat = self._seat_by_key(key)
+        if self._state is State.ENDED:
+            raise Refusal(messages.refuse_ended())
+        if self._holder != seat.name:
+            raise Refusal(
+                messages.refuse_not_holder(self._holder, self._state is State.PAUSED)
+            )
+        if kind not in (Kind.MESSAGE, Kind.PASS):
+            raise Refusal(messages.refuse_bad_kind(kind))
+        if kind == Kind.MESSAGE and not text.strip():
+            raise Refusal(messages.refuse_empty())
+        if len(text) > self.limits.max_message_chars:
+            raise Refusal(
+                messages.refuse_too_long(len(text), self.limits.max_message_chars)
+            )
+        entry = self._append(seat.name, Kind(kind), text, done=done)
+        self._log(messages.log_post(entry))
+        seat.timeouts = 0
+        self._tally.took_turn.add(seat.name)
+        if kind == Kind.PASS:
+            self._tally.passed.add(seat.name)
+        if done:
+            self._tally.done.add(seat.name)
+        self._boundary()
+        return entry.seq
+
+    def read_transcript(
+        self, key: str | None, since_seq: int, limit: int | None = None
+    ) -> tuple[list[Entry], int | None]:
+        """Returns a page of the transcript for rereading, without changing delivery state.
+
+        Args:
+            key: The agent's key, or `None` when the human asks.
+            since_seq: Return entries after this sequence number; zero means from the start.
+            limit: Most entries to return; `None` or anything above the page limit means the
+                page limit.
+
+        Returns:
+            The entries, and the first sequence number not returned, or `None` at the end.
+
+        Raises:
+            Refusal: The key is unknown.
+        """
+        if key is not None:
+            self._seat_by_key(key)
+        cap = (
+            self.limits.history_page
+            if limit is None
+            else max(1, min(limit, self.limits.history_page))
+        )
+        return self._page(max(0, since_seq) + 1, cap)
+
+    def leave(self, key: str) -> None:
+        """Takes an agent out of the session.
+
+        The seat is removed at the next turn boundary. If the agent holds the token, its turn
+        ends now; when no turn is in progress, the seat goes at once.
+
+        Args:
+            key: The agent's key from `join`.
+
+        Raises:
+            Refusal: The key is unknown or the session has ended.
+        """
+        seat = self._seat_by_key(key)
+        if self._state is State.ENDED:
+            raise Refusal(messages.refuse_ended())
+        seat.leaving = True
+        if self._holder == seat.name:
+            self._boundary()
+        elif self._holder is None:
+            self._remove_leavers()
+            self._touch()
+        else:
+            self._touch()
+
+    # ----- Human operations -------------------------------------------------------------------
+
+    def human_say(self, text: str) -> bool:
+        """Delivers a message from the human at the next turn boundary.
+
+        Args:
+            text: The message. Empty text is ignored.
+
+        Returns:
+            True when the message is queued behind a turn in progress; false when it was
+            recorded at once because no turn is in progress.
+
+        Raises:
+            Refusal: The session has ended.
+        """
+        if self._state is State.ENDED:
+            raise Refusal(messages.refuse_ended())
+        if not text.strip():
+            return False
+        if self._holder is not None:
+            self._human_queue.append(text)
+            self._touch()
+            return True
+        self._append(HUMAN, Kind.MESSAGE, text)
+        return False
+
+    def start(self, goal: str) -> None:
+        """Sets the goal and grants the first turn, moving the session out of the lobby.
+
+        Args:
+            goal: What the participants are asked to achieve.
+
+        Raises:
+            Refusal: The session is not in the lobby, the goal is empty, or fewer than two
+                agents have joined.
+        """
+        if self._state is not State.LOBBY:
+            raise Refusal(messages.refuse_not_lobby(self._state))
+        if not goal.strip():
+            raise Refusal(messages.refuse_no_goal())
+        if len(self._seats) < 2:
+            raise Refusal(messages.refuse_too_few(len(self._seats)))
+        self._goal = goal
+        self._state = State.RUNNING
+        self._round = 1
+        self._system(messages.ev_started(goal), {"type": "start", "goal": goal})
+        self._grant(self._rotation()[0])
+
+    def pause(self) -> str:
+        """Stops granting the token once the current turn ends.
+
+        Returns:
+            A line for the human describing what happened.
+
+        Raises:
+            Refusal: The session is not running.
+        """
+        if self._state is not State.RUNNING:
+            raise Refusal(messages.refuse_cannot_pause(self._state))
+        if self._pause_pending:
+            return messages.human_pause_already_pending()
+        if self._holder is None:
+            self._enter_pause(messages.reason_human())
+            return messages.human_paused()
+        self._pause_pending = True
+        self._touch()
+        return messages.human_pause_pending(self._holder)
+
+    def resume(self) -> str:
+        """Continues from a pause or checkpoint, or cancels a pause not yet in effect.
+
+        Returns:
+            A line for the human describing what happened.
+
+        Raises:
+            Refusal: The session is neither paused nor about to pause.
+        """
+        if self._state is State.RUNNING and self._pause_pending:
+            self._pause_pending = False
+            self._touch()
+            return messages.human_pause_cancelled()
+        if self._state is not State.PAUSED:
+            raise Refusal(messages.refuse_not_paused(self._state))
+        self._remove_leavers()
+        rotation = self._rotation()
+        if not rotation:
+            raise Refusal(messages.refuse_no_seats())
+        target = self._resume_to if self._resume_to in rotation else rotation[0]
+        self._state = State.RUNNING
+        self._pause_reason = ""
+        for seat in self._seats:
+            seat.timeouts = 0
+        self._system(messages.ev_resumed(), {"type": "resume"})
+        self._grant(target)
+        return messages.human_resumed(target)
+
+    def skip(self) -> str:
+        """Takes the token from the current holder and moves on.
+
+        Returns:
+            A line for the human describing what happened.
+
+        Raises:
+            Refusal: No seat holds the token.
+        """
+        if self._holder is None:
+            raise Refusal(messages.refuse_nothing_to_skip())
+        name = self._holder
+        self._tally.took_turn.add(name)
+        self._system(messages.ev_skipped(name), {"type": "skip", "name": name})
+        self._boundary()
+        return messages.human_skipped(name)
+
+    def set_goal(self, goal: str) -> None:
+        """Replaces the session goal.
+
+        Args:
+            goal: The new goal.
+
+        Raises:
+            Refusal: The goal is empty or the session has ended.
+        """
+        if self._state is State.ENDED:
+            raise Refusal(messages.refuse_ended())
+        if not goal.strip():
+            raise Refusal(messages.refuse_no_goal())
+        self._goal = goal
+        self._system(messages.ev_goal(goal), {"type": "goal", "goal": goal})
+
+    def set_limit(self, name: str, text: str) -> Any:
+        """Changes a limit at run time and records the change.
+
+        A new turn timeout applies from the next grant; other limits apply at the next point
+        the engine consults them.
+
+        Args:
+            name: The limit to change.
+            text: The new value as typed.
+
+        Returns:
+            The value stored.
+
+        Raises:
+            Refusal: The name is unknown, fixed at run time, or the value is invalid.
+        """
+        if self._state is State.ENDED:
+            raise Refusal(messages.refuse_ended())
+        try:
+            value = self.limits.set_from_text(name, text, at_runtime=True)
+        except LimitError as exc:
+            raise Refusal(str(exc)) from None
+        self._system(
+            messages.ev_set(name, value), {"type": "set", "name": name, "value": value}
+        )
+        return value
+
+    def end(self, reason: str | None = None) -> None:
+        """Ends the session for everyone. Final: nothing can be posted afterwards.
+
+        Args:
+            reason: Why the session ended; `None` means the human ended it.
+
+        Raises:
+            Refusal: The session has already ended.
+        """
+        if self._state is State.ENDED:
+            raise Refusal(messages.refuse_ended())
+        self._flush_human_queue()
+        self._state = State.ENDED
+        self._holder = None
+        self._deadline = None
+        self._pause_pending = False
+        why = reason or messages.reason_human_end()
+        self._system(messages.ev_ended(why), {"type": "end", "reason": why})
+
+    def take_new_human(self) -> list[Entry]:
+        """Returns the entries the human client has not yet received and marks them delivered."""
+        new = self._entries[self._human_cursor :]
+        self._human_cursor = self._last_seq()
+        return new
+
+    # ----- Time ------------------------------------------------------------------------------
+
+    def next_deadline(self) -> float | None:
+        """Returns when the current turn times out, in Unix-epoch seconds, or `None`."""
+        return self._deadline
+
+    def tick(self) -> None:
+        """Applies the turn timeout if its deadline has passed. Safe to call at any time.
+
+        Side effects:
+            On a timeout, records the event and moves the token on. Pauses the session when
+            one seat has timed out too many times in a row.
+        """
+        if (
+            self._deadline is None
+            or self._clock() < self._deadline
+            or self._holder is None
+        ):
+            return
+        name = self._holder
+        seat = self._seat_by_name(name)
+        assert seat is not None
+        seat.timeouts += 1
+        self._tally.took_turn.add(name)
+        self._system(
+            messages.ev_timeout(name, seat.timeouts), {"type": "timeout", "name": name}
+        )
+        if seat.timeouts >= self.limits.timeout_pause_after:
+            self._pause_pending = True
+            self._pending_reason = messages.reason_timeouts(name, seat.timeouts)
+        self._boundary()
+
+    # ----- Read-only views -------------------------------------------------------------------
+
+    @property
+    def state(self) -> State:
+        """The session's lifecycle state."""
+        return self._state
+
+    @property
+    def entries(self) -> list[Entry]:
+        """Every entry so far, oldest first. Callers must not modify the list."""
+        return self._entries
+
+    def status(self) -> Status:
+        """Returns a snapshot of the session for display."""
+        rotation = set(self._rotation())
+        return Status(
+            state=self._state,
+            round=self._round,
+            holder=self._holder,
+            deadline=self._deadline,
+            pause_reason=self._pause_reason,
+            pause_pending=self._pause_pending,
+            goal=self._goal,
+            roster=[
+                {
+                    "name": s.name,
+                    "description": s.description,
+                    "in_rotation": s.name in rotation,
+                    "leaving": s.leaving,
+                }
+                for s in self._seats
+            ],
+            last_seq=self._last_seq(),
+            queued=len(self._human_queue),
+            limits=self.limits.as_dict(),
+        )
+
+    def turn_context(self, key: str) -> dict[str, Any]:
+        """Returns what a waiting agent needs alongside its status: round, holder and deadline.
+
+        Args:
+            key: The agent's key from `join`.
+
+        Raises:
+            Refusal: The key is unknown.
+        """
+        seat = self._seat_by_key(key)
+        return {
+            "name": seat.name,
+            "round": self._round,
+            "holder": self._holder,
+            "deadline": self._deadline,
+            "goal": self._goal,
+            "pause_reason": self._pause_reason,
+            "in_rotation": seat.name in self._rotation(),
+        }
+
+    # ----- Restore ---------------------------------------------------------------------------
+
+    @classmethod
+    def restore(
+        cls,
+        entries: list[Entry],
+        limits: Limits,
+        sink: Callable[[Entry], None],
+        clock: Callable[[], float],
+        log: Callable[[str], None] | None = None,
+    ) -> Engine:
+        """Rebuilds a session from its transcript after a restart, in the paused state.
+
+        Seats keep their names, order and rounds, but their keys are not stored, so every agent
+        must join again under its old name. The human resumes the session when ready.
+
+        Args:
+            entries: The session's transcript, as read from its file.
+            limits: Limits object to fill from the transcript's recorded values.
+            sink: As for the constructor; receives the reopening event.
+            clock: As for the constructor.
+            log: As for the constructor.
+
+        Raises:
+            ValueError: The transcript is empty or does not start with a session-start event.
+        """
+        if not entries or (entries[0].event or {}).get("type") != "session_start":
+            raise ValueError("transcript does not begin with a session start event")
+        engine = cls(limits, sink, clock, log, _restoring=True)
+        engine._entries = list(entries)
+        engine._human_cursor = 0
+        last_turn: str | None = None
+        last_turn_round = 0
+        ended = False
+        for entry in entries:
+            engine._round = max(engine._round, entry.round)
+            ev = entry.event or {}
+            kind = ev.get("type")
+            if kind == "session_start":
+                for name, value in ev.get("limits", {}).items():
+                    if hasattr(limits, name):
+                        setattr(limits, name, value)
+            elif kind == "set":
+                setattr(limits, ev["name"], ev["value"])
+            elif kind == "join":
+                engine._seats.append(
+                    Seat(
+                        ev["name"],
+                        ev.get("description", ""),
+                        "",
+                        int(ev["enters_round"]),
+                    )
+                )
+            elif kind == "leave":
+                engine._seats = [s for s in engine._seats if s.name != ev["name"]]
+            elif kind in ("start", "goal"):
+                engine._goal = ev["goal"]
+                if kind == "start":
+                    engine._state = State.RUNNING
+            elif kind == "end":
+                ended = True
+            # A turn ends with a post, a timeout or a skip; the next turn follows that seat.
+            if entry.kind in (Kind.MESSAGE, Kind.PASS) and engine._seat_by_name(
+                entry.speaker
+            ):
+                last_turn, last_turn_round = entry.speaker, entry.round
+            elif kind in ("timeout", "skip"):
+                last_turn, last_turn_round = ev["name"], entry.round
+        # Rebuild the current round's tally so all-pass and all-done keep counting correctly.
+        for entry in entries:
+            if (
+                entry.round == engine._round
+                and entry.kind in (Kind.MESSAGE, Kind.PASS)
+                and engine._seat_by_name(entry.speaker)
+            ):
+                engine._tally.took_turn.add(entry.speaker)
+                if entry.kind is Kind.PASS:
+                    engine._tally.passed.add(entry.speaker)
+                if entry.done:
+                    engine._tally.done.add(entry.speaker)
+        if ended:
+            engine._state = State.ENDED
+            return engine
+        if engine._state is State.LOBBY:
+            engine._system(messages.ev_reopened(), {"type": "reopen"})
+            return engine
+        rotation = engine._rotation()
+        nxt = (
+            next_seat(rotation, last_turn)
+            if last_turn in rotation and last_turn_round == engine._round
+            else None
+        )
+        if nxt is None and last_turn is not None and last_turn_round == engine._round:
+            engine._round += 1
+            engine._tally = _RoundTally()
+            rotation = engine._rotation()
+        engine._resume_to = nxt or (rotation[0] if rotation else None)
+        engine._state = State.PAUSED
+        engine._pause_reason = messages.reason_reopened()
+        engine._system(messages.ev_reopened(), {"type": "reopen"})
+        return engine
+
+    # ----- Internals -------------------------------------------------------------------------
+
+    def _boundary(self) -> None:
+        """Ends the current turn and either grants the next one, pauses, or ends the session."""
+        ended_turn = self._holder
+        # 1. Human messages typed during the turn land after it, before the next speaker.
+        self._flush_human_queue()
+        # 2. Choose the next speaker in this round, passing over seats that are leaving.
+        rotation = self._rotation()
+        leaving = {s.name for s in self._seats if s.leaving}
+        nxt = (
+            next_seat(rotation, ended_turn, skip=leaving)
+            if ended_turn in rotation
+            else None
+        )
+        self._holder = None
+        self._deadline = None
+        self._remove_leavers()
+        # 3. At the end of a round, apply the round-end rules in order.
+        pause_reason: str | None = None
+        if nxt is None:
+            finished = set(rotation) - leaving
+            completed = self._round
+            if self.limits.max_rounds and completed >= self.limits.max_rounds:
+                self.end(messages.reason_round_cap(completed))
+                return
+            if finished and finished <= self._tally.done:
+                pause_reason = messages.reason_all_done()
+            elif finished and finished <= self._tally.passed:
+                pause_reason = messages.reason_all_passed()
+            elif (
+                self.limits.checkpoint_rounds
+                and completed % self.limits.checkpoint_rounds == 0
+            ):
+                pause_reason = messages.reason_checkpoint(completed)
+            self._round += 1
+            self._tally = _RoundTally()
+            rotation = self._rotation()
+            nxt = rotation[0] if rotation else None
+            if nxt is None:
+                pause_reason = pause_reason or messages.reason_no_seats()
+        # 4. A pending pause, from the human or from repeated timeouts, takes effect now.
+        if self._pause_pending and pause_reason is None:
+            pause_reason = self._pending_reason or messages.reason_human()
+        if pause_reason is not None:
+            self._resume_to = nxt
+            self._enter_pause(pause_reason)
+            return
+        assert nxt is not None
+        self._grant(nxt)
+
+    def _grant(self, name: str) -> None:
+        """Gives the token to a seat and starts its turn clock."""
+        self._holder = name
+        self._deadline = self._clock() + self.limits.turn_timeout_s
+        self._log(messages.log_grant(name, self._round))
+        self._touch()
+
+    def _enter_pause(self, reason: str) -> None:
+        """Moves to the paused state and records why."""
+        self._state = State.PAUSED
+        self._pause_pending = False
+        self._pending_reason = None
+        self._pause_reason = reason
+        self._holder = None
+        self._deadline = None
+        self._system(messages.ev_paused(reason), {"type": "pause", "reason": reason})
+
+    def _flush_human_queue(self) -> None:
+        """Records every queued human message, in the order typed."""
+        queued, self._human_queue = self._human_queue, []
+        for text in queued:
+            self._append(HUMAN, Kind.MESSAGE, text)
+
+    def _remove_leavers(self) -> None:
+        """Removes every seat marked as leaving and records each removal."""
+        for seat in [s for s in self._seats if s.leaving]:
+            self._seats.remove(seat)
+            self._system(
+                messages.ev_left(seat.name), {"type": "leave", "name": seat.name}
+            )
+
+    def _rotation(self) -> list[str]:
+        """Returns the names of the seats taking turns in the current round, in seat order."""
+        current = max(self._round, 1)
+        return [s.name for s in self._seats if s.enters_round <= current]
+
+    def _system(self, text: str, event: dict[str, Any]) -> Entry:
+        """Records a hub event as a system entry and logs it to the console."""
+        entry = self._append(HUB, Kind.SYSTEM, text, event=event)
+        self._log(f"event: {text}")
+        return entry
+
+    def _append(
+        self,
+        speaker: str,
+        kind: Kind,
+        text: str,
+        *,
+        done: bool = False,
+        event: dict[str, Any] | None = None,
+    ) -> Entry:
+        """Creates the next entry, hands it to the sink, then adds it to memory.
+
+        Raises:
+            Exception: Whatever the sink raises; the entry is then not added.
+        """
+        entry = Entry(
+            seq=self._last_seq() + 1,
+            ts=format_ts(self._clock()),
+            speaker=speaker,
+            kind=kind,
+            text=text,
+            round=self._round,
+            done=done,
+            event=event,
+        )
+        self._sink(entry)
+        self._entries.append(entry)
+        self._touch()
+        return entry
+
+    def _touch(self) -> None:
+        """Marks that state changed, so the server wakes waiting callers."""
+        self.version += 1
+
+    def _page(self, first_seq: int, cap: int) -> tuple[list[Entry], int | None]:
+        """Returns up to `cap` entries from `first_seq`, and where the next page starts."""
+        page = self._entries[first_seq - 1 : first_seq - 1 + cap]
+        after = first_seq + len(page)
+        return page, (after if after <= self._last_seq() else None)
+
+    def _last_seq(self) -> int:
+        """Returns the sequence number of the newest entry, or zero when there is none."""
+        return len(self._entries)
+
+    def _seat_by_name(self, name: str | None) -> Seat | None:
+        """Finds a seat by participant name."""
+        return next((s for s in self._seats if s.name == name), None)
+
+    def _seat_by_key(self, key: str) -> Seat:
+        """Finds the seat a key belongs to.
+
+        Raises:
+            Refusal: No seat has this key.
+        """
+        for seat in self._seats:
+            if seat.key and secrets.compare_digest(seat.key, key):
+                return seat
+        raise Refusal(messages.refuse_bad_key())

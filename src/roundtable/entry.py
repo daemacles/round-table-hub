@@ -1,0 +1,102 @@
+"""One transcript entry: the unit every participant sees and the transcript file stores.
+
+The engine creates entries, the transcript writer stores one per line as JSON, and the MCP and
+human interfaces hand them to participants. The file format is fixed by the JSON Schema shipped
+beside this module, `schema/entry.schema.json`; a line written by `to_json` always conforms.
+
+System entries carry an optional `event` object with the structured facts behind their text,
+such as who joined or which limit changed, so a restarted hub can rebuild its state without
+parsing prose.
+"""
+
+import datetime
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Any
+
+# The speaker name the hub uses for its own system events.
+HUB = "hub"
+
+
+class Kind(StrEnum):
+    """What an entry is: speech, a deliberate pass, or a hub event."""
+
+    MESSAGE = "message"
+    PASS = "pass"
+    SYSTEM = "system"
+
+
+@dataclass(frozen=True)
+class Entry:
+    """One immutable line of the transcript.
+
+    Attributes:
+        seq: Position in the transcript, from 1 with no gaps.
+        ts: When the hub accepted the entry, as ISO 8601 UTC text.
+        speaker: A participant's name, or the hub's name for system events.
+        kind: Speech, pass, or system event.
+        text: The content. May be empty only for a pass.
+        round: The round the entry belongs to; zero before the session starts.
+        done: The speaker's vote that the goal is met. Always false for system events.
+        event: For system events only, the structured facts behind the text; `None` otherwise.
+            Its `type` key names the event, for example `join` or `set`.
+    """
+
+    seq: int
+    ts: str
+    speaker: str
+    kind: Kind
+    text: str
+    round: int
+    done: bool = False
+    event: dict[str, Any] | None = None
+
+    def to_json(self) -> dict[str, Any]:
+        """Returns the entry as a JSON-ready mapping in the transcript file's format."""
+        out: dict[str, Any] = {
+            "seq": self.seq,
+            "ts": self.ts,
+            "speaker": self.speaker,
+            "kind": str(self.kind),
+            "text": self.text,
+            "round": self.round,
+            "done": self.done,
+        }
+        if self.event is not None:
+            out["event"] = self.event
+        return out
+
+    @classmethod
+    def from_json(cls, data: dict[str, Any]) -> Entry:
+        """Builds an entry from one parsed transcript line.
+
+        Args:
+            data: The mapping read from one line of a transcript file.
+
+        Raises:
+            KeyError: A required field is missing.
+            ValueError: The kind is not one of the known kinds.
+        """
+        return cls(
+            seq=int(data["seq"]),
+            ts=str(data["ts"]),
+            speaker=str(data["speaker"]),
+            kind=Kind(data["kind"]),
+            text=str(data["text"]),
+            round=int(data["round"]),
+            done=bool(data["done"]),
+            event=data.get("event"),
+        )
+
+
+def format_ts(epoch_s: float) -> str:
+    """Formats a time as the transcript's timestamp text.
+
+    Args:
+        epoch_s: Seconds since the Unix epoch.
+
+    Returns:
+        ISO 8601 UTC text with millisecond precision and a `Z` suffix.
+    """
+    moment = datetime.datetime.fromtimestamp(epoch_s, datetime.UTC)
+    return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
