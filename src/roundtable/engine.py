@@ -418,6 +418,9 @@ class Engine:
     def human_say(self, text: str) -> bool:
         """Delivers a message from the human at the next turn boundary.
 
+        A human message cancels the passes already made this round, because those seats
+        passed without having seen it. Votes that the goal is met are kept.
+
         Args:
             text: The message. Empty text is ignored.
 
@@ -436,7 +439,7 @@ class Engine:
             self._human_queue.append(text)
             self._touch()
             return True
-        self._append(HUMAN, Kind.MESSAGE, text)
+        self._record_human(text)
         return False
 
     def start(self, goal: str) -> None:
@@ -529,6 +532,9 @@ class Engine:
     def set_goal(self, goal: str) -> None:
         """Replaces the session goal.
 
+        Passes and votes that the goal is met, made earlier in this round, are cancelled:
+        they were about the old goal.
+
         Args:
             goal: The new goal.
 
@@ -540,6 +546,8 @@ class Engine:
         if not goal.strip():
             raise Refusal(messages.refuse_no_goal())
         self._goal = goal
+        self._tally.passed.clear()
+        self._tally.done.clear()
         self._system(messages.ev_goal(goal), {"type": "goal", "goal": goal})
 
     def set_limit(self, name: str, text: str) -> Any:
@@ -715,8 +723,6 @@ class Engine:
             raise ValueError("transcript does not begin with a session start event")
         engine = cls(limits, sink, clock, log, _restoring=True)
         engine._entries = list(entries)
-        last_turn: str | None = None
-        last_turn_round = 0
         ended = False
         for entry in entries:
             engine._round = max(engine._round, entry.round)
@@ -745,42 +751,44 @@ class Engine:
                     engine._state = State.RUNNING
             elif kind == "end":
                 ended = True
-            # A turn ends with a post, a timeout or a skip; the next turn follows that seat.
-            if entry.kind in (Kind.MESSAGE, Kind.PASS) and engine._seat_by_name(
+        # Replay the current round in order, applying the same tally rules as the live engine,
+        # so all-pass, all-done and the next speaker come out as they were before the restart.
+        tally = engine._tally
+        for entry in entries:
+            if entry.round != engine._round:
+                continue
+            ev_type = (entry.event or {}).get("type")
+            if ev_type == "goal":
+                tally.passed.clear()
+                tally.done.clear()
+            elif ev_type in ("timeout", "skip"):
+                tally.took_turn.add(entry.event["name"])
+            elif entry.speaker == HUMAN and entry.kind is Kind.MESSAGE:
+                tally.passed.clear()
+            elif entry.kind in (Kind.MESSAGE, Kind.PASS) and engine._seat_by_name(
                 entry.speaker
             ):
-                last_turn, last_turn_round = entry.speaker, entry.round
-            elif kind in ("timeout", "skip"):
-                last_turn, last_turn_round = ev["name"], entry.round
-        # Rebuild the current round's tally so all-pass and all-done keep counting correctly.
-        for entry in entries:
-            if (
-                entry.round == engine._round
-                and entry.kind in (Kind.MESSAGE, Kind.PASS)
-                and engine._seat_by_name(entry.speaker)
-            ):
-                engine._tally.took_turn.add(entry.speaker)
+                tally.took_turn.add(entry.speaker)
                 if entry.kind is Kind.PASS:
-                    engine._tally.passed.add(entry.speaker)
+                    tally.passed.add(entry.speaker)
                 if entry.done:
-                    engine._tally.done.add(entry.speaker)
+                    tally.done.add(entry.speaker)
         if ended:
             engine._state = State.ENDED
             return engine
         if engine._state is State.LOBBY:
             engine._system(messages.ev_reopened(), {"type": "reopen"})
             return engine
+        # Resume at the first seat still to take its turn this round. Seats that left are
+        # already gone from the rotation, so a departed last speaker cannot end the round early.
         rotation = engine._rotation()
-        nxt = (
-            next_seat(rotation, last_turn)
-            if last_turn in rotation and last_turn_round == engine._round
-            else None
-        )
-        if nxt is None and last_turn is not None and last_turn_round == engine._round:
+        waiting = [name for name in rotation if name not in tally.took_turn]
+        if not waiting and tally.took_turn:
+            # Every seat has had its turn: the round ended just before the restart.
             engine._round += 1
             engine._tally = _RoundTally()
-            rotation = engine._rotation()
-        engine._resume_to = nxt or (rotation[0] if rotation else None)
+            waiting = engine._rotation()
+        engine._resume_to = waiting[0] if waiting else None
         engine._state = State.PAUSED
         engine._pause_reason = messages.reason_reopened()
         engine._system(messages.ev_reopened(), {"type": "reopen"})
@@ -858,7 +866,12 @@ class Engine:
         """Records every queued human message, in the order typed."""
         queued, self._human_queue = self._human_queue, []
         for text in queued:
-            self._append(HUMAN, Kind.MESSAGE, text)
+            self._record_human(text)
+
+    def _record_human(self, text: str) -> None:
+        """Records one human message and cancels this round's passes, which predate it."""
+        self._tally.passed.clear()
+        self._append(HUMAN, Kind.MESSAGE, text)
 
     def _remove_leavers(self) -> None:
         """Removes every seat marked as leaving and records each removal."""

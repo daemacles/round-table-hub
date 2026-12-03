@@ -463,3 +463,101 @@ def test_restore_after_round_end_starts_next_round() -> None:
     restored.resume()
     assert restored.status().round == 2
     assert restored.status_for(keys["a"]) is TurnStatus.YOUR_TURN
+
+
+# ----- Vote tallies across goal changes and human messages ------------------------------------
+# Found by the Claude and Gemini seats in a hub session reviewing this code (2 December 2026).
+
+
+def test_goal_change_clears_done_votes() -> None:
+    engine, _, _, (a, b) = seated(2)
+    engine.start("first goal")
+    engine.post(a, "done with the first goal", done=True)
+    engine.set_goal("second goal")
+    engine.post(b, "done", done=True)
+    assert engine.state is State.RUNNING
+
+
+def test_goal_change_clears_pass_votes() -> None:
+    engine, _, _, (a, b) = seated(2)
+    engine.start("first goal")
+    engine.post(a, "", kind="pass")
+    engine.set_goal("second goal")
+    engine.post(b, "", kind="pass")
+    assert engine.state is State.RUNNING
+
+
+def test_human_message_clears_passes_but_keeps_done_votes() -> None:
+    engine, _, _, (a, b) = seated(2)
+    engine.start("goal")
+    engine.post(a, "", kind="pass")
+    engine.human_say("here is something new")
+    engine.post(b, "", kind="pass")
+    assert engine.state is State.RUNNING
+    engine.post(a, "finished", done=True)
+    engine.human_say("thanks")
+    engine.post(b, "finished", done=True)
+    assert engine.state is State.PAUSED
+
+
+# ----- Restore resumes at the right seat ------------------------------------------------------
+
+
+def restored_from(
+    stored: list[Entry], clock: FakeClock
+) -> tuple[Engine, dict[str, str]]:
+    """Rebuilds an engine from a transcript and rejoins every seat; returns it with new keys."""
+    engine = Engine.restore(list(stored), Limits(), sink=lambda e: None, clock=clock)
+    keys = {
+        r["name"]: engine.join(r["name"], "back").key for r in engine.status().roster
+    }
+    return engine, keys
+
+
+def test_restore_after_last_speaker_left_stays_in_round() -> None:
+    engine, stored, clock, (a, b, _c) = seated(3)
+    engine.start("goal")
+    engine.post(a, "x")
+    engine.leave(a)
+    engine.leave(b)
+    assert (engine.status().round, engine.status().holder) == (1, "c")
+    restored, keys = restored_from(stored, clock)
+    assert restored.status().round == 1
+    restored.resume()
+    assert restored.status_for(keys["c"]) is TurnStatus.YOUR_TURN
+
+
+def test_restore_counts_skips_and_timeouts_as_turns() -> None:
+    engine, stored, clock, _keys = seated(3, turn_timeout_s=10)
+    engine.start("goal")
+    engine.skip()
+    clock.advance(10)
+    engine.tick()
+    assert engine.status().holder == "c"
+    restored, keys = restored_from(stored, clock)
+    restored.resume()
+    assert restored.status().round == 1
+    assert restored.status_for(keys["c"]) is TurnStatus.YOUR_TURN
+
+
+def test_restore_drops_votes_cast_before_a_goal_change() -> None:
+    engine, stored, clock, (a, _b) = seated(2)
+    engine.start("first goal")
+    engine.post(a, "done", done=True)
+    engine.set_goal("second goal")
+    restored, keys = restored_from(stored, clock)
+    restored.resume()
+    restored.post(keys["b"], "done", done=True)
+    assert restored.state is State.RUNNING
+
+
+def test_restore_drops_passes_made_before_a_human_message() -> None:
+    engine, stored, clock, (a, b, _c) = seated(3)
+    engine.start("goal")
+    engine.post(a, "", kind="pass")
+    engine.human_say("something new")
+    engine.post(b, "", kind="pass")
+    restored, keys = restored_from(stored, clock)
+    restored.resume()
+    restored.post(keys["c"], "", kind="pass")
+    assert restored.state is State.RUNNING
