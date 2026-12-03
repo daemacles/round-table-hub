@@ -924,8 +924,10 @@
     const cursor = els.lineInput.selectionStart ?? val.length;
     const beforeCursor = val.slice(0, cursor);
     let matches = [];
+    let typedToken = "";
 
     if (val.startsWith("/") && !val.includes(" ") && !val.includes("\n")) {
+      typedToken = val;
       const commands = (state.meta && state.meta.commands) || [];
       const prefix = val.toLowerCase();
       matches = commands
@@ -940,13 +942,14 @@
       const atMatch = /(?:^|[\s([{"'])(@([A-Za-z0-9_-]*))$/.exec(beforeCursor);
       if (atMatch) {
         const tokenWithAt = atMatch[1];
+        typedToken = tokenWithAt;
         const query = atMatch[2];
         const replaceStart = cursor - tokenWithAt.length;
         matches = mentionCandidates(replaceStart, cursor, query);
       }
     }
 
-    if (!matches.length) {
+    if (!matches.length || (matches.length === 1 && matches[0].insert === typedToken)) {
       hideSlashMenu();
       return;
     }

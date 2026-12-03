@@ -371,6 +371,20 @@ async def run_cdp_assertions(
               ta.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
               const submitsAfterClosedEnter = submits;
 
+              ta.value = '/end';
+              ta.setSelectionRange(4, 4);
+              ta.dispatchEvent(new Event('input'));
+              const hiddenOnExactSlash = menu.classList.contains('hidden');
+              ta.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+              const submitsOnExactSlashEnter = submits;
+
+              ta.value = 'hi @jim';
+              ta.setSelectionRange(7, 7);
+              ta.dispatchEvent(new Event('input'));
+              const hiddenOnExactMention = menu.classList.contains('hidden');
+              ta.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+              const submitsOnExactMentionEnter = submits;
+
               form.removeEventListener('submit', onSubmit, true);
               ta.value = '';
               ta.dispatchEvent(new Event('input'));
@@ -385,6 +399,10 @@ async def run_cdp_assertions(
                 afterEsc,
                 hiddenAfterEsc,
                 submitsAfterClosedEnter,
+                hiddenOnExactSlash,
+                submitsOnExactSlashEnter,
+                hiddenOnExactMention,
+                submitsOnExactMentionEnter,
               };
             })()"""
         )
@@ -398,6 +416,10 @@ async def run_cdp_assertions(
         assert menu_keys["afterEsc"] == "hi @j", menu_keys
         assert menu_keys["hiddenAfterEsc"] is True, menu_keys
         assert menu_keys["submitsAfterClosedEnter"] == 1, menu_keys
+        assert menu_keys["hiddenOnExactSlash"] is True, menu_keys
+        assert menu_keys["submitsOnExactSlashEnter"] == 2, menu_keys
+        assert menu_keys["hiddenOnExactMention"] is True, menu_keys
+        assert menu_keys["submitsOnExactMentionEnter"] == 3, menu_keys
         print(f"PASS menu Enter/Esc completion behavior: {menu_keys}")
 
         if screenshot_path is not None:
