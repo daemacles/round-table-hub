@@ -635,6 +635,9 @@
 
   function renderRoster(s) {
     const roster = s.roster || [];
+    const waitHoldS = Number(s.limits && s.limits.wait_hold_s) || 150;
+    const staleAfterMs = waitHoldS * 2 * 1000;
+    const nowMs = Date.now();
     els.rosterCount.textContent = String(roster.length);
     els.rosterList.replaceChildren();
     if (!roster.length) {
@@ -643,20 +646,62 @@
     }
     roster.forEach((seat, idx) => {
       const isHolder = seat.name === s.holder;
-      const item = el(
-        "li",
-        `rounded-md border px-2.5 py-2 ${
-          isHolder ? "border-indigo-500/70 bg-indigo-950/30" : "border-slate-800 bg-slate-950/60"
-        }`
+      const hasClaimInfo = typeof seat.claimed === "boolean";
+      const lastSeenMs = typeof seat.last_seen === "string" ? Date.parse(seat.last_seen) : NaN;
+      const isStale = Boolean(
+        hasClaimInfo &&
+          seat.claimed === true &&
+          !isHolder &&
+          Number.isFinite(lastSeenMs) &&
+          nowMs - lastSeenMs > staleAfterMs
       );
+      let cardStyle = "border-slate-800 bg-slate-950/60";
+      if (isHolder) {
+        cardStyle = "border-indigo-500/70 bg-indigo-950/30";
+      } else if (hasClaimInfo && !seat.claimed) {
+        cardStyle = "border-dashed border-slate-700 bg-slate-950/35 opacity-75";
+      } else if (isStale) {
+        cardStyle = "border-slate-800 bg-slate-950/40 opacity-65";
+      }
+      const item = el("li", `rounded-md border px-2.5 py-2 ${cardStyle}`);
       const top = el("div", "flex flex-wrap items-center gap-1.5");
       top.appendChild(el("span", "font-mono text-slate-500", `${idx + 1}.`));
       top.appendChild(el("span", "font-semibold text-slate-100", seat.name));
-      if (isHolder) {
+
+      if (hasClaimInfo) {
+        let stateLabel = "claimed";
+        let stateCls = "bg-emerald-950/70 border-emerald-800/80 text-emerald-300";
+        let stateTitle = seat.last_seen ? `Last seen ${formatTime(seat.last_seen)}` : "Seat claimed";
+        if (!seat.claimed) {
+          stateLabel = "vacant";
+          stateCls = "bg-slate-800/90 border-slate-600 text-slate-400";
+          stateTitle = "Seat is vacant — waiting for agent to join";
+        } else if (isStale) {
+          stateLabel = "stale";
+          stateCls = "bg-amber-950/80 border-amber-700/70 text-amber-300";
+          stateTitle = `Last seen ${formatTime(seat.last_seen)} (> 2x wait_hold_s ago)`;
+        }
+        const badge = el(
+          "span",
+          `${isHolder ? "" : "ml-auto "}px-1.5 py-0.5 rounded border text-[10px] font-medium ${stateCls}`,
+          stateLabel
+        );
+        badge.dataset.seatState = stateLabel;
+        badge.title = stateTitle;
+        if (isHolder) {
+          top.appendChild(
+            el("span", "ml-auto px-1.5 py-0.5 rounded bg-indigo-600/30 border border-indigo-500/40 text-indigo-200 text-[10px] font-medium", "holds token")
+          );
+          top.appendChild(badge);
+        } else {
+          top.appendChild(badge);
+        }
+      } else if (isHolder) {
         top.appendChild(
           el("span", "ml-auto px-1.5 py-0.5 rounded bg-indigo-600/30 border border-indigo-500/40 text-indigo-200 text-[10px] font-medium", "holds token")
         );
       }
+
       if (!seat.in_rotation) {
         top.appendChild(
           el("span", "px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 text-[10px]", "joins next round")
@@ -1125,6 +1170,9 @@
     document.documentElement.dataset.rtMermaidPending = "0";
     bindEvents();
     autoResizeComposer();
+    setInterval(() => {
+      if (state.status) renderRoster(state.status);
+    }, 30000);
     await Promise.all([loadMeta(), refreshStatus()]);
     followLoop();
   }
