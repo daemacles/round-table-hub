@@ -371,11 +371,33 @@ def test_only_merges_the_named_branch(repo: Path) -> None:
 
 
 def test_only_keeps_the_ledgers_order(repo: Path) -> None:
+    # The branches are created oldest-first, the opposite of the ledger's order, so the only thing
+    # that can put `a` first is the ledger. This used to write no ledger at all and pass on the two
+    # commits sharing one timestamp: under load they straddled a second and commit-date order, which
+    # is what the fallback actually used, came out `b` first.
+    write_ledger(
+        repo,
+        {
+            "id": "T1",
+            "branch": "agents/a",
+            "status": "pushed",
+            "owns": ["src/a.py"],
+            "needs": [],
+        },
+        {
+            "id": "T2",
+            "branch": "agents/b",
+            "status": "pushed",
+            "owns": ["src/b.py"],
+            "needs": [],
+        },
+    )
     add_branch(repo, "agents/b", "src/b.py")
     add_branch(repo, "agents/a", "src/a.py")
     out = run(repo, "--only", "agents/a", "--only", "agents/b")
     assert out.returncode == 0, out.stdout + out.stderr
     assert merged_already(repo, "agents/a") and merged_already(repo, "agents/b")
+    assert "no task ledger" not in out.stdout, out.stdout
     order = [line for line in out.stdout.splitlines() if line.startswith("Merged:")]
     assert order == ["Merged: agents/a agents/b"], out.stdout
 
