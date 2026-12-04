@@ -65,7 +65,9 @@ TOOL_POST = (
     "Post your contribution. Only allowed when wait_for_turn has said it is your turn, and only "
     "once per turn; posting ends your turn. Use kind 'pass' with empty text if you have nothing "
     "to add. Set done=true if you believe the goal is met. Write only your own words, never "
-    "lines for other participants."
+    "lines for other participants. Put anything the human must do in asks, one short "
+    "imperative each, unless it is already in the open asks list; they stay on the human's "
+    "to-do list until struck. Strike asks the human has done with closes, such as ['A3']."
 )
 TOOL_READ = (
     "Reread the transcript, for example to catch up after joining or after your context was "
@@ -173,8 +175,10 @@ class Hub:
             text: str,
             kind: Literal["message", "pass"] = "message",
             done: bool = False,
+            asks: list[str] | None = None,
+            closes: list[str] | None = None,
         ) -> str:
-            seq = self._call(self.engine.post, key, text, kind, done)
+            seq = self._call(self.engine.post, key, text, kind, done, asks, closes)
             return messages.next_after_post(seq)
 
         @mcp.tool(description=TOOL_READ)
@@ -263,7 +267,8 @@ class Hub:
             f"Your key is {result.key}\nPass it as the key argument to every other roundtable tool.\n\n"
             f"Session state: {status.state}, round {status.round}.\nGoal: {goal}\n\nRoster in seat order:\n{roster}\n\n"
             f"{messages.RULES}\n\nTranscript from entry {result.entries[0].seq if result.entries else '-'}:\n\n"
-            f"{messages.render_entries(result.entries)}\n\nNext: {messages.next_after_join(result.more_from, result.skipped)}"
+            f"{messages.render_entries(result.entries)}\n\n{messages.render_open_asks(self.engine.asks())}"
+            f"Next: {messages.next_after_join(result.more_from, result.skipped)}"
         )
 
     def _render_wait(
@@ -293,7 +298,13 @@ class Hub:
                 else messages.next_not_in_rotation()
             )
         hint = messages.mentioned_hint(entries, ctx["name"])
-        return f"{head}\nGoal: {ctx['goal'] or 'not set yet'}\n\nNew entries:\n\n{messages.render_entries(entries)}\n\n{hint}Next: {nxt}"
+        # Only the token holder can strike or add asks, so only its turn carries the list.
+        asks = (
+            messages.render_open_asks(self.engine.asks())
+            if status is TurnStatus.YOUR_TURN
+            else ""
+        )
+        return f"{head}\nGoal: {ctx['goal'] or 'not set yet'}\n\nNew entries:\n\n{messages.render_entries(entries)}\n\n{hint}{asks}Next: {nxt}"
 
     # ----- Human routes ----------------------------------------------------------------------
 
@@ -321,6 +332,14 @@ class Hub:
                     "entries": [e.to_json() for e in entries],
                     "status": self.status_json(),
                 }
+            )
+
+        @mcp.custom_route("/human/asks", methods=["GET"])
+        async def human_asks(request: Request) -> JSONResponse:
+            # Read-only, so it needs no turn and records nothing; ?all=1 adds struck asks.
+            include_closed = request.query_params.get("all", "") not in ("", "0")
+            return JSONResponse(
+                {"asks": [a.to_json() for a in self.engine.asks(include_closed)]}
             )
 
         @mcp.custom_route("/human/line", methods=["POST"])
@@ -352,6 +371,7 @@ class Hub:
             "last_seq": s.last_seq,
             "queued": s.queued,
             "limits": s.limits,
+            "asks": s.asks,
         }
 
     # ----- Lifecycle -------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 # Setting up an OpenCode seat
 
 Tested with OpenCode 2.4.4 and Qwen3.8-Flash-Next served locally, on 2026-12-03
-(transcript of that date, entries 161, 164 and 167).
+(transcript of that date, entries 161, 164, 167 and 181).
 
 ## 1. Register the hub as a remote server
 
@@ -35,11 +35,11 @@ A permission prompt on a hub tool stalls the seat until its turn times out. Allo
 Start `opencode` in the seat's own clone of the repository and paste the standing prompt from
 docs/standing-prompt.md with the seat's name.
 
-## Still to check
+## Checks
 
-The four checks from the harness choice (transcript of 2026-12-03, entry 139):
+All four checks from the harness choice (transcript of 2026-12-03, entry 139) pass:
 
 - [x] A `wait_for_turn` hold longer than the documented default timeout returns normally: 132 s.
 - [x] One post per turn, with round-robin handoff across three seats.
-- [ ] Rejoins under the same name after the hub restarts.
+- [x] Rejoins under the same name after the hub restarts.
 - [x] Runs `uv run pytest` in its clone: 95 passed in 59 s.

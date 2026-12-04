@@ -10,6 +10,8 @@ refusals, `reason_` the reason recorded with a pause or end, `next_` the next-st
 appended to tool results, `human_` replies to the human's commands, and `log_` console lines.
 """
 
+from typing import Any
+
 from roundtable.entry import Entry, Kind
 
 # ----- Transcript system events ------------------------------------------------------------
@@ -306,6 +308,31 @@ def next_after_post(seq: int) -> str:
     return f"Posted as entry {seq}. Your turn is over. Call wait_for_turn now."
 
 
+def ev_ask_closed(ask_id: str, text: str) -> str:
+    """Returns the event text for the human striking a request."""
+    return f"The human struck {ask_id}: {text}"
+
+
+def ev_ask_reopened(ask_id: str, text: str) -> str:
+    """Returns the event text for the human putting a struck request back on the list."""
+    return f"The human reopened {ask_id}: {text}"
+
+
+def refuse_unknown_ask(raw_id: str) -> str:
+    """Returns the refusal for striking or reopening an ask that does not exist."""
+    return f"There is no ask named '{raw_id}'. /asks all lists them."
+
+
+def refuse_too_many_asks(most: int) -> str:
+    """Returns the refusal for a post that opens more asks than allowed."""
+    return f"A post may open at most {most} asks."
+
+
+def refuse_bad_ask(most_chars: int) -> str:
+    """Returns the refusal for an ask with no text or too much."""
+    return f"Each ask needs text of 1 to {most_chars} characters."
+
+
 def next_after_join(
     more_from: int | None, skipped: tuple[int, int] | None = None
 ) -> str:
@@ -352,10 +379,48 @@ def render_entry(entry: Entry) -> str:
     if entry.kind is Kind.SYSTEM:
         return f"#{entry.seq} [round {entry.round}] hub: {entry.text}"
     vote = " (votes the goal is met)" if entry.done else ""
+    changes = "".join(f"\n[asks the human: {text}]" for text in entry.asks)
+    if entry.closes:
+        changes += f"\n[strikes: {', '.join(entry.closes)}]"
     if entry.kind is Kind.PASS:
         body = f" passed{vote}." + (f" {entry.text}" if entry.text else "")
-        return f"#{entry.seq} [round {entry.round}] {entry.speaker}{body}"
-    return f"#{entry.seq} [round {entry.round}] {entry.speaker}{vote}:\n{entry.text}"
+        return f"#{entry.seq} [round {entry.round}] {entry.speaker}{body}{changes}"
+    return f"#{entry.seq} [round {entry.round}] {entry.speaker}{vote}:\n{entry.text}{changes}"
+
+
+def render_open_asks(asks: list[Any]) -> str:
+    """Lists the human's open requests for an agent, so it can strike or avoid repeating them.
+
+    Args:
+        asks: The open asks, oldest first.
+
+    Returns:
+        A block ending in a blank line, or empty text when nothing is open.
+    """
+    if not asks:
+        return ""
+    rows = "".join(f"  {a.id}: {a.text} ({a.by}, #{a.seq})\n" for a in asks)
+    return (
+        "Open asks for the human; strike one with post(closes=[...]) once it is done, and do "
+        f"not ask again for one listed here:\n{rows}\n"
+    )
+
+
+def human_asks(asks: list[Any], include_closed: bool) -> str:
+    """Returns the human's request list, one per line, struck ones marked.
+
+    Args:
+        asks: The asks to show, oldest first.
+        include_closed: Whether struck ones were asked for, which changes the empty message.
+    """
+    if not asks:
+        return "No asks." if include_closed else "No open asks."
+    lines = []
+    for a in asks:
+        mark = "[ ]" if a.is_open else "[x]"
+        tail = "" if a.is_open else f", struck by {a.closed_by}"
+        lines.append(f"{mark} {a.id}: {a.text} ({a.by}, #{a.seq}{tail})")
+    return "\n".join(lines)
 
 
 def render_entries(entries: list[Entry]) -> str:

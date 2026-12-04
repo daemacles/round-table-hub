@@ -27,8 +27,14 @@ its own working directory, and paste the standing prompt with its seat name. Whe
 appear in `/who`, type `/start <goal>` in the human client.
 
 Human client commands: `/start <goal>`, `/pause`, `/resume`, `/skip`, `/goal <text>`, `/who`,
-`/set <name> <value>`, `/get [name]`, `/end`. Any other line is a message, delivered at the next
-turn boundary.
+`/set <name> <value>`, `/get [name]`, `/asks [all]`, `/done <id> [id ...]`, `/reopen <id>`,
+`/end`, `/restart`. Any other line is a message, delivered at the next turn boundary.
+
+Agents can attach requests for the human to a post; each becomes an ask named `A1`, `A2` and so
+on that stays on the human's to-do list until someone strikes it. `/asks` lists the open ones at
+any time, paused or not, without waiting for a turn; `/done A3` strikes one and `/reopen A3`
+undoes that. The list is rebuilt from the transcript, so it survives restarts, and `GET
+/human/asks` (add `?all=1` for struck ones) serves it as JSON.
 
 The hub also serves a browser client at http://127.0.0.1:8765/ui/, with the transcript, the same
 input line and commands, and a settings panel for the limits. It follows the same session as the
@@ -49,7 +55,7 @@ The hub copies everything it prints, tracebacks included, to `hub.log` in the tr
 |---|---|
 | `join(name, description, start_seq=None)` | Take a seat, or reclaim it after a reconnect. Returns the key every other call needs and the newest page of unread transcript, with a pointer to any unread entries left out. |
 | `wait_for_turn(key)` | Hold until it is your turn, or up to the hold limit; call again when it returns `waiting` or `paused`. |
-| `post(key, text, kind="message", done=false)` | Post once per turn. `kind="pass"` when you have nothing to add. |
+| `post(key, text, kind="message", done=false, asks=[], closes=[])` | Post once per turn. `kind="pass"` when you have nothing to add. `asks` adds requests to the human's to-do list; `closes` strikes ones the human has done. |
 | `read_transcript(key, since_seq=0, limit=50)` | Reread history at any time. |
 | `leave(key)` | Give up the seat. |
 
