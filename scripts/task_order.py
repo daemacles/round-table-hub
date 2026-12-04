@@ -525,43 +525,109 @@ def record_path(tasks_path: Path) -> Path:
     return tasks_path.parent / "merged.json"
 
 
-def write_merge_record(path: Path, ids: list[str]) -> str | None:
-    """Adds `ids` to the record of landed tasks, keeping whatever it already held.
+def read_record_entries(path: Path) -> tuple[list[dict], str | None]:
+    """Reads a merge record as objects, accepting the older bare names as it goes.
+
+    `roundtable/reconcile.py` reads the same file and explains why both shapes have to work: a
+    record written before the commit was recorded holds bare task names, and it must keep working
+    after a run that writes the new shape (transcript of 2026-12-03, entry 391).
+
+    Args:
+        path: Where the record lives.
+
+    Returns:
+        The entries as `{"id", "sha"}` mappings, sha `None` when absent, and a message when the
+        file exists but cannot be read at all. An entry that is neither shape is dropped here too,
+        so a file with one bad line still keeps everything readable in it.
+    """
+    try:
+        names = json.loads(path.read_text(encoding="utf-8"))["merged"]
+        if not isinstance(names, list):
+            raise TypeError("merged is not a list")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return [], f"the merge record {path} could not be read ({exc})"
+    entries: list[dict] = []
+    for entry in names:
+        if isinstance(entry, str):
+            entries.append({"id": entry, "sha": None})
+        elif isinstance(entry, dict) and isinstance(entry.get("id"), str):
+            sha = entry.get("sha")
+            entries.append(
+                {
+                    "id": entry["id"],
+                    "sha": sha if isinstance(sha, str) and sha else None,
+                }
+            )
+    return entries, None
+
+
+def write_merge_record(path: Path, landed: list[tuple[str, str | None]]) -> str | None:
+    """Adds this run's landings to the record, each with the commit that was merged.
 
     The hub reads this at startup (`roundtable/reconcile.py`) to catch the ledger up after a merge.
     The record has to outlive the branch, because `--prune` deletes exactly the ref a startup git
-    check would look for (transcript of 2026-12-03, entry 325). It only ever grows: the hub applies
-    it to `pushed` tasks alone, so a stale id marks nothing, and ids are never handed out twice.
+    check would look for (transcript of 2026-12-03, entry 325), and the commit is what makes a
+    pruned branch checkable: an id alone asks the hub to trust the file, a sha lets it ask git
+    (transcript of 2026-12-03, entry 391). It only ever grows: the hub applies it to `pushed`
+    tasks alone, so a stale id marks nothing, and ids are never handed out twice.
 
     Written through a temporary file and a rename, so a run interrupted halfway leaves the previous
     record rather than a truncated one.
 
     Args:
         path: Where the record lives, normally beside the ledger.
-        ids: Task ids landed this run.
+        landed: `(task id, sha of the commit merged)` for each task landed this run, sha `None`
+            when the commit could not be named.
 
     Returns:
         A message for the human when the record that was there could not be read and is being
         replaced, or `None`.
     """
     warning: str | None = None
-    keep: list[str] = []
+    keep: list[dict] = []
     if path.exists():
-        try:
-            names = json.loads(path.read_text(encoding="utf-8"))["merged"]
-            if not isinstance(names, list):
-                raise TypeError("merged is not a list")
-            keep = [str(name) for name in names]
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            warning = (
-                f"the merge record {path} could not be read ({exc}); "
-                "replacing it with this run's merges"
-            )
-    whole = keep + [i for i in ids if i not in keep]
+        keep, problem = read_record_entries(path)
+        if problem:
+            warning = f"{problem}; replacing it with this run's merges"
+    by_id = {entry["id"]: entry for entry in keep}
+    order = [entry["id"] for entry in keep]
+    for task_id, sha in landed:
+        known = by_id.get(task_id)
+        if known is None:
+            by_id[task_id] = {"id": task_id, "sha": sha}
+            order.append(task_id)
+        elif sha and not known["sha"]:
+            # An older run recorded the id without a commit; this one can name it. Nothing else
+            # about a recorded landing is rewritten, since the first run is the one that saw it.
+            known["sha"] = sha
+    whole: list[object] = [
+        by_id[i]["id"] if by_id[i]["sha"] is None else by_id[i] for i in order
+    ]
     temp = path.with_name(path.name + ".tmp")
     temp.write_text(json.dumps({"merged": whole}, indent=1) + "\n", encoding="utf-8")
     temp.replace(path)
     return warning
+
+
+def tip_sha(branch: str, repo: Path) -> str | None:
+    """Returns the commit a branch names, or `None` when git cannot say.
+
+    Args:
+        branch: Branch just merged; the commit it points at is what landed.
+        repo: Repository to ask.
+    """
+    try:
+        done = subprocess.run(
+            ["git", "rev-parse", "--verify", f"{branch}^{{commit}}"],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return None
+    out = done.stdout.strip()
+    return out if done.returncode == 0 and out else None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -600,12 +666,23 @@ def main(argv: list[str] | None = None) -> int:
         # Nothing on stdout: this subcommand's output is a file, so every note it makes belongs on
         # stderr, including the ledger reader's own. An empty record is not worth a line.
         with contextlib.redirect_stdout(sys.stderr):
-            ids = landed_ids([branch for branch, _ in rows], load_tasks(args.tasks))
+            by_id = load_tasks(args.tasks)
+            ids = landed_ids([branch for branch, _ in rows], by_id)
+            # The sha is the branch's own commit, taken now: `--prune` has not run yet, so this is
+            # the last moment the record can say which commit landed rather than only which task.
+            by_branch = _group_by_branch(by_id or {})
+            sha_by_id = {
+                str(task["id"]): tip_sha(branch, args.repo)
+                for branch in [b for b, _ in rows]
+                for task in by_branch.get(branch, [])
+            }
             destination = args.record or record_path(args.tasks)
             warning = (
                 None
                 if not ids and not destination.exists()
-                else (write_merge_record(destination, ids))
+                else write_merge_record(
+                    destination, [(i, sha_by_id.get(i)) for i in ids]
+                )
             )
             if warning:
                 note(warning)

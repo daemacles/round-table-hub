@@ -262,7 +262,7 @@ main() {
     fi
 
     # The record is written only once the run is committed to: a merge undone after a failed test must
-    # not leave the hub a note saying it happened (transcript of 2026-12-04, entry 379).
+    # not leave the hub a note saying it happened (transcript of 2026-12-03, entry 379).
     if ((${#merged[@]})); then
         printf '%s\n' "${merged[@]}" |
             "${py[@]}" scripts/task_order.py record --tasks "$tasks_file" || true

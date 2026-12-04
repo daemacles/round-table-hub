@@ -172,7 +172,22 @@ def read_record(repo: Path) -> list[str] | None:
     path = repo / "transcripts" / "merged.json"
     if not path.exists():
         return None
-    return json.loads(path.read_text())["merged"]
+    return [
+        entry["id"] if isinstance(entry, dict) else entry
+        for entry in json.loads(path.read_text())["merged"]
+    ]
+
+
+def read_record_entry(repo: Path, task_id: str) -> dict:
+    """Returns the whole record entry for one task, commit and all."""
+    for entry in json.loads((repo / "transcripts" / "merged.json").read_text())[
+        "merged"
+    ]:
+        if isinstance(entry, dict) and entry["id"] == task_id:
+            return entry
+        if entry == task_id:
+            return {"id": task_id, "sha": None}
+    raise AssertionError(f"{task_id} is not in the merge record")
 
 
 def test_a_merge_records_the_task_so_a_restart_can_see_it(repo: Path) -> None:
@@ -188,9 +203,13 @@ def test_a_merge_records_the_task_so_a_restart_can_see_it(repo: Path) -> None:
             "needs": [],
         },
     )
+    tip = git(repo, "rev-parse", "agents/a").strip()
     out = run(repo, "--prune")
     assert out.returncode == 0, out.stdout + out.stderr
     assert read_record(repo) == ["T1"]
+    # The commit is recorded with the id, because after `--prune` the record is the only thing
+    # naming what landed, and a sha is checkable where an id is only assertable.
+    assert read_record_entry(repo, "T1")["sha"] == tip
 
 
 def test_two_runs_accumulate(repo: Path) -> None:
