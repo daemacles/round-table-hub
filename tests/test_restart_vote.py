@@ -214,8 +214,11 @@ def test_agreed_restart_runs_end_to_end_on_a_real_hub(
     # Two agents agree over MCP; the hub restarts itself in the same process and resumes as
     # soon as both rejoin, with no human command after the start.
 
-    # This test runs inside fast-forward.sh's test step, which holds the real merge lock.
-    monkeypatch.setenv(REPO_ENV, str(tmp_path))
+    # This test runs inside fast-forward.sh's test step, which holds the real merge lock, so
+    # the hub watches a scratch repository's lock instead.
+    scratch = tmp_path / "scratch-repo"
+    subprocess.run(["git", "init", "-q", str(scratch)], check=True, capture_output=True)
+    monkeypatch.setenv(REPO_ENV, str(scratch))
     hub = start_hub(tmp_path)
 
     async def call(name: str, args: dict) -> str:
@@ -306,3 +309,36 @@ def test_every_worktree_finds_the_same_lock(tmp_path: Path) -> None:
     assert main_lock is not None
     assert merge_lock_path(tmp_path / "side").resolve() == main_lock.resolve()
     assert merge_lock_path(tmp_path / "nothing") is None
+
+
+def test_a_merge_repo_override_that_is_not_a_repository_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A typo in the override must not silently remove the guard against restarting mid-merge
+    # (transcript of 2026-12-03, entry 382): proposals are refused and startup warns.
+    monkeypatch.setenv(REPO_ENV, str(tmp_path / "no-such-repo"))
+    hub = start_hub(tmp_path)
+
+    async def call(name: str, args: dict) -> tuple[bool, str]:
+        async with (
+            streamable_http_client(f"{hub.base}/mcp") as (r, w),
+            ClientSession(r, w) as s,
+        ):
+            await s.initialize()
+            result = await s.call_tool(name, args)
+            return result.is_error, result.content[0].text
+
+    try:
+        keys = {}
+        for name in "ab":
+            _, joined = asyncio.run(call("join", {"name": name, "description": name}))
+            keys[name] = joined.split("Your key is ")[1].split()[0]
+        assert hub.human("/start fail closed")["ok"]
+        holder = hub.status()["holder"]
+        failed, text = asyncio.run(
+            call("post", {"key": keys[holder], "text": "landed", "restart": "propose"})
+        )
+        assert failed and REPO_ENV in text and "not a git repository" in text
+        assert "not a git repository" in (hub.transcript_dir / "hub.log").read_text()
+    finally:
+        stop_hub(hub)

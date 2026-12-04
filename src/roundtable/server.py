@@ -133,12 +133,8 @@ class Hub:
         self._open_waits = 0
         self._server: uvicorn.Server | None = None
         self.engine = engine
-        # Restart proposals wait for fast-forward.sh's merge lock in the repository the hub
-        # serves: the folder it runs from, unless the environment variable named by
-        # `rv.REPO_ENV` says otherwise, as tests do so a merge running them is not seen.
-        lock = rv.merge_lock_path(Path(os.environ.get(rv.REPO_ENV) or Path.cwd()))
-        engine.merge_running = lambda: rv.merge_running(lock)
         self.console = console
+        self._watch_merges()
         self.port = port
         self._changed = asyncio.Event()
         self._stopping = False
@@ -149,6 +145,32 @@ class Hub:
         self.mcp = MCPServer(name="roundtable", instructions=messages.RULES)
         self._register_tools()
         self._register_routes()
+
+    def _watch_merges(self) -> None:
+        """Connects restart proposals to fast-forward.sh's merge lock; see `restart_vote`.
+
+        The lock is looked for in the folder the hub runs from, or in the repository the
+        environment variable named by `rv.REPO_ENV` gives, as the tests do so a merge running
+        them is not seen. An override that is not a git repository fails closed: every
+        proposal is refused, and a warning says why at startup (transcript of 2026-12-03,
+        entries 382 and 384).
+        """
+        override = os.environ.get(rv.REPO_ENV)
+        lock = rv.merge_lock_path(Path(override) if override else Path.cwd())
+        if override and lock is None:
+            why = (
+                f"{rv.REPO_ENV} is set to {override}, which is not a git repository, so the "
+                "hub cannot tell whether a merge is running. Restart proposals are refused "
+                "until it names the repository or is unset and the hub is restarted by hand."
+            )
+            self.console.warn(f"warning: {why}")
+
+            def refuse() -> bool:
+                raise Refusal(f"{why} Nothing was posted.")
+
+            self.engine.merge_running = refuse
+            return
+        self.engine.merge_running = lambda: rv.merge_running(lock)
 
     # ----- Change notification ---------------------------------------------------------------
 
