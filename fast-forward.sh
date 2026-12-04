@@ -55,9 +55,12 @@ main() {
             # worker still has most of a restart test left. The worker count is a ceiling, not a
             # request: past about a dozen the run is bound by its slowest single test, so more
             # workers would only add start-up cost.
-            test_cmd=("${py[@]}" -m pytest -q -n "${FAST_FORWARD_JOBS:-12}" --dist worksteal)
+            # `faulthandler_timeout` dumps every thread's stack when a test passes 60 s (the
+            # whole suite takes 11 s), so a future hang reports where it waits instead of
+            # eating the gate in silence (transcript of 2026-12-03, entry 540).
+            test_cmd=("${py[@]}" -m pytest -q -n "${FAST_FORWARD_JOBS:-12}" --dist worksteal -o faulthandler_timeout=60)
         else
-            test_cmd=("${py[@]}" -m pytest -q)
+            test_cmd=("${py[@]}" -m pytest -q -o faulthandler_timeout=60)
         fi
     fi
     while (($#)); do
