@@ -14,6 +14,8 @@
 #                                the hub's task ledger to order merges by (see scripts/task_order.py)
 #
 # Branches under agents/wip/ are never merged, so an agent can share unfinished work there.
+# `--only agents/<name>` merges just the named branches, which is how one agent lands its own task
+# without landing someone else's unreviewed work; `--prune` then deletes only what that run merged.
 # Only one merge runs at a time: the run holds a lock in the repository's git directory and a second
 # one is refused, and main is re-checked before each merge so a base that moved mid-run stops the run
 # rather than landing work on top of a diff nobody planned for.
@@ -35,15 +37,24 @@ set -euo pipefail
 main() {
     local dry_run=0 run_tests=1 prune=0 check_owns=0
     local tasks_file=transcripts/tasks.json
+    local -a only=()
     # How to run Python. Overridable so tests/test_fast_forward.py can run this script with the
     # interpreter pytest is already using instead of reaching for uv.
     local -a py=(${FAST_FORWARD_PYTHON:-uv run python})
+    # How to run the tests. Overridable for the same reason, so tests can make the run fail on purpose.
+    local -a test_cmd=(${FAST_FORWARD_TESTS:-uv run pytest -q})
     while (($#)); do
         case "$1" in
             -n | --dry-run) dry_run=1 ;;
             --no-test) run_tests=0 ;;
             --prune) prune=1 ;;
             --check-owns) check_owns=1 ;;
+            --only)
+                shift
+                [[ $# -ge 1 ]] || { echo "--only needs a branch name (try --help)" >&2; return 2; }
+                only+=("$1")
+                ;;
+            --only=*) only+=("${1#--only=}") ;;
             --tasks)
                 shift
                 [[ $# -ge 1 ]] || { echo "--tasks needs a path (try --help)" >&2; return 2; }
@@ -117,7 +128,7 @@ main() {
                 --repo "$PWD" "${order_args[@]+"${order_args[@]}"}"
     )
 
-    local -a order=() held=()
+    local -a order=() held=() held_report=()
     local line kind name reason
     for line in "${plan[@]}"; do
         IFS=$'\t' read -r kind name reason <<<"$line"
@@ -129,12 +140,47 @@ main() {
         esac
     done
 
+    held_report=("${held[@]+"${held[@]}"}")
+
+    # An agent that runs the merge must not decide for the whole table: `--only` lands the named
+    # branches and leaves the rest for their own reviews. The order the ledger chose is kept.
+    if ((${#only[@]})); then
+        local -a chosen=()
+        local b want
+        for b in "${order[@]+"${order[@]}"}"; do
+            for want in "${only[@]}"; do
+                [[ "$b" == "$want" ]] && chosen+=("$b")
+            done
+        done
+        for want in "${only[@]}"; do
+            local found=0
+            for b in "${chosen[@]+"${chosen[@]}"}"; do
+                [[ "$b" == "$want" ]] && found=1
+            done
+            if ((found == 0)); then
+                echo "Nothing to merge for --only $want: it is not outstanding, or the ledger holds it back." >&2
+                return 1
+            fi
+        done
+        order=("${chosen[@]+"${chosen[@]}"}")
+        # A branch this run was not asked to touch cannot make the run a failure. It is still reported,
+        # so the operator sees what else is waiting, but only a named branch decides the exit code.
+        local -a blocking=()
+        local h
+        for h in "${held[@]+"${held[@]}"}"; do
+            for want in "${only[@]}"; do
+                [[ "$h" == "$want" ]] && blocking+=("$h")
+            done
+        done
+        held=("${blocking[@]+"${blocking[@]}"}")
+    fi
+
     echo "Outstanding branches, in merge order:"
     local b
     for b in "${order[@]+"${order[@]}"}"; do
         echo "  $b  $(git log -1 --format='%h %s' "$b")"
     done
-    if ((${#held[@]})); then
+    if ((${#held_report[@]})); then
         echo "Held back by the task ledger:"
         for line in "${plan[@]}"; do
             IFS=$'\t' read -r kind name reason <<<"$line"
@@ -182,8 +228,6 @@ main() {
         # stays blocked in the ledger. Two ways to say otherwise: the record the hub reads when it
         # starts, which survives `--prune` deleting the branches, and the line to post by hand when
         # no restart is coming (transcript of 2026-12-03, entries 321, 325 and 347).
-        printf '%s\n' "${merged[@]}" |
-            "${py[@]}" scripts/task_order.py record --tasks "$tasks_file" || true
         local hint
         hint="$(
             printf '%s\n' "${merged[@]}" |
@@ -201,28 +245,46 @@ main() {
     if ((${#skipped[@]})); then
         echo "Skipped because of conflicts, merge by hand: ${skipped[*]}"
     fi
-    if ((${#held[@]})); then
-        echo "Held back by the task ledger: ${held[*]}"
-    fi
-
-    if ((prune)); then
-        local -a done_branches=()
-        mapfile -t done_branches < <(
-            git for-each-ref --format='%(refname:short)' --merged=main 'refs/heads/agents/' |
-                grep -v '^agents/wip/' || true
-        )
-        for b in "${done_branches[@]+"${done_branches[@]}"}"; do
-            git branch -d "$b" >/dev/null && echo "Deleted merged branch $b"
-        done
+    if ((${#held_report[@]})); then
+        echo "Held back by the task ledger: ${held_report[*]}"
     fi
 
     if ((run_tests)) && ((${#merged[@]})); then
         echo
         echo "Running the tests on the merged main..."
-        if ! uv run pytest -q; then
+        if ! "${test_cmd[@]}"; then
+            # The record is deliberately not written on this path: it outlives the run, so writing it
+            # here would leave the hub marking tasks merged that this run has just been told to undo.
             echo "Tests failed. To undo every merge: git reset --hard $start" >&2
+            echo "No merge record was written, so nothing needs undoing there." >&2
             return 1
         fi
+    fi
+
+    # The record is written only once the run is committed to: a merge undone after a failed test must
+    # not leave the hub a note saying it happened (transcript of 2026-12-04, entry 379).
+    if ((${#merged[@]})); then
+        printf '%s\n' "${merged[@]}" |
+            "${py[@]}" scripts/task_order.py record --tasks "$tasks_file" || true
+    fi
+
+    # Deleting branches is the last thing a successful run does: a branch is the only place a task's
+    # work lives once the run is undone, and an undone run is exactly when it is wanted back.
+    if ((prune)); then
+        local -a done_branches=()
+        if ((${#only[@]})); then
+            # `--only` was asked to touch as little as possible, so it deletes only what it merged
+            # rather than every branch that happens to be on main.
+            done_branches=("${merged[@]+"${merged[@]}"}")
+        else
+            mapfile -t done_branches < <(
+                git for-each-ref --format='%(refname:short)' --merged=main 'refs/heads/agents/' |
+                    grep -v '^agents/wip/' || true
+            )
+        fi
+        for b in "${done_branches[@]+"${done_branches[@]}"}"; do
+            git branch -d "$b" >/dev/null && echo "Deleted merged branch $b"
+        done
     fi
     if ((${#skipped[@]} || ${#held[@]})); then
         return 1

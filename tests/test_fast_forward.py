@@ -336,3 +336,139 @@ def test_a_base_that_moved_mid_run_stops_the_run(repo: Path) -> None:
     assert result.returncode == 1, result.stdout + result.stderr
     assert "main moved from" in result.stderr
     assert not merged_already(repo, "agents/a")
+
+
+# ----- Landing one branch without landing everyone's ---------------------------------------------
+
+
+def test_only_merges_the_named_branch(repo: Path) -> None:
+    # An agent running the merge must not land another seat's unreviewed work by accident.
+    add_branch(repo, "agents/a", "src/a.py")
+    add_branch(repo, "agents/b", "src/b.py")
+    out = run(repo, "--only", "agents/a")
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert merged_already(repo, "agents/a")
+    assert not merged_already(repo, "agents/b")
+
+
+def test_only_keeps_the_ledgers_order(repo: Path) -> None:
+    add_branch(repo, "agents/b", "src/b.py")
+    add_branch(repo, "agents/a", "src/a.py")
+    out = run(repo, "--only", "agents/a", "--only", "agents/b")
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert merged_already(repo, "agents/a") and merged_already(repo, "agents/b")
+    order = [line for line in out.stdout.splitlines() if line.startswith("Merged:")]
+    assert order == ["Merged: agents/a agents/b"], out.stdout
+
+
+def test_only_says_so_when_the_branch_is_not_outstanding(repo: Path) -> None:
+    add_branch(repo, "agents/a", "src/a.py")
+    out = run(repo, "--only", "agents/nope")
+    assert out.returncode == 1
+    assert "Nothing to merge for --only agents/nope" in out.stderr
+    assert not merged_already(repo, "agents/a")
+
+
+def test_only_prunes_what_it_merged_and_leaves_the_rest(repo: Path) -> None:
+    # `--prune` normally clears every merged branch; a restrained run clears only its own.
+    add_branch(repo, "agents/a", "src/a.py")
+    add_branch(repo, "agents/b", "src/b.py")
+    git(repo, "merge", "--ff", "--no-edit", "agents/b")
+    out = run(repo, "--only", "agents/a", "--prune")
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "Deleted merged branch agents/a" in out.stdout
+    assert "Deleted merged branch agents/b" not in out.stdout
+    assert "agents/b" in [
+        line for line in git(repo, "branch", "--format=%(refname:short)").split()
+    ]
+
+
+# ----- A run that fails its tests leaves nothing behind ------------------------------------------
+
+
+def run_with_tests(
+    repo: Path, tests: str, *args: str
+) -> subprocess.CompletedProcess[str]:
+    """Runs the script with `tests` as the command used to test merged main."""
+    return subprocess.run(
+        ["bash", "fast-forward.sh", *args],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+        env={
+            **os.environ,
+            "FAST_FORWARD_PYTHON": sys.executable,
+            "FAST_FORWARD_TESTS": tests,
+        },
+    )
+
+
+def test_failed_tests_write_no_record_and_keep_the_branch(repo: Path) -> None:
+    # The record outlives the run: the hub reads it at startup and marks whatever it names merged. So
+    # a run that fails its tests and gets undone must not have left that note behind, and it must not
+    # have deleted the branch the undo needs back.
+    add_branch(repo, "agents/a", "src/a.py")
+    write_ledger(
+        repo,
+        {
+            "id": "T1",
+            "branch": "agents/a",
+            "status": "pushed",
+            "owns": ["src/a.py"],
+            "needs": [],
+        },
+    )
+    out = run_with_tests(repo, "false", "--prune")
+    assert out.returncode == 1, out.stdout + out.stderr
+    assert "No merge record was written" in out.stderr
+    assert read_record(repo) is None
+    assert "agents/a" in git(repo, "branch", "--format=%(refname:short)")
+
+
+def test_only_succeeds_although_an_unrelated_branch_is_held(repo: Path) -> None:
+    # Someone else's work in flight is not this run's failure. It is still reported, because the
+    # operator wants to know what is waiting, but it does not decide the exit code (entry 380).
+    add_branch(repo, "agents/a", "src/a.py")
+    add_branch(repo, "agents/b", "src/b.py")
+    write_ledger(
+        repo,
+        {
+            "id": "T1",
+            "branch": "agents/a",
+            "status": "pushed",
+            "owns": ["src/a.py"],
+            "needs": [],
+        },
+        {
+            "id": "T2",
+            "branch": "agents/b",
+            "status": "claimed",
+            "claimed_by": "Other",
+            "owns": ["src/b.py"],
+            "needs": [],
+        },
+    )
+    out = run(repo, "--check-owns", "--only", "agents/a")
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert merged_already(repo, "agents/a")
+    assert not merged_already(repo, "agents/b")
+    assert "Held back by the task ledger: agents/b" in out.stdout
+
+
+def test_a_named_branch_that_is_held_still_fails_the_run(repo: Path) -> None:
+    add_branch(repo, "agents/a", "src/a.py")
+    write_ledger(
+        repo,
+        {
+            "id": "T1",
+            "branch": "agents/a",
+            "status": "claimed",
+            "claimed_by": "Other",
+            "owns": ["src/a.py"],
+            "needs": [],
+        },
+    )
+    out = run(repo, "--check-owns", "--only", "agents/a")
+    assert out.returncode == 1
+    assert "Nothing to merge for --only agents/a" in out.stderr
