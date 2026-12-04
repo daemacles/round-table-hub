@@ -38,6 +38,11 @@ EV_ACCEPTED = "restart_accepted"
 EV_CANCELLED = "restart_cancelled"
 EV_AGREED = "restart_agreed"
 
+# Names the repository whose merge lock the hub watches, instead of the folder it runs from.
+# The end-to-end tests set it to a scratch folder: they run inside fast-forward.sh's own test
+# step, which holds the real lock (transcript of 2026-12-03, entry 379).
+REPO_ENV = "ROUNDTABLE_REPO"
+
 # Longest the git call that finds the merge lock may take, in seconds.
 GIT_TIMEOUT_S = 10
 

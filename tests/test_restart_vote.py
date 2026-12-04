@@ -27,7 +27,7 @@ from test_engine import events, seated
 from roundtable.engine import Engine, Refusal, State
 from roundtable.human_commands import handle_line
 from roundtable.limits import Limits
-from roundtable.restart_vote import merge_lock_path, merge_running
+from roundtable.restart_vote import REPO_ENV, merge_lock_path, merge_running
 
 
 def three_running() -> tuple[Engine, list, object, list[str]]:
@@ -208,10 +208,14 @@ def test_merge_lock_probe_reads_the_lock_not_the_file(tmp_path: Path) -> None:
     assert not merge_running(lock)
 
 
-def test_agreed_restart_runs_end_to_end_on_a_real_hub(tmp_path: Path) -> None:
+def test_agreed_restart_runs_end_to_end_on_a_real_hub(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # Two agents agree over MCP; the hub restarts itself in the same process and resumes as
     # soon as both rejoin, with no human command after the start.
 
+    # This test runs inside fast-forward.sh's test step, which holds the real merge lock.
+    monkeypatch.setenv(REPO_ENV, str(tmp_path))
     hub = start_hub(tmp_path)
 
     async def call(name: str, args: dict) -> str:

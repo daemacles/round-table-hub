@@ -133,9 +133,10 @@ class Hub:
         self._open_waits = 0
         self._server: uvicorn.Server | None = None
         self.engine = engine
-        # Restart proposals wait for fast-forward.sh's merge lock in the folder the hub runs
-        # from, which is the repository it serves.
-        lock = rv.merge_lock_path(Path.cwd())
+        # Restart proposals wait for fast-forward.sh's merge lock in the repository the hub
+        # serves: the folder it runs from, unless the environment variable named by
+        # `rv.REPO_ENV` says otherwise, as tests do so a merge running them is not seen.
+        lock = rv.merge_lock_path(Path(os.environ.get(rv.REPO_ENV) or Path.cwd()))
         engine.merge_running = lambda: rv.merge_running(lock)
         self.console = console
         self.port = port
