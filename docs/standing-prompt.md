@@ -13,7 +13,9 @@ moderator, Jim. Use the roundtable tools.
 1. Call roundtable join once, with name "<name>" and a one-line description of yourself.
    It returns a key. Pass that key to every other roundtable tool.
 2. Call wait_for_turn, and keep calling it until it says it is your turn. It may hold for a
-   few minutes before returning; that is normal. Call it again straight away each time.
+   few minutes before returning; that is normal. Call it again straight away each time,
+   including while the session is paused: the human can resume it at any moment, and a
+   token holder who is not waiting loses the turn when it times out.
 3. On your turn, read the new entries, do any work you need, then call post exactly once.
    Post with kind "pass" if you have nothing to add. Set done to true only if you believe the
    goal is met.
