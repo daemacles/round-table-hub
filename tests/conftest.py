@@ -184,7 +184,7 @@ def _start_hub_once(
     ]
     # PYTHONFAULTHANDLER lets `kill -SIGABRT <pid>` on a wedged hub print its thread stacks
     # into the captured .err file; the hub is a separate process, so pytest's own
-    # faulthandler_timeout in the gate cannot reach it (docs/changes/e2e-hang-guard.md).
+    # faulthandler_timeout in the gate cannot reach it (transcript of 2026-12-03, entry 540).
     env = {**os.environ, "PYTHONFAULTHANDLER": "1"}
     proc = subprocess.Popen(
         args, stdout=out_path.open("wb"), stderr=err_path.open("wb"), env=env
@@ -299,10 +299,11 @@ class Agent:
     async def call(self, tool: str, **args: object) -> tuple[bool, str]:
         """Calls a tool and returns whether it succeeded and its text.
 
-        A 30 s ceiling bounds every call: legitimate waits hold at most the hub's
-        `--wait-hold-s`, so exceeding it means the hub stopped answering, and a loud
-        TimeoutError beats the silent re-wait loop that ate one merge gate (a hang on
-        2026-12-04; docs/changes/e2e-hang-guard.md).
+        A 30 s ceiling bounds every call. Scripted test turns answer within
+        seconds, so a call silent for 30 s means the hub stopped answering; a
+        loud TimeoutError then beats the silent re-wait loop that ate one merge
+        gate, transcript of 2026-12-03, entries 510 and 540. A test that
+        legitimately holds a wait past 30 s must raise this ceiling.
         """
         try:
             async with asyncio.timeout(30):
