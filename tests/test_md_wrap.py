@@ -83,6 +83,25 @@ def test_a_table_row_is_passed():
     assert find("| column | " + "content " * 8 + "|") == []
 
 
+def test_a_long_inline_code_span_is_passed():
+    text = "note `MCP server \"spike\" sent no response or progress for 300s` here"
+    assert find(text) == []
+
+
+def test_a_long_link_is_passed():
+    text = "read [Claude Code docs](https://code.claude.com/docs/en/messaging) for more"
+    assert find(text) == []
+
+
+def test_prose_around_a_short_span_is_still_reported():
+    line = ("see `code` and " * 5).strip()
+    assert find(line) == [f"doc.md:1: {len(line)} cols over {LIMIT}: " + line[:60].rstrip()]
+
+
+def test_a_stray_backtick_does_not_pass_the_rest_of_the_line():
+    assert find("a stray ` backtick in " + "plain prose " * 4) != []
+
+
 def test_an_html_comment_block_is_passed():
     text = "<!--\n" + _LONG + "\n-->\n"
     assert find(text) == []
@@ -113,7 +132,7 @@ def test_diff_mode_reports_added_lines_only(tmp_path: Path):
     base = git(repo, "rev-parse", "HEAD").strip()
     (repo / "doc.md").write_text("short line\n" + _LONG + "\n" + _LONG + "\n", encoding="utf-8")
 
-    added = md_wrap.added_lines(base, "*.md", cwd=repo)
+    added = md_wrap.added_lines(base, ["*.md"], cwd=repo)
 
     assert list(added) == ["doc.md"]
     assert list(added["doc.md"]) == [3]
@@ -130,7 +149,7 @@ def test_diff_mode_of_a_clean_change_reports_nothing(tmp_path: Path):
     git(repo, "commit", "-qm", "base")
     base = git(repo, "rev-parse", "HEAD").strip()
 
-    assert md_wrap.added_lines(base, "*.md", cwd=repo) == {}
+    assert md_wrap.added_lines(base, ["*.md"], cwd=repo) == {}
 
 
 def test_diff_mode_numbers_a_multi_line_hunk_right(tmp_path: Path):
@@ -149,13 +168,32 @@ def test_diff_mode_numbers_a_multi_line_hunk_right(tmp_path: Path):
     base = git(repo, "rev-parse", "HEAD").strip()
     (repo / "doc.md").write_text(body + _LONG + "\nshort\n", encoding="utf-8")
 
-    added = md_wrap.added_lines(base, "*.md", cwd=repo)
+    added = md_wrap.added_lines(base, ["*.md"], cwd=repo)
 
     assert sorted(added["doc.md"]) == [12, 13]
     text = (repo / "doc.md").read_text(encoding="utf-8")
     assert md_wrap.check_text(text, "doc.md", LIMIT, set(added["doc.md"])) == [
         "doc.md:12: 59 cols over 40: " + _LONG[:60].rstrip()
     ]
+
+
+def test_the_default_scope_skips_installed_agent_tooling(tmp_path: Path):
+    """`.agents/` holds tooling another project writes, so the gate does not police its prose."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", ".")
+    (repo / "README.md").write_text("seed\n", encoding="utf-8")
+    (repo / ".agents").mkdir()
+    (repo / ".agents" / "SKILL.md").write_text("seed\n", encoding="utf-8")
+    git(repo, "add", "README.md", ".agents/SKILL.md")
+    git(repo, "commit", "-qm", "base")
+    base = git(repo, "rev-parse", "HEAD").strip()
+    (repo / "README.md").write_text("seed\n" + _LONG + "\n", encoding="utf-8")
+    (repo / ".agents" / "SKILL.md").write_text("seed\n" + _LONG + "\n", encoding="utf-8")
+
+    added = md_wrap.added_lines(base, md_wrap.MARKDOWN_SCOPE, cwd=repo)
+
+    assert list(added) == ["README.md"]
 
 
 def test_no_arguments_asks_for_a_scope(capsys):

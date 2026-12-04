@@ -9,10 +9,12 @@ to find what is left over.
 
 A line counts as a finding when it is longer than the limit and could be shortened by breaking
 it at a space it already holds. Lines that cannot be broken to fit are passed, because no edit
-would satisfy the check: a long URL, a long path, or a table row. Code inside a fenced block,
-and text inside an HTML comment, are passed for the same reason as an unsplittable line —
-rewrapping them would change what they say. So is the block between `<!-- dexiotites:begin` and
-`<!-- dexiotites:end -->`, whose width another tool decides and rewrites.
+would satisfy the check: a long URL, a long path, or a table row. Spaces inside an inline code
+span or inside a link are not break points, so a line quoting long text or carrying a long
+address is passed for the same reason. Code inside a fenced block, and text inside an HTML
+comment, are passed for the same reason as an unsplittable line — rewrapping them would change
+what they say. So is the block between `<!-- dexiotites:begin` and `<!-- dexiotites:end -->`,
+whose width another tool decides and rewrites.
 
 Two ways to accept a line that is correct as written:
 
@@ -40,6 +42,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 MAX_DEFAULT = 80
@@ -53,12 +56,104 @@ _TABLE_ROW = re.compile(r"^ {0,3}\|")
 # Bound the block a dexiotites install rewrites, whose width is not this project's to set.
 _MANAGED_BEGIN = "<!-- dexiotites:begin"
 _MANAGED_END = "<!-- dexiotites:end"
-# A path pattern for the default `--diff` scope, in git's pathspec syntax.
-_MARKDOWN_PATH = "*.md"
+# The default `--diff` scope in git's pathspec syntax: every markdown file, except the agent
+# tooling installed in the project, whose prose is not this project's to set (ruff.toml agrees).
+MARKDOWN_SCOPE = ("*.md", ":(exclude).agents/*", ":(exclude).claude/*")
+
+
+def _span_end(line: str, start: int) -> int:
+    """Returns the index just past an inline construct, or `start` if there is none.
+
+    Args:
+        line: One line of markdown, without its line ending.
+        start: Index into `line` of the character that may open a construct: a backtick, `[`, or
+            the `!` of an image.
+
+    Returns:
+        The index just past the closing backticks, or past the `)` of a link or image. `start`
+        when the construct is not closed on this line, since an unclosed marker is ordinary text
+        and the spaces after it stay breakable.
+    """
+    opener = line[start]
+    if opener == "`":
+        run = len(line[start:]) - len(line[start:].lstrip("`"))
+        rest = start + run
+        while True:
+            hit = line.find("`" * run, rest)
+            if hit == -1:
+                return start
+            if line[hit:hit + run + 1] == "`" * run + "`":
+                rest = hit + run          # a longer run is text, not the close
+                continue
+            return hit + run
+    if opener == "!":
+        start += 1
+        if start == len(line) or line[start] != "[":
+            return start - 1
+    depth = 0
+    index = start
+    while index < len(line):
+        if line[index] == "[":
+            depth += 1
+        elif line[index] == "]":
+            depth -= 1
+            if depth == 0:
+                break
+        index += 1
+    if index == len(line) or index + 1 >= len(line) or line[index + 1] != "(":
+        return start
+    index += 2
+    depth = 1
+    while index < len(line):
+        if line[index] == "(":
+            depth += 1
+        elif line[index] == ")":
+            depth -= 1
+            if depth == 0:
+                return index + 1
+        index += 1
+    return start
+
+
+def breakable_chunks(line: str) -> list[str]:
+    """Splits a markdown line at every space a rewrap could break it at.
+
+    Spaces inside an inline code span, and inside a link or image, are not break points: moving
+    them either changes what the line quotes or splits the link's address from its label. Spaces
+    anywhere else are break points, so a chunk is the longest stretch a rewrap must keep whole.
+
+    Args:
+        line: One line of markdown, without its line ending, and without its indent.
+
+    Returns:
+        The pieces that must stay unbroken, in order, without the spaces between them.
+    """
+    chunks: list[str] = []
+    current: list[str] = []
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if char.isspace():
+            if current:
+                chunks.append("".join(current))
+                current = []
+            index += 1
+            continue
+        if char in "`[!":
+            end = _span_end(line, index)
+            if end > index:
+                current.append(line[index:end])
+                index = end
+                continue
+        current.append(char)
+        index += 1
+    if current:
+        chunks.append("".join(current))
+    return chunks
 
 
 def wrap_possible(line: str, limit: int) -> bool:
-    """Reports whether the line's own spaces let it be wrapped to fit the limit.
+    """Reports whether the line can be rewrapped so every part fits the limit.
 
     Args:
         line: One line of markdown, without its line ending. Leading spaces count towards the
@@ -66,22 +161,16 @@ def wrap_possible(line: str, limit: int) -> bool:
         limit: The longest allowed line, in characters.
 
     Returns:
-        False when some single run of non-space characters is too long to fit on its own line,
-        so no rewrap of this line would pass. True otherwise, including for a line that already
-        fits.
+        False when some part that must stay unbroken is too long for a line of its own, so no
+        rewrap of this line would pass. True otherwise, including for a line that already fits.
     """
     indent = len(line) - len(line.lstrip(" "))
     if indent >= limit:
         return False
-    used = indent
-    for word in line.strip().split():
-        if len(word) > limit - indent:
-            return False
-        if used + len(word) > limit:
-            used = indent + len(word)
-        else:
-            used += len(word) + 1
-    return True
+    body = line.strip()
+    if not body:
+        return True
+    return max(len(chunk) for chunk in breakable_chunks(body)) <= limit - indent
 
 
 def check_text(text: str, label: str, limit: int, only: set[int] | None = None) -> list[str]:
@@ -126,12 +215,14 @@ def check_text(text: str, label: str, limit: int, only: set[int] | None = None) 
     return findings
 
 
-def added_lines(base: str, pathspec: str, cwd: Path | None = None) -> dict[str, dict[int, str]]:
+def added_lines(
+    base: str, pathspecs: Sequence[str], cwd: Path | None = None
+) -> dict[str, dict[int, str]]:
     """Reads the lines a worktree adds against a revision.
 
     Args:
         base: The revision to compare against, as `git diff` accepts it.
-        pathspec: A git pathspec limiting the diff, such as `*.md`.
+        pathspecs: git pathspecs limiting the diff, such as `("*.md",)`.
         cwd: The repository to read, or `None` for the directory the script runs in.
 
     Returns:
@@ -144,7 +235,7 @@ def added_lines(base: str, pathspec: str, cwd: Path | None = None) -> dict[str, 
     """
     try:
         done = subprocess.run(
-            ["git", "diff", "--no-ext-diff", "--no-color", "-U0", base, "--", pathspec],
+            ["git", "diff", "--no-ext-diff", "--no-color", "-U0", base, "--", *pathspecs],
             cwd=cwd,
             capture_output=True,
             text=True,
@@ -214,7 +305,7 @@ def main(argv: list[str]) -> int:
 
     findings: list[str] = []
     if base is not None:
-        scope = paths[0] if paths else _MARKDOWN_PATH
+        scope = tuple(paths) if paths else MARKDOWN_SCOPE
         for path, lines in sorted(added_lines(base, scope).items()):
             try:
                 text = Path(path).read_text(encoding="utf-8")
