@@ -6,3 +6,6 @@ __pycache__/
 /transcripts/
 spike/*.log
 /live-runs/
+
+# Coverage tool database, written by `coverage run`.
+.coverage
