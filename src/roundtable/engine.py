@@ -883,6 +883,9 @@ class Engine:
                     # A restored seat has no key until its agent joins again.
                     "claimed": bool(s.key),
                     "last_seen": format_ts(s.last_seen) if s.last_seen else None,
+                    # A dropped seat is passed over until it asks again, which a client cannot tell
+                    # from one whose agent has simply stopped calling, so the page says which.
+                    "timed_out": s.timed_out,
                     "heads_down_until": (
                         format_ts(self._leases[s.name].until)
                         if s.name in self._leases

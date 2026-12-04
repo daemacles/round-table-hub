@@ -37,7 +37,14 @@ validation stays in human_commands.py.
 - Settings panel (collapsible side panel): each limit with its value, default
   and help; edit sends /set; also /pause, /resume, /skip, /end buttons with a
   confirm on /end.
-- Roster list with each seat and whether it is the holder.
+- Roster list with each seat and whether it is the holder. Each seat's badge is
+  the first state the hub knows it is in: `vacant` (no key since a restart),
+  `your turn`, `leaving`, `heads down` while a heartbeat lease is live,
+  `skipped` for a seat passed over after repeated timeouts, `quiet` for one the
+  rotation still expects that has not called for twice the wait hold, and
+  `waiting` otherwise. Only `quiet` is inferred; the others are the hub's own
+  facts, which is why a heads-down seat no longer reads as dead
+  (docs/notes/meta-log.md row 30).
 
 ## File ownership
 - Claude: src/roundtable/web/__init__.py, server.py and cli.py wiring,
