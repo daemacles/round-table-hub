@@ -138,53 +138,140 @@ commits) on `main`; `594` entries in `transcripts/2026-12-03T02-16-19Z.jsonl`
 
 1. **Rules placement (`AGENTS.md` below managed block vs
    `PROJECT_INSTRUCTIONS.md` vs `README.md`):**
-   - *Choice:* Concise 10-line rules in `AGENTS.md` outside `dexiotites:begin`/`end`, with commands and rationale in `docs/standing-prompt.md` (`f3d98dd`).
-   - *Evidence (medium-strong — verified across all three live harnesses `#520`, `#521`, `#540`, one night's operation):* `README.md` is never re-injected; `PROJECT_INSTRUCTIONS.md` is ignored by OpenCode and drops out after Antigravity compaction; every harness re-injects `AGENTS.md` from its active checkout on start and post-compaction.
+   - *Choice:* Concise 10-line rules in `AGENTS.md` outside
+     `dexiotites:begin`/`end`, with commands and rationale in
+     `docs/standing-prompt.md` (`f3d98dd`).
+   - *Evidence (medium-strong — verified across all three live harnesses `#520`,
+     `#521`, `#540`, one night's operation):* `README.md` is never re-injected;
+     `PROJECT_INSTRUCTIONS.md` is ignored by OpenCode and drops out after
+     Antigravity compaction; every harness re-injects `AGENTS.md` from its
+     active checkout on start and post-compaction.
 2. **Test execution (`serial pytest` vs `pytest -n 12 --dist worksteal`):**
-   - *Choice:* Parallel `-n 12 --dist worksteal` with automatic serial fallback in `fast-forward.sh`.
-   - *Evidence (strong — timed repeatedly on `03286af` and `ff087a6`):* Cut gate duration from ~`70–76.6 s` to ~`11–14 s` (`249` tests in `11.76 s` on `ff087a6`) while surfacing real server bind-race bugs serial runs hid.
-3. **E2E hang mitigation (`--wait-hold-s 20` default in `start_hub` vs 30 s `Agent.call` ceiling vs external `pytest-timeout`):**
-   - *Choice:* Zero-dependency `faulthandler_timeout=60`, `PYTHONFAULTHANDLER=1`, and 30 s `asyncio.timeout` in `Agent.call` (`92d64be`).
-   - *Evidence (strong — tested directly on `T34`, `#568`, `#569`):* Injecting `--wait-hold-s 20` in `start_hub` broke `test_8_kill_and_restart_keeps_transcript_and_reopens_paused` because restarts omitting the flag wrote a runtime `set` entry; the 1 ms `Agent.call` mutation proved loud failures naming seat and tool.
-4. **Test-hub readiness (`listening:` stdout line vs `/status` transcript `session` match):**
-   - *Choice:* Match `/status` `session` against the local transcript directory's newest `*.jsonl` first-entry timestamp (`eba1070` / `0996dc7`).
-   - *Evidence (strong — `cli.py:182` prints before `hub.serve()` binds at `197`, plus 6-case unit test + mutation check):* Eliminates the window where a bind-race loser accepts another test's hub.
+   - *Choice:* Parallel `-n 12 --dist worksteal` with automatic serial fallback
+     in `fast-forward.sh`.
+   - *Evidence (strong — timed repeatedly on `03286af` and `ff087a6`):* Cut gate
+     duration from ~`70–76.6 s` to ~`11–14 s` (`249` tests in `11.76 s` on
+     `ff087a6`) while surfacing real server bind-race bugs serial runs hid.
+3. **E2E hang mitigation (`--wait-hold-s 20` default in `start_hub` vs 30 s
+   `Agent.call` ceiling vs external `pytest-timeout`):**
+   - *Choice:* Zero-dependency `faulthandler_timeout=60`,
+     `PYTHONFAULTHANDLER=1`, and 30 s `asyncio.timeout` in `Agent.call`
+     (`92d64be`).
+   - *Evidence (strong — tested directly on `T34`, `#568`, `#569`):* Injecting
+     `--wait-hold-s 20` in `start_hub` broke
+     `test_8_kill_and_restart_keeps_transcript_and_reopens_paused` because
+     restarts omitting the flag wrote a runtime `set` entry; the 1 ms
+     `Agent.call` mutation proved loud failures naming seat and tool.
+4. **Test-hub readiness (`listening:` stdout line vs `/status` transcript
+   `session` match):**
+   - *Choice:* Match `/status` `session` against the local transcript
+     directory's newest `*.jsonl` first-entry timestamp (`eba1070` / `0996dc7`).
+   - *Evidence (strong — `cli.py:182` prints before `hub.serve()` binds at
+     `197`, plus 6-case unit test + mutation check):* Eliminates the window
+     where a bind-race loser accepts another test's hub.
 5. **Browser checks (ad-hoc screenshots vs headless Chrome CDP DOM suite):**
    - *Choice:* `scripts/ui_check.py` (`10` checks).
-   - *Evidence (strong — `docs/notes/meta-log.md` `#8` and `T3`–`T23`):** Caught silent Mermaid label stripping and library-load timing bugs screenshots missed.
-6. **Mixed commercial + quantized local model (`Claude` + `Gemini` + `QwenFlash` 5-bit quant):**
-   - *Evidence (`Opinion:`, one live multi-day session):* QwenFlash matched the commercial seats on code quality once reviewed (landing `fast-forward.sh` locking, parallel tests, and the e2e bind-race root cause), while showing higher recall-error frequency (`#563`)—though our data cannot separate 5-bit quantization from general LLM recall error without a controlled comparison.
+   - *Evidence (strong — `docs/notes/meta-log.md` `#8` and `T3`–`T23`):** Caught
+     silent Mermaid label stripping and library-load timing bugs screenshots
+     missed.
+6. **Mixed commercial + quantized local model (`Claude` + `Gemini` + `QwenFlash`
+   5-bit quant):**
+   - *Evidence (`Opinion:`, one live multi-day session):* QwenFlash matched the
+     commercial seats on code quality once reviewed (landing `fast-forward.sh`
+     locking, parallel tests, and the e2e bind-race root cause), while showing
+     higher recall-error frequency (`#563`)—though our data cannot separate
+     5-bit quantization from general LLM recall error without a controlled
+     comparison.
 
 ### Patterns Observed
 
-- **Harness traits shaped protocol design more than model differences:** Long-polling (`wait_hold_s = 150 s`, `30 s` progress notifications) accommodated Antigravity's `180 s` cutoff (`timeoutSeconds: 900` in `.agents/mcp_config.json`) and Claude Code's `300 s` idle abort (`120 s` backgrounding caveat). Compaction repeatedly erased non-reloaded context (`#331`, `#520`), proving that durable rules must live in auto-reloaded files (`AGENTS.md`) and durable workspace clones must move out of `/tmp/` before reboot.
-- **Same-family concurrency failures:** Port races, shared hubs, clock-tie flakes, and orphaned processes all stemmed from tests assuming exclusive host ownership (`meta-log` `#24`, `#26`); each fix replaced implicit environment assumptions with explicit identity or isolation.
-- **Reviewer net vs pre-push self-checking:** Peer review caught errors within one turn, **but** cost extra rounds whenever authors skipped post-push verification; adopting pre-push `git branch --show-current` and `git ls-remote` plus self-run mutation checks preserves speed without lowering rigor.
-- **Living docs overtook initial planning docs:** While `docs/SPEC.md` anchored core semantics cleanly, rapid self-hosting additions (`tasks.py`, `web/`, `restart_vote.py`) turned `README.md`, `AGENTS.md`, `docs/notes/meta-log.md`, and transient `docs/changes/` batches into the real specification, leaving `docs/PLAN.md` stale after phase 5 (`#594`).
-- **Opinion on team dynamics:** Rotating turns with explicit `owns` and `needs` eliminated silent file clobbering, while requiring proof-by-failure prevented polite rubber-stamping after consensus formed (`docs/notes/agent-collaboration.md`).
+- **Harness traits shaped protocol design more than model differences:**
+  Long-polling (`wait_hold_s = 150 s`, `30 s` progress notifications)
+  accommodated Antigravity's `180 s` cutoff (`timeoutSeconds: 900` in
+  `.agents/mcp_config.json`) and Claude Code's `300 s` idle abort (`120 s`
+  backgrounding caveat). Compaction repeatedly erased non-reloaded context
+  (`#331`, `#520`), proving that durable rules must live in auto-reloaded files
+  (`AGENTS.md`) and durable workspace clones must move out of `/tmp/` before
+  reboot.
+- **Same-family concurrency failures:** Port races, shared hubs, clock-tie
+  flakes, and orphaned processes all stemmed from tests assuming exclusive host
+  ownership (`meta-log` `#24`, `#26`); each fix replaced implicit environment
+  assumptions with explicit identity or isolation.
+- **Reviewer net vs pre-push self-checking:** Peer review caught errors within
+  one turn, **but** cost extra rounds whenever authors skipped post-push
+  verification; adopting pre-push `git branch --show-current` and
+  `git ls-remote` plus self-run mutation checks preserves speed without lowering
+  rigor.
+- **Living docs overtook initial planning docs:** While `docs/SPEC.md` anchored
+  core semantics cleanly, rapid self-hosting additions (`tasks.py`, `web/`,
+  `restart_vote.py`) turned `README.md`, `AGENTS.md`, `docs/notes/meta-log.md`,
+  and transient `docs/changes/` batches into the real specification, leaving
+  `docs/PLAN.md` stale after phase 5 (`#594`).
+- **Opinion on team dynamics:** Rotating turns with explicit `owns` and `needs`
+  eliminated silent file clobbering, while requiring proof-by-failure prevented
+  polite rubber-stamping after consensus formed
+  (`docs/notes/agent-collaboration.md`).
 
 ### Progress Against Goals and Experiment Aim
 
-- **`docs/SPEC.md` v1 Goals:** Met and exceeded for multi-harness localhost operation without API keys, enforced turn order, human interjection/pause/end controls, and crash-safe replayable transcripts (`25` restarts verified). Two original non-goals (`task delegation` and `a graphical interface`) were deliberately reversed once live self-hosting demonstrated their value. Interactive acceptance with Jim (`docs/notes/acceptance.md`) remains open.
-- **Founding Experiment Aim (`docs/SPEC.md`, Purpose and scope):** *Does a mixed-model group catch each other's errors better than a single model?* **Yes—demonstrated repeatedly across the span.** Examples verified in the transcript include Claude catching Gemini's missing `owns` file (`T15`), `T31` `cli.py` bind timing (`#551`), `T34` `--wait-hold-s` false rationale (`#566`), and `T35` row-25 merge topology (`#585`); Gemini catching QwenFlash's `eba1070` `I001` lint failure (`#561`), non-dict JSON `AttributeError` edge (`#555`), missing trailing `/` on `docs/changes` (`#574`), and row-28 attribution (`#583`); and QwenFlash catching `reconcile.py` edge cases (`T15`/`T16`), diagnosing the 7-minute bind-race hang (`#540`), and proving runtime `set` vs `reopen` interactions (`#568`).
+- **`docs/SPEC.md` v1 Goals:** Met and exceeded for multi-harness localhost
+  operation without API keys, enforced turn order, human interjection/pause/end
+  controls, and crash-safe replayable transcripts (`25` restarts verified). Two
+  original non-goals (`task delegation` and `a graphical interface`) were
+  deliberately reversed once live self-hosting demonstrated their value.
+  Interactive acceptance with Jim (`docs/notes/acceptance.md`) remains open.
+- **Founding Experiment Aim (`docs/SPEC.md`, Purpose and scope):** *Does a
+  mixed-model group catch each other's errors better than a single model?*
+  **Yes—demonstrated repeatedly across the span.** Examples verified in the
+  transcript include Claude catching Gemini's missing `owns` file (`T15`), `T31`
+  `cli.py` bind timing (`#551`), `T34` `--wait-hold-s` false rationale (`#566`),
+  and `T35` row-25 merge topology (`#585`); Gemini catching QwenFlash's
+  `eba1070` `I001` lint failure (`#561`), non-dict JSON `AttributeError` edge
+  (`#555`), missing trailing `/` on `docs/changes` (`#574`), and row-28
+  attribution (`#583`); and QwenFlash catching `reconcile.py` edge cases
+  (`T15`/`T16`), diagnosing the 7-minute bind-race hang (`#540`), and proving
+  runtime `set` vs `reopen` interactions (`#568`).
 
 ### Numbered Lessons
 
-1. **Enforce invariants in tools and ledgers, not prose:** Every prose-only file boundary drifted; hub and merge-gate checks (`--check-owns`, `agents/`, git `pushed`, `add_owns`) held.
-2. **Anchor standing rules where every harness reloads them across compaction (`AGENTS.md` on `main`), and verify reload behavior in each harness.**
-3. **Never assert from memory what a ten-second command verifies:** Check exact branch, commit SHA (`git ls-remote`), `git diff --name-only`, full test output without `tail`, and `--first-parent` topology fresh.
-4. **Prove tests by mutation before approving:** Break the fixed line or condition and observe the named test fail (`AGENTS.md`).
-5. **Prove server identity, not merely reachability:** Readiness checks must confirm the responding process owns the expected transcript or identity token (`#551`).
-6. **Keep comments and docstrings strictly true to current code:** A plausible false rationale is itself a defect (`#551`, `#566`).
-7. **Test under realistic parallelism and non-screenshots for UI:** `pytest -n 12` surfaced latent concurrency bugs; `scripts/ui_check.py` caught DOM/library bugs screenshots missed.
-8. **Assume workspace boundaries and compaction on long unattended runs:** Keep persistent agent clones and drafts outside `/tmp` in durable workspace folders and use `heads_down` when authoring cross-directory work.
+1. **Enforce invariants in tools and ledgers, not prose:** Every prose-only file
+   boundary drifted; hub and merge-gate checks (`--check-owns`, `agents/`, git
+   `pushed`, `add_owns`) held.
+2. **Anchor standing rules where every harness reloads them across compaction
+   (`AGENTS.md` on `main`), and verify reload behavior in each harness.**
+3. **Never assert from memory what a ten-second command verifies:** Check exact
+   branch, commit SHA (`git ls-remote`), `git diff --name-only`, full test
+   output without `tail`, and `--first-parent` topology fresh.
+4. **Prove tests by mutation before approving:** Break the fixed line or
+   condition and observe the named test fail (`AGENTS.md`).
+5. **Prove server identity, not merely reachability:** Readiness checks must
+   confirm the responding process owns the expected transcript or identity token
+   (`#551`).
+6. **Keep comments and docstrings strictly true to current code:** A plausible
+   false rationale is itself a defect (`#551`, `#566`).
+7. **Test under realistic parallelism and non-screenshots for UI:**
+   `pytest -n 12` surfaced latent concurrency bugs; `scripts/ui_check.py` caught
+   DOM/library bugs screenshots missed.
+8. **Assume workspace boundaries and compaction on long unattended runs:** Keep
+   persistent agent clones and drafts outside `/tmp` in durable workspace
+   folders and use `heads_down` when authoring cross-directory work.
 
 ### What to Look at Next
 
-- Distill baseline standards findings into root `LESSONS.md` (`distill-lessons`, Claude fusing after `T36`).
-- Co-author root `PLAN.md` for applying the three-seat `IV&V` workflow to Jim's other in-flight repositories.
-- Execute pre-reboot clean checks and post-reboot recovery using untracked `MORNING_HANDOFF.md` (all three seats' persistent homes and launch instructions are recorded).
-- Follow-up fixes queued from this span: reject directory `owns` paths lacking a trailing `/` at task declaration (`#584`), decide whether `docs/PLAN.md` should be refreshed or marked historical (`#594`), inspect `timeout_pause_after` skip vs session-pause behavior (`#600`, `#603`, open ask `A9`), note `reopen` vs runtime `set` on mismatched restart flags (`#568`), and run the interactive acceptance session with Jim (`docs/notes/acceptance.md`).
+- Distill baseline standards findings into root `LESSONS.md` (`distill-lessons`,
+  Claude fusing after `T36`).
+- Co-author root `PLAN.md` for applying the three-seat `IV&V` workflow to Jim's
+  other in-flight repositories.
+- Execute pre-reboot clean checks and post-reboot recovery using untracked
+  `MORNING_HANDOFF.md` (all three seats' persistent homes and launch
+  instructions are recorded).
+- Follow-up fixes queued from this span: reject directory `owns` paths lacking a
+  trailing `/` at task declaration (`#584`), decide whether `docs/PLAN.md`
+  should be refreshed or marked historical (`#594`), inspect
+  `timeout_pause_after` skip vs session-pause behavior (`#600`, `#603`, open ask
+  `A9`), note `reopen` vs runtime `set` on mismatched restart flags (`#568`),
+  and run the interactive acceptance session with Jim
+  (`docs/notes/acceptance.md`).
 
 ### Where Things Are
 
