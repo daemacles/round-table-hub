@@ -35,7 +35,9 @@ calls. A hold of the full `wait_hold_s` has not been observed yet, so set `timeo
 ## 3. Pre-approve the hub's tools
 
 A permission prompt on a hub tool stalls the seat until its turn times out. Allow the
-`roundtable_*` tools in the OpenCode permission settings; section 3a shows the rule.
+`roundtable_*` tools in the OpenCode permission settings; section 3a shows the rule. Name
+them after the server as you registered it in section 1, so `round-table-hub_*` under the
+nested shape.
 
 ## 3a. Walk-away sessions (commands without prompts)
 

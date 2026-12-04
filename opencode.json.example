@@ -3,7 +3,8 @@
     "servers": {
       "round-table-hub": {
         "type": "remote",
-        "url": "http://localhost:8765/mcp"
+        "url": "http://localhost:8765/mcp",
+        "timeout": 200000
       }
     }
   }
