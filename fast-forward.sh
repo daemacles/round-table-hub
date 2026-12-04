@@ -14,6 +14,8 @@
 #                                the hub's task ledger to order merges by (see scripts/task_order.py)
 #
 # Branches under agents/wip/ are never merged, so an agent can share unfinished work there.
+# `--only agents/<name>` merges just the named branches, which is how one agent lands its own task
+# without landing someone else's unreviewed work; `--prune` then deletes only what that run merged.
 # Only one merge runs at a time: the run holds a lock in the repository's git directory and a second
 # one is refused, and main is re-checked before each merge so a base that moved mid-run stops the run
 # rather than landing work on top of a diff nobody planned for.
@@ -35,6 +37,7 @@ set -euo pipefail
 main() {
     local dry_run=0 run_tests=1 prune=0 check_owns=0
     local tasks_file=transcripts/tasks.json
+    local -a only=()
     # How to run Python. Overridable so tests/test_fast_forward.py can run this script with the
     # interpreter pytest is already using instead of reaching for uv.
     local -a py=(${FAST_FORWARD_PYTHON:-uv run python})
@@ -44,6 +47,12 @@ main() {
             --no-test) run_tests=0 ;;
             --prune) prune=1 ;;
             --check-owns) check_owns=1 ;;
+            --only)
+                shift
+                [[ $# -ge 1 ]] || { echo "--only needs a branch name (try --help)" >&2; return 2; }
+                only+=("$1")
+                ;;
+            --only=*) only+=("${1#--only=}") ;;
             --tasks)
                 shift
                 [[ $# -ge 1 ]] || { echo "--tasks needs a path (try --help)" >&2; return 2; }
@@ -129,6 +138,29 @@ main() {
         esac
     done
 
+    # An agent that runs the merge must not decide for the whole table: `--only` lands the named
+    # branches and leaves the rest for their own reviews. The order the ledger chose is kept.
+    if ((${#only[@]})); then
+        local -a chosen=()
+        local b want
+        for b in "${order[@]+"${order[@]}"}"; do
+            for want in "${only[@]}"; do
+                [[ "$b" == "$want" ]] && chosen+=("$b")
+            done
+        done
+        for want in "${only[@]}"; do
+            local found=0
+            for b in "${chosen[@]+"${chosen[@]}"}"; do
+                [[ "$b" == "$want" ]] && found=1
+            done
+            if ((found == 0)); then
+                echo "Nothing to merge for --only $want: it is not outstanding, or the ledger holds it back." >&2
+                return 1
+            fi
+        done
+        order=("${chosen[@]+"${chosen[@]}"}")
+    fi
+
     echo "Outstanding branches, in merge order:"
     local b
     for b in "${order[@]+"${order[@]}"}"; do
@@ -207,10 +239,16 @@ main() {
 
     if ((prune)); then
         local -a done_branches=()
-        mapfile -t done_branches < <(
-            git for-each-ref --format='%(refname:short)' --merged=main 'refs/heads/agents/' |
-                grep -v '^agents/wip/' || true
-        )
+        if ((${#only[@]})); then
+            # `--only` was asked to touch as little as possible, so it deletes only what it merged
+            # rather than every branch that happens to be on main.
+            done_branches=("${merged[@]+"${merged[@]}"}")
+        else
+            mapfile -t done_branches < <(
+                git for-each-ref --format='%(refname:short)' --merged=main 'refs/heads/agents/' |
+                    grep -v '^agents/wip/' || true
+            )
+        fi
         for b in "${done_branches[@]+"${done_branches[@]}"}"; do
             git branch -d "$b" >/dev/null && echo "Deleted merged branch $b"
         done

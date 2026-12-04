@@ -9,5 +9,8 @@ For the README, operator section:
 - `main` is re-checked before every merge. If it moved between planning and merging — a hand merge, or
   a rival that started before the lock existed — the run stops and says so rather than landing
   branches onto a base it never looked at.
+- `--only agents/<name>`, repeatable, merges just the named branches. This is how one agent lands its
+  own task without landing another seat's unreviewed work, and `--prune` then deletes only what that
+  run merged. A name that is not outstanding is an error, not a silent no-op.
 - `FAST_FORWARD_AFTER_PLAN` is a test seam: a command run between planning and merging, used by the
   tests to move `main` the way a rival would.
