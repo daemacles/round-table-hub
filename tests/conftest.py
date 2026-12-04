@@ -117,8 +117,10 @@ def start_hub(
             return _start_hub_once(tmp_path, port or free_port(), extra, name)
         except RuntimeError as exc:
             # Only a port that was taken from under us is worth another try; anything else the hub
-            # died of is the real failure and saying so twice would only bury it.
-            if "Address already in use" not in str(exc):
+            # died of is the real failure and saying so twice would only bury it. Two texts mean the
+            # same port is gone: the hub's own check before it binds, and the kernel's when the bind
+            # itself loses the race, so the match ignores case and capitalisation.
+            if "already in use" not in str(exc).lower():
                 raise
             failure = exc
     assert failure is not None
