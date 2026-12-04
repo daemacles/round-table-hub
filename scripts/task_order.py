@@ -37,10 +37,14 @@ from pathlib import Path
 # status holds the branch rather than merging it, so a rename on the far side shows up as a held
 # branch instead of work landing early.
 READY_STATUSES = frozenset({"pushed"})
-# Work not finished, or abandoned: the branch must not land on main.
-BUSY_STATUSES = frozenset({"open", "claimed", "cancelled"})
-# Already on main. Usually the branch is gone from the outstanding list by then; if it is not, a
-# task marked merged is not merged a second time.
+# Work not finished: the branch must not land on main.
+BUSY_STATUSES = frozenset({"open", "claimed"})
+# Work withdrawn. A cancelled task no longer claims the branch, so it neither lands it nor holds up
+# a task on the same branch that is still landing; a branch whose every task is cancelled is
+# abandoned work and stays out.
+CANCELLED_STATUSES = frozenset({"cancelled"})
+# Already on main. A task marked merged does not merge again, but the check is made against the
+# branch rather than the status alone: see `_branch_hold`.
 MERGED_STATUSES = frozenset({"merged"})
 # Statuses the hub accepts a `merged` update for. `ACTIVE` in `roundtable/tasks.py` is claimed and
 # pushed: an open task was never claimed, and merged and cancelled are final, so naming one of
@@ -165,18 +169,61 @@ def _group_by_branch(by_id: dict[str, dict]) -> dict[str, list[dict]]:
     return grouped
 
 
+def _branch_hold(
+    tasks: list[dict], branch: str, main_ref: str, repo: Path
+) -> str | None:
+    """Returns why this branch must not land, or `None` when it may.
+
+    A branch is judged by the tasks still on it, not by everything that ever was: a task cancelled
+    mid-flight is common — reopening it under a new id on the same branch is how a scope change gets
+    made when `owns` cannot grow after a claim — and the abandoned task must not freeze the work
+    that replaced it. A branch whose every task is cancelled is different: nothing wants that branch,
+    so it stays out.
+
+    A task already marked `merged` is not a hold on its own either. The ledger lags the repository,
+    so a reviewed fix can arrive on a branch the table has already called merged; holding that
+    forever would strand the commit, so containment is asked of git, which knows. When git cannot
+    answer, the branch is held: an unanswerable question is not permission to land.
+
+    Args:
+        tasks: Every ledger entry that names this branch.
+        branch: The branch being judged.
+        main_ref: Ref used to ask whether main already has the branch.
+        repo: Repository to run git in.
+
+    Returns:
+        A reason to leave the branch alone, or `None` to merge it.
+    """
+    live = [
+        task
+        for task in tasks
+        if str(task.get("status", "open")) not in CANCELLED_STATUSES
+    ]
+    if not live:
+        return f"{_ids(tasks)} is cancelled; nothing on this branch is landing"
+    holds = [hold for hold in (_status_hold(task) for task in live) if hold]
+    if holds:
+        return "; ".join(holds)
+    if all(str(task.get("status")) in MERGED_STATUSES for task in live):
+        if is_on_main(branch, main_ref, repo) is not False:
+            return f"{_ids(live)} is already merged"
+        note(
+            f"{_ids(live)} is marked merged but {branch} has commits main lacks; "
+            "landing them"
+        )
+    return None
+
+
 def _status_hold(task: dict) -> str | None:
-    """Returns why this task blocks its branch from landing, or `None` when it does not.
+    """Returns why this task, on its own, blocks its branch from landing, or `None` when it does not.
 
     Args:
         task: One ledger entry.
     """
     status = str(task.get("status", "open"))
     tid = str(task.get("id"))
-    if status in READY_STATUSES:
+    if status in READY_STATUSES or status in MERGED_STATUSES:
         return None
-    if status in MERGED_STATUSES:
-        return f"{tid} is already merged"
     if status in BUSY_STATUSES:
         return f"{tid} is {status}; not landing it"
     return f"{tid} has unknown status {status!r}"
@@ -225,12 +272,19 @@ def order(
                 note(f"{branch} is not in the ledger; merging it on its date alone")
             eligible.append(branch)
             continue
-        holds = [hold for hold in (_status_hold(t) for t in tasks) if hold]
-        if holds:
-            decisions.append((branch, "; ".join(holds)))
+        hold = _branch_hold(tasks, branch, main_ref, repo)
+        if hold:
+            decisions.append((branch, hold))
         elif check_owns:
-            owns = [path for task in tasks for path in task.get("owns") or []]
-            ids = " and ".join(str(task.get("id")) for task in tasks)
+            # A cancelled task has given up its claim on the branch, so it cannot license files on
+            # it either: the scope that is checked is the scope of the work actually landing.
+            live = [
+                task
+                for task in tasks
+                if str(task.get("status", "open")) not in CANCELLED_STATUSES
+            ]
+            owns = [path for task in live for path in task.get("owns") or []]
+            ids = " and ".join(str(task.get("id")) for task in live)
             offenders = outside_scope(branch, owns, main_ref, repo) if owns else []
             if offenders:
                 shown = ", ".join(offenders[:5]) + (
