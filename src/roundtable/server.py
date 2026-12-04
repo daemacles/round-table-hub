@@ -513,7 +513,6 @@ class Hub:
             "deadline": _deadline_text(s.deadline) if s.deadline else None,
             "pause_reason": s.pause_reason,
             "pause_pending": s.pause_pending,
-            "goal": s.goal,
             "roster": s.roster,
             "last_seq": s.last_seq,
             "queued": s.queued,

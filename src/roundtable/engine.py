@@ -888,7 +888,6 @@ class Engine:
             "round": self._round,
             "holder": self._holder,
             "deadline": self._deadline,
-            "goal": self._goal,
             "pause_reason": self._pause_reason,
             "in_rotation": seat.name in self._rotation(),
         }
