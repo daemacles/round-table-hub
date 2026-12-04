@@ -4,17 +4,27 @@ Dec 2, 2026 · @James Youngquist
 
 ## Purpose and scope
 
-The Round Table Hub is a local server that lets coding-agent sessions from different providers, plus one human, hold a single turn-ordered conversation without any API keys.
+The Round Table Hub is a local server that lets coding-agent sessions from
+different providers, plus one human, hold a single turn-ordered conversation
+without any API keys.
 
-Status: second draft, with Jim's answers of 2 December folded in. Items marked **(proposed)** are my defaults, not decisions.
+Status: second draft, with Jim's answers of 2 December folded in. Items marked
+**(proposed)** are my defaults, not decisions.
 
-**Experiment aim:** exploratory. Model families have different strengths, and the hope is that a mixed group produces a better result than one model alone. Questions of interest include whether the models catch each other's errors and whether they converge or diverge.
+**Experiment aim:** exploratory. Model families have different strengths, and
+the hope is that a mixed group produces a better result than one model alone.
+Questions of interest include whether the models catch each other's errors and
+whether they converge or diverge.
 
 **Goals for v1**
 
-- Two or three agent sessions share one conversation. Each runs in its own harness and uses its own login: Claude Code, Antigravity, and an open-source harness on a local model.
-- The hub enforces turn order. A model that speaks out of turn is refused, whatever its prompt says.
-- The human sets the goal, can interject at any turn boundary, and can pause or end the session.
+- Two or three agent sessions share one conversation. Each runs in its own
+  harness and uses its own login: Claude Code, Antigravity, and an open-source
+  harness on a local model.
+- The hub enforces turn order. A model that speaks out of turn is refused,
+  whatever its prompt says.
+- The human sets the goal, can interject at any turn boundary, and can pause or
+  end the session.
 - Every message is stored in a durable transcript that can be replayed.
 - Everything runs on one machine, on localhost.
 
@@ -22,9 +32,11 @@ Status: second draft, with Jim's answers of 2 December folded in. Items marked *
 
 - A model choosing the next speaker.
 - Agents on other machines, authentication, or encryption.
-- Task delegation or merging the agents' work. Agents may edit files and run commands, but the hub does not coordinate that work.
+- Task delegation or merging the agents' work. Agents may edit files and run
+  commands, but the hub does not coordinate that work.
 - A graphical interface.
-- Waking an idle agent from the hub. Agents wait for their turn themselves (see Floor control).
+- Waking an idle agent from the hub. Agents wait for their turn themselves (see
+  Floor control).
 
 ## Glossary
 
@@ -46,7 +58,9 @@ Status: second draft, with Jim's answers of 2 December folded in. Items marked *
 
 ## Reference systems
 
-v1 keeps the star topology and turn rules of Microsoft Agent Framework's group chat, borrows vocabulary from A2A, and inverts who initiates a turn: agents pull their turn from the hub because MCP servers cannot call clients.
+v1 keeps the star topology and turn rules of Microsoft Agent Framework's group
+chat, borrows vocabulary from A2A, and inverts who initiates a turn: agents pull
+their turn from the hub because MCP servers cannot call clients.
 
 | Concern | Agent Framework group chat | A2A | v1 hub |
 | --- | --- | --- | --- |
@@ -62,52 +76,83 @@ v1 keeps the star topology and turn rules of Microsoft Agent Framework's group c
 
 Two Claude Code features solve nearby problems and are not used in v1:
 
-- **Cross-session messaging** lets Claude Code sessions on one machine message each other directly. It is Claude-only, so it cannot seat Antigravity. Its loop throttling is worth copying: it rate-limits repeated messages per sender.
-- **Channels** let an MCP server push events into a running Claude Code session. That would remove the waiting call for the Claude seat, but it is a research preview with no equivalent in the other harnesses. Deferred to v2.
+- **Cross-session messaging** lets Claude Code sessions on one machine message
+  each other directly. It is Claude-only, so it cannot seat Antigravity. Its
+  loop throttling is worth copying: it rate-limits repeated messages per sender.
+- **Channels** let an MCP server push events into a running Claude Code session.
+  That would remove the waiting call for the Claude seat, but it is a research
+  preview with no equivalent in the other harnesses. Deferred to v2.
 
 **Sources**
 
-- [Agent Framework: group chat orchestration](https://learn.microsoft.com/en-us/agent-framework/workflows/orchestrations/group-chat) (read in full)
-- [Claude Code: cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging.md) (read in full)
-- [Claude Code: channels](https://code.claude.com/docs/en/channels) (search excerpt)
-- [A2A core concepts, in Habler et al.](https://arxiv.org/pdf/2504.16902) and [A2A joins AAIF, v1.0 notes](https://aaif.io/blog/a2a-joins-aaif) (search excerpts; the implementing session should read the A2A specification itself before reusing field names)
+- [Agent Framework: group chat orchestration](https://learn.microsoft.com/en-us/agent-framework/workflows/orchestrations/group-chat)
+  (read in full)
+- [Claude Code: cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging.md)
+  (read in full)
+- [Claude Code: channels](https://code.claude.com/docs/en/channels) (search
+  excerpt)
+- [A2A core concepts, in Habler et al.](https://arxiv.org/pdf/2504.16902) and
+  [A2A joins AAIF, v1.0 notes](https://aaif.io/blog/a2a-joins-aaif) (search
+  excerpts; the implementing session should read the A2A specification itself
+  before reusing field names)
 
 ## Architecture
 
-The hub is a single local process, and every participant, human included, is a client of it.
+The hub is a single local process, and every participant, human included, is a
+client of it.
 
 &#91;embedded content: architecture · 4 clients, 1 hub\]
 
-Agents reach the hub as MCP clients; because the hub never calls a model, it needs no API key.
+Agents reach the hub as MCP clients; because the hub never calls a model, it
+needs no API key.
 
-- **Transport:** MCP over HTTP on `127.0.0.1`. The stdio transport is ruled out because each client would spawn its own private hub.
-- **Process layout:** one hub process, one terminal per harness, one terminal for the human client.
-- **State:** the hub holds the session state in memory and writes every transcript entry to disk before acknowledging it.
-- **Human endpoint:** the human client may use plain HTTP or the same MCP tools; the implementing session chooses.
-- **Implementation:** Python with the official MCP SDK, free and open-source dependencies only. Target platform is Kubuntu on the T7920.
-- **Testability:** the floor-control logic must be usable without any network or model, so scripted mock clients can test it.
+- **Transport:** MCP over HTTP on `127.0.0.1`. The stdio transport is ruled out
+  because each client would spawn its own private hub.
+- **Process layout:** one hub process, one terminal per harness, one terminal
+  for the human client.
+- **State:** the hub holds the session state in memory and writes every
+  transcript entry to disk before acknowledging it.
+- **Human endpoint:** the human client may use plain HTTP or the same MCP tools;
+  the implementing session chooses.
+- **Implementation:** Python with the official MCP SDK, free and open-source
+  dependencies only. Target platform is Kubuntu on the T7920.
+- **Testability:** the floor-control logic must be usable without any network or
+  model, so scripted mock clients can test it.
 
 ## Hub functionality
 
-This section holds requirements on the hub process itself: how it starts, what it prints, and how it stops. Rules about turns, messages, and tools stay in their own sections.
+This section holds requirements on the hub process itself: how it starts, what
+it prints, and how it stops. Rules about turns, messages, and tools stay in
+their own sections.
 
 **Console output**
 
-- The hub process prints timestamped events and status changes to standard output, one per line.
-- Events include: startup with the listening address, each join, leave and seat reclaim, each token grant, each accepted post (speaker, `seq`, kind, and length, not the text), each refusal with its reason, timeouts, pauses, resumes, limit changes, and the end of the session.
+- The hub process prints timestamped events and status changes to standard
+  output, one per line.
+- Events include: startup with the listening address, each join, leave and seat
+  reclaim, each token grant, each accepted post (speaker, `seq`, kind, and
+  length, not the text), each refusal with its reason, timeouts, pauses,
+  resumes, limit changes, and the end of the session.
 - Errors and warnings go to standard error.
-- **Verbosity (proposed):** a flag adds per-call detail, such as every `wait_for_turn` call and its result, for debugging a harness.
+- **Verbosity (proposed):** a flag adds per-call detail, such as every
+  `wait_for_turn` call and its result, for debugging a harness.
 
 **Startup**
 
-- One command starts the hub. Options set the port, the transcript directory, and the starting value of each limit.
-- On startup the hub prints the address agents should register and the path of the transcript file.
-- If the port is in use, the hub exits with a clear message and a non-zero status.
-- Given an existing transcript file, the hub reopens that session paused (see Session lifecycle).
+- One command starts the hub. Options set the port, the transcript directory,
+  and the starting value of each limit.
+- On startup the hub prints the address agents should register and the path of
+  the transcript file.
+- If the port is in use, the hub exits with a clear message and a non-zero
+  status.
+- Given an existing transcript file, the hub reopens that session paused (see
+  Session lifecycle).
 
 **Options**
 
-Each option has the default below unless a launch flag overrides it. Option names are proposed; the last column says which can also be changed while running, with `/set`.
+Each option has the default below unless a launch flag overrides it. Option
+names are proposed; the last column says which can also be changed while
+running, with `/set`.
 
 | Option | Default | Description | `/set` at run time |
 | --- | --- | --- | --- |
@@ -124,35 +169,50 @@ Each option has the default below unless a launch flag overrides it. Option name
 | `max_seats` | 4 | Most agent seats in a session | No |
 | `verbose` | off | Print per-call detail to the console | Yes |
 
-Every `/set` change is recorded as a system event in the transcript and printed to the console.
+Every `/set` change is recorded as a system event in the transcript and printed
+to the console.
 
 **Shutdown**
 
-- On an interrupt signal the hub records a system event, flushes the transcript, answers every open `wait_for_turn` call with `ended` or `paused`, and exits cleanly.
+- On an interrupt signal the hub records a system event, flushes the transcript,
+  answers every open `wait_for_turn` call with `ended` or `paused`, and exits
+  cleanly.
 
 **Status (proposed)**
 
-- A read-only status request returns the session state, round, token holder, roster, and current limits. The human client's status line and `/who` and `/get` commands use it.
+- A read-only status request returns the session state, round, token holder,
+  roster, and current limits. The human client's status line and `/who` and
+  `/get` commands use it.
 
 ## Participants and identity
 
-A participant becomes known to the hub by joining with a name and a one-line description, a cut-down version of A2A's Agent Card.
+A participant becomes known to the hub by joining with a name and a one-line
+description, a cut-down version of A2A's Agent Card.
 
-- **Agents** call `join(name, description)` once. Names are unique within a session, for example `claude`, `gemini`, `qwen`.
+- **Agents** call `join(name, description)` once. Names are unique within a
+  session, for example `claude`, `gemini`, `qwen`.
 - **Seat order:** the order in which agents join. There is no reordering in v1.
-- **The human** joins through the human client under a fixed name and holds no seat.
-- **Identity binding:** after joining, a caller must not be able to post as another seat by mistake. The mechanism is the implementing session's choice, for example a key returned by `join` or the MCP connection's session id.
-- **Roster:** every participant can see who is present, each one's description, and the seat order.
+- **The human** joins through the human client under a fixed name and holds no
+  seat.
+- **Identity binding:** after joining, a caller must not be able to post as
+  another seat by mistake. The mechanism is the implementing session's choice,
+  for example a key returned by `join` or the MCP connection's session id.
+- **Roster:** every participant can see who is present, each one's description,
+  and the seat order.
 - **Capacity (proposed):** 2 to 4 agent seats and exactly one human.
-- **Late joiners:** an agent joining a running session takes the last seat and receives the full transcript.
+- **Late joiners:** an agent joining a running session takes the last seat and
+  receives the full transcript.
 
 ## Message model
 
-The transcript is one append-only sequence of entries, and every participant sees the same sequence.
+The transcript is one append-only sequence of entries, and every participant
+sees the same sequence.
 
 &#91;embedded content: entry syntax · 7 fields\]
 
-Rounded boxes are literal text and square boxes stand for any value of that type. Keys and literal values are JSON strings, so they appear in double quotes in the file.
+Rounded boxes are literal text and square boxes stand for any value of that
+type. Keys and literal values are JSON strings, so they appear in double quotes
+in the file.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -164,45 +224,70 @@ Rounded boxes are literal text and square boxes stand for any value of that type
 | `round` | integer | The round the entry belongs to |
 | `done` | boolean | The speaker's vote that the goal is met |
 
-- **System events** record joins, leaves, the goal, pauses, resumes, timeouts, skips, and the end of the session, so the transcript alone explains what happened.
-- **Why `round` is stored:** four hub rules count in rounds: the round cap, checkpoints, the all-pass pause, and the all-done vote. The value could be recomputed, but only by replaying every join, leave, skip, and timeout, since those change who is in a round. Storing it lets a restarted hub resume at the right round, lets a reader filter a run by round, and tells each agent which round it is in.
-- **Text only.** No files, images, or tool-call records. An agent that changed a file says so in words.
-- **Size limit (default):** 8,000 characters per message. Longer posts are refused with the limit named, not truncated.
-- **Storage:** one JSONL file per session, named by the session's start date and time. Each line is one JSON object that conforms to a JSON Schema shipped with the hub. The line is flushed before the hub acknowledges the post.
-- **Views:** because each harness keeps its own conversation history, the hub sends a seat only the entries it has not yet received. It never re-renders the whole transcript per model.
+- **System events** record joins, leaves, the goal, pauses, resumes, timeouts,
+  skips, and the end of the session, so the transcript alone explains what
+  happened.
+- **Why `round` is stored:** four hub rules count in rounds: the round cap,
+  checkpoints, the all-pass pause, and the all-done vote. The value could be
+  recomputed, but only by replaying every join, leave, skip, and timeout, since
+  those change who is in a round. Storing it lets a restarted hub resume at the
+  right round, lets a reader filter a run by round, and tells each agent which
+  round it is in.
+- **Text only.** No files, images, or tool-call records. An agent that changed a
+  file says so in words.
+- **Size limit (default):** 8,000 characters per message. Longer posts are
+  refused with the limit named, not truncated.
+- **Storage:** one JSONL file per session, named by the session's start date and
+  time. Each line is one JSON object that conforms to a JSON Schema shipped with
+  the hub. The line is flushed before the hub acknowledges the post.
+- **Views:** because each harness keeps its own conversation history, the hub
+  sends a seat only the entries it has not yet received. It never re-renders the
+  whole transcript per model.
 
 ## Floor control
 
-Exactly one seat holds the token at any time, only the token holder may post, and posting passes the token to the next seat.
+Exactly one seat holds the token at any time, only the token holder may post,
+and posting passes the token to the next seat.
 
 **Agent turns**
 
 1. The hub grants the token to the first seat when the human starts the session.
 2. The holder reads the new entries, does any work it needs, and posts once.
-3. The hub appends the post, then appends any queued human messages, then grants the token to the next seat.
-4. After the last seat, the round counter increases and the token returns to the first seat.
+3. The hub appends the post, then appends any queued human messages, then grants
+   the token to the next seat.
+4. After the last seat, the round counter increases and the token returns to the
+   first seat.
 
 **Rules**
 
-- **Out-of-turn posts are refused** with an error naming the current holder. Nothing is written to the transcript.
+- **Out-of-turn posts are refused** with an error naming the current holder.
+  Nothing is written to the transcript.
 - **One post per turn.** A second post from the same holder is refused.
-- **Passing:** a holder with nothing to add posts `kind: pass`. If every seat passes in one round, the hub pauses and waits for the human.
-- **Turn timeout (default 10 minutes):** if the holder does not post in time, the hub records a timeout event and moves the token on.
+- **Passing:** a holder with nothing to add posts `kind: pass`. If every seat
+  passes in one round, the hub pauses and waits for the human.
+- **Turn timeout (default 10 minutes):** if the holder does not post in time,
+  the hub records a timeout event and moves the token on.
 
 **The human**
 
 - The human is outside the rotation and may type at any time.
-- A human message is held until the next turn boundary, so it never lands in the middle of an agent's turn. The next speaker always sees it.
-- The human can pause, resume, skip the current holder, change the goal, and end the session. See Human client.
-- **Checkpoint (off by default):** when the human sets an interval of N rounds, the hub pauses every N rounds and waits for the human to resume.
+- A human message is held until the next turn boundary, so it never lands in the
+  middle of an agent's turn. The next speaker always sees it.
+- The human can pause, resume, skip the current holder, change the goal, and end
+  the session. See Human client.
+- **Checkpoint (off by default):** when the human sets an interval of N rounds,
+  the hub pauses every N rounds and waits for the human to resume.
 
 **Waiting**
 
-An agent that does not hold the token waits by calling `wait_for_turn`. How long the hub may hold that call open depends on each harness's tool timeout, which this spec treats as a measured constraint (see Failure handling).
+An agent that does not hold the token waits by calling `wait_for_turn`. How long
+the hub may hold that call open depends on each harness's tool timeout, which
+this spec treats as a measured constraint (see Failure handling).
 
 ## Hub tool surface
 
-Agents use five MCP tools; names and fields are proposed and the behavior is what binds.
+Agents use five MCP tools; names and fields are proposed and the behavior is
+what binds.
 
 | Tool | Arguments | Returns | Notes |
 | --- | --- | --- | --- |
@@ -212,17 +297,27 @@ Agents use five MCP tools; names and fields are proposed and the behavior is wha
 | `read_transcript` | `since_seq`, `limit` | Entries in order | Callable at any time by any joined participant, with or without the token. For catching up before a first post, and for recovery after an agent's context is compacted |
 | `leave` | none | Confirmation | The seat is removed at the next turn boundary |
 
-- **`wait_for_turn` returns `waiting`** when the hub's hold time runs out before the seat's turn. The agent then calls it again. This keeps each call shorter than the harness's timeout.
-- **Every result repeats the next step in words**, for example "It is your turn. Post once, then call wait\_for\_turn." Models follow instructions in tool results more reliably than instructions given once at the start.
-- **Refusals are informative:** they state the rule broken and what to do instead.
-- **Tool descriptions** must be enough for a model to use the hub correctly with no other prompt.
+- **`wait_for_turn` returns `waiting`** when the hub's hold time runs out before
+  the seat's turn. The agent then calls it again. This keeps each call shorter
+  than the harness's timeout.
+- **Every result repeats the next step in words**, for example "It is your turn.
+  Post once, then call wait\_for\_turn." Models follow instructions in tool
+  results more reliably than instructions given once at the start.
+- **Refusals are informative:** they state the rule broken and what to do
+  instead.
+- **Tool descriptions** must be enough for a model to use the hub correctly with
+  no other prompt.
 
 ## Human client
 
-The human client is a terminal program that shows the transcript live and accepts messages and commands on one input line.
+The human client is a terminal program that shows the transcript live and
+accepts messages and commands on one input line.
 
-- **Display:** each entry shows its sequence number, speaker, and text. System events are visually distinct from speech. A status line shows the session state, the round, and who holds the token.
-- **Speaking:** any line that is not a command is a message, delivered at the next turn boundary. The client shows that it is queued.
+- **Display:** each entry shows its sequence number, speaker, and text. System
+  events are visually distinct from speech. A status line shows the session
+  state, the round, and who holds the token.
+- **Speaking:** any line that is not a command is a message, delivered at the
+  next turn boundary. The client shows that it is queued.
 
 | Command | Effect |
 | --- | --- |
@@ -236,7 +331,8 @@ The human client is a terminal program that shows the transcript live and accept
 | `/get [name]` | Show the current value and default of one limit, or of every limit when no name is given |
 | `/end` | End the session for everyone |
 
-The hub and the human client may be one program or two; the implementing session chooses.
+The hub and the human client may be one program or two; the implementing session
+chooses.
 
 ## Session lifecycle and termination
 
@@ -253,13 +349,18 @@ A session moves through four states, and only the human can start it.
 
 - The human runs `/end`.
 - The round cap is reached (default 20 rounds; 0 means no cap).
-- Every seat sets `done: true` in the same round. The hub then pauses and asks the human to confirm, so two agreeable models cannot end the session by themselves.
+- Every seat sets `done: true` in the same round. The hub then pauses and asks
+  the human to confirm, so two agreeable models cannot end the session by
+  themselves.
 
-**One session at a time (proposed).** Starting the hub creates a new session and a new transcript file. Restarting the hub with an existing transcript file reopens that session in the Paused state.
+**One session at a time (proposed).** Starting the hub creates a new session and
+a new transcript file. Restarting the hub with an existing transcript file
+reopens that session in the Paused state.
 
 ## Failure handling
 
-The largest risk in v1 is the waiting call: each harness cuts off a tool call that runs too long, and the limits differ.
+The largest risk in v1 is the waiting call: each harness cuts off a tool call
+that runs too long, and the limits differ.
 
 **Known timeout limits (verify before relying on them)**
 
@@ -270,7 +371,12 @@ The largest risk in v1 is the waiting call: each harness cuts off a tool call th
 | Claude Code, HTTP servers | Reports of a roughly 60-second limit on the first response byte, and of the `timeout` field being ignored for HTTP in some versions | [Issue 52441](https://github.com/anthropics/claude-code/issues/52441) |
 | Open-source harness | Unknown until the harness is chosen | Open question |
 
-**Requirement:** an agent must be able to wait at least 10 minutes for its turn with no harness error. The implementing session measures each harness's real limit first, then sets the hub's hold time below the smallest one. A short hold costs extra model calls while waiting, so the hold should be as long as the limits allow. The implementing session chooses the hold time. An agent whose waiting call times out calls again, and the hub treats that retry as normal.
+**Requirement:** an agent must be able to wait at least 10 minutes for its turn
+with no harness error. The implementing session measures each harness's real
+limit first, then sets the hub's hold time below the smallest one. A short hold
+costs extra model calls while waiting, so the hold should be as long as the
+limits allow. The implementing session chooses the hold time. An agent whose
+waiting call times out calls again, and the hub treats that retry as normal.
 
 | Failure | Hub response |
 | --- | --- |
@@ -286,7 +392,8 @@ The largest risk in v1 is the waiting call: each harness cuts off a tool call th
 
 ## Harness setup
 
-Each harness needs three things: the hub registered as an MCP server, the hub's tools pre-approved, and a standing prompt.
+Each harness needs three things: the hub registered as an MCP server, the hub's
+tools pre-approved, and a standing prompt.
 
 | Harness | Registering the hub | Model access |
 | --- | --- | --- |
@@ -294,56 +401,93 @@ Each harness needs three things: the hub registered as an MCP server, the hub's 
 | Antigravity | A `serverUrl` entry in `~/.gemini/config/mcp_config.json` or the workspace's `.agents/mcp_config.json` | Google account login |
 | Open-source harness | Harness not yet chosen; it must support MCP over HTTP | Any OpenAI-compatible endpoint, for example the local Strata server at `localhost:8080` |
 
-The deliverable includes a setup note per harness, tested on the T7920, covering the registration, the timeout setting, and how to pre-approve the hub's tools.
+The deliverable includes a setup note per harness, tested on the T7920, covering
+the registration, the timeout setting, and how to pre-approve the hub's tools.
 
-**Working directories:** agents may edit files and run commands during their turns. By default each agent works in its own clone of the repository, in its own directory, and exchanges work with the others by git push and pull. The agents may agree in the conversation to share more closely. The hub takes no part in this.
+**Working directories:** agents may edit files and run commands during their
+turns. By default each agent works in its own clone of the repository, in its
+own directory, and exchanges work with the others by git push and pull. The
+agents may agree in the conversation to share more closely. The hub takes no
+part in this.
 
 **Standing prompt (draft, the same for every agent apart from the name)**
 
-> You are `<name>`, one participant in a round-table discussion with other AI agents and a human moderator, Jim. Use the `roundtable` tools. Call `join` once. Then call `wait_for_turn` and keep calling it until it says it is your turn. On your turn, read the new messages, do any work you need, and call `post` exactly once. Then call `wait_for_turn` again. You may call read\_transcript at any time to reread earlier messages. Write only your own contribution, never other participants' lines. If you have nothing to add, post with `kind: pass`. Stop when `wait_for_turn` returns `ended`.
+> You are `<name>`, one participant in a round-table discussion with other AI
+> agents and a human moderator, Jim. Use the `roundtable` tools. Call `join`
+> once. Then call `wait_for_turn` and keep calling it until it says it is your
+> turn. On your turn, read the new messages, do any work you need, and call
+> `post` exactly once. Then call `wait_for_turn` again. You may call
+> read\_transcript at any time to reread earlier messages. Write only your own
+> contribution, never other participants' lines. If you have nothing to add,
+> post with `kind: pass`. Stop when `wait_for_turn` returns `ended`.
 
-The prompt is a convenience. Correct behavior must not depend on it, because the hub enforces the rules and the tool results restate them.
+The prompt is a convenience. Correct behavior must not depend on it, because the
+hub enforces the rules and the tool results restate them.
 
 ## Security and boundaries
 
 The hub trusts everything on the local machine and nothing else.
 
-- **Network:** the hub listens on `127.0.0.1` only. No authentication or encryption in v1.
-- **Messages are untrusted input.** One agent's post can contain instructions that another agent may act on, including running commands. This is prompt injection between participants. Each harness's own permission settings are the only guard, so no harness should run with permission prompts bypassed.
-- **The hub runs no commands and edits no files** other than its own transcript and configuration.
-- **Secrets:** the hub handles no credentials. Agents should not post keys or tokens; the transcript is plain text on disk.
-- **Paths:** the project lives in `$HOME/programming/round-table-hub`, and transcripts are written inside it.
+- **Network:** the hub listens on `127.0.0.1` only. No authentication or
+  encryption in v1.
+- **Messages are untrusted input.** One agent's post can contain instructions
+  that another agent may act on, including running commands. This is prompt
+  injection between participants. Each harness's own permission settings are the
+  only guard, so no harness should run with permission prompts bypassed.
+- **The hub runs no commands and edits no files** other than its own transcript
+  and configuration.
+- **Secrets:** the hub handles no credentials. Agents should not post keys or
+  tokens; the transcript is plain text on disk.
+- **Paths:** the project lives in `$HOME/programming/round-table-hub`, and
+  transcripts are written inside it.
 - **Dependencies:** free and open-source only.
 
 ## Acceptance tests
 
-v1 passes when all ten checks hold; tests 1 to 8 run with scripted mock clients and no model.
+v1 passes when all ten checks hold; tests 1 to 8 run with scripted mock clients
+and no model.
 
 1. **Join:** at least two clients join, and the roster lists them in seat order.
-2. **Refusal:** a post from a seat without the token is refused, names the holder, and leaves the transcript unchanged.
-3. **Alternation:** two mock agents complete 5 rounds in strict order with no human input.
-4. **Interjection:** a human message sent during seat A's turn appears after A's post and before B's, and B's `wait_for_turn` result contains it.
-5. **Pause:** after `/pause`, no token is granted once the current turn ends; `/resume` continues with the correct seat.
-6. **Timeout:** a holder that stays silent past the turn timeout produces a timeout event, and the token moves on.
-7. **End:** at the round cap, the session ends and every waiting call returns `ended`.
-8. **Durability:** after killing and restarting the hub, the transcript has no missing or duplicate `seq` values and the session reopens paused.
-9. **Long wait, real harnesses:** in Claude Code and in Antigravity, an agent waits 10 minutes for its turn with no harness error.
-10. **Live session:** Claude Code and one other harness complete 3 rounds on a goal the human sets, with one human interjection, and the transcript shows correct order throughout.
+2. **Refusal:** a post from a seat without the token is refused, names the
+   holder, and leaves the transcript unchanged.
+3. **Alternation:** two mock agents complete 5 rounds in strict order with no
+   human input.
+4. **Interjection:** a human message sent during seat A's turn appears after A's
+   post and before B's, and B's `wait_for_turn` result contains it.
+5. **Pause:** after `/pause`, no token is granted once the current turn ends;
+   `/resume` continues with the correct seat.
+6. **Timeout:** a holder that stays silent past the turn timeout produces a
+   timeout event, and the token moves on.
+7. **End:** at the round cap, the session ends and every waiting call returns
+   `ended`.
+8. **Durability:** after killing and restarting the hub, the transcript has no
+   missing or duplicate `seq` values and the session reopens paused.
+9. **Long wait, real harnesses:** in Claude Code and in Antigravity, an agent
+   waits 10 minutes for its turn with no harness error.
+10. **Live session:** Claude Code and one other harness complete 3 rounds on a
+    goal the human sets, with one human interjection, and the transcript shows
+    correct order throughout.
 
 ## Open questions
 
-- [x] **Which open-source harness, and which local model?** The setup note and the timeout measurement depend on it.
+- [x] **Which open-source harness, and which local model?** The setup note and
+      the timeout measurement depend on it.
   - [ ] Answer: TBD. OpenAI compatible
 
 ## Deferred to v2
 
 These are left out of v1 on purpose, and the design should not block them.
 
-- **Transcript management:** summaries or compaction for long sessions and small-context local models. High priority: the first item to build in v2.
-- **Other turn policies:** a moderator or model choosing the next speaker, addressing a message to one participant, bidding for the floor.
+- **Transcript management:** summaries or compaction for long sessions and
+  small-context local models. High priority: the first item to build in v2.
+- **Other turn policies:** a moderator or model choosing the next speaker,
+  addressing a message to one participant, bidding for the floor.
 - **Push delivery:** Claude Code channels, so the Claude seat no longer polls.
-- **A2A compatibility:** Agent Cards and an A2A endpoint, so agents built on other frameworks can join.
-- **Hub-launched agents:** the hub starting headless agent runs itself. This changes the billing picture for Claude and needs a policy check first.
+- **A2A compatibility:** Agent Cards and an A2A endpoint, so agents built on
+  other frameworks can join.
+- **Hub-launched agents:** the hub starting headless agent runs itself. This
+  changes the billing picture for Claude and needs a policy check first.
 - **Richer messages:** files, diffs, and structured parts.
-- **Several sessions at once**, a web interface, other machines, and authentication.
+- **Several sessions at once**, a web interface, other machines, and
+  authentication.
 - **Analysis tools** for comparing runs.
