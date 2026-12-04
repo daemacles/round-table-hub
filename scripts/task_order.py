@@ -209,6 +209,10 @@ def order(
     for branch, _date in rows:
         tasks = by_branch.get(branch)
         if not tasks:
+            # With no ledger at all every branch is untracked, and the missing-ledger note already
+            # says so. This one is for the interesting case: a ledger exists and does not know this.
+            if by_id:
+                note(f"{branch} is not in the ledger; merging it on its date alone")
             eligible.append(branch)
             continue
         holds = [hold for hold in (_status_hold(t) for t in tasks) if hold]
