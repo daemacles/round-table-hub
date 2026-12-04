@@ -381,3 +381,46 @@ def test_only_prunes_what_it_merged_and_leaves_the_rest(repo: Path) -> None:
     assert "agents/b" in [
         line for line in git(repo, "branch", "--format=%(refname:short)").split()
     ]
+
+
+# ----- A run that fails its tests leaves nothing behind ------------------------------------------
+
+
+def run_with_tests(
+    repo: Path, tests: str, *args: str
+) -> subprocess.CompletedProcess[str]:
+    """Runs the script with `tests` as the command used to test merged main."""
+    return subprocess.run(
+        ["bash", "fast-forward.sh", *args],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+        env={
+            **os.environ,
+            "FAST_FORWARD_PYTHON": sys.executable,
+            "FAST_FORWARD_TESTS": tests,
+        },
+    )
+
+
+def test_failed_tests_write_no_record_and_keep_the_branch(repo: Path) -> None:
+    # The record outlives the run: the hub reads it at startup and marks whatever it names merged. So
+    # a run that fails its tests and gets undone must not have left that note behind, and it must not
+    # have deleted the branch the undo needs back.
+    add_branch(repo, "agents/a", "src/a.py")
+    write_ledger(
+        repo,
+        {
+            "id": "T1",
+            "branch": "agents/a",
+            "status": "pushed",
+            "owns": ["src/a.py"],
+            "needs": [],
+        },
+    )
+    out = run_with_tests(repo, "false", "--prune")
+    assert out.returncode == 1, out.stdout + out.stderr
+    assert "No merge record was written" in out.stderr
+    assert read_record(repo) is None
+    assert "agents/a" in git(repo, "branch", "--format=%(refname:short)")

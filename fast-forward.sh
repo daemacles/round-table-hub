@@ -41,6 +41,8 @@ main() {
     # How to run Python. Overridable so tests/test_fast_forward.py can run this script with the
     # interpreter pytest is already using instead of reaching for uv.
     local -a py=(${FAST_FORWARD_PYTHON:-uv run python})
+    # How to run the tests. Overridable for the same reason, so tests can make the run fail on purpose.
+    local -a test_cmd=(${FAST_FORWARD_TESTS:-uv run pytest -q})
     while (($#)); do
         case "$1" in
             -n | --dry-run) dry_run=1 ;;
@@ -214,8 +216,6 @@ main() {
         # stays blocked in the ledger. Two ways to say otherwise: the record the hub reads when it
         # starts, which survives `--prune` deleting the branches, and the line to post by hand when
         # no restart is coming (transcript of 2026-12-03, entries 321, 325 and 347).
-        printf '%s\n' "${merged[@]}" |
-            "${py[@]}" scripts/task_order.py record --tasks "$tasks_file" || true
         local hint
         hint="$(
             printf '%s\n' "${merged[@]}" |
@@ -237,6 +237,27 @@ main() {
         echo "Held back by the task ledger: ${held[*]}"
     fi
 
+    if ((run_tests)) && ((${#merged[@]})); then
+        echo
+        echo "Running the tests on the merged main..."
+        if ! "${test_cmd[@]}"; then
+            # The record is deliberately not written on this path: it outlives the run, so writing it
+            # here would leave the hub marking tasks merged that this run has just been told to undo.
+            echo "Tests failed. To undo every merge: git reset --hard $start" >&2
+            echo "No merge record was written, so nothing needs undoing there." >&2
+            return 1
+        fi
+    fi
+
+    # The record is written only once the run is committed to: a merge undone after a failed test must
+    # not leave the hub a note saying it happened (transcript of 2026-12-04, entry 379).
+    if ((${#merged[@]})); then
+        printf '%s\n' "${merged[@]}" |
+            "${py[@]}" scripts/task_order.py record --tasks "$tasks_file" || true
+    fi
+
+    # Deleting branches is the last thing a successful run does: a branch is the only place a task's
+    # work lives once the run is undone, and an undone run is exactly when it is wanted back.
     if ((prune)); then
         local -a done_branches=()
         if ((${#only[@]})); then
@@ -252,15 +273,6 @@ main() {
         for b in "${done_branches[@]+"${done_branches[@]}"}"; do
             git branch -d "$b" >/dev/null && echo "Deleted merged branch $b"
         done
-    fi
-
-    if ((run_tests)) && ((${#merged[@]})); then
-        echo
-        echo "Running the tests on the merged main..."
-        if ! uv run pytest -q; then
-            echo "Tests failed. To undo every merge: git reset --hard $start" >&2
-            return 1
-        fi
     fi
     if ((${#skipped[@]} || ${#held[@]})); then
         return 1

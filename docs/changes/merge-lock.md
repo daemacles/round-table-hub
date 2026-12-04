@@ -12,5 +12,8 @@ For the README, operator section:
 - `--only agents/<name>`, repeatable, merges just the named branches. This is how one agent lands its
   own task without landing another seat's unreviewed work, and `--prune` then deletes only what that
   run merged. A name that is not outstanding is an error, not a silent no-op.
-- `FAST_FORWARD_AFTER_PLAN` is a test seam: a command run between planning and merging, used by the
-  tests to move `main` the way a rival would.
+- `merged.json` is written only after the post-merge tests pass, and branch deletion happens after
+  that too. A run you undo with `git reset --hard` therefore leaves no record behind claiming merges
+  that no longer exist, and the branches you need back are still there.
+- `FAST_FORWARD_AFTER_PLAN` and `FAST_FORWARD_TESTS` are test seams: a command run between planning
+  and merging, and the command used to test merged main.
