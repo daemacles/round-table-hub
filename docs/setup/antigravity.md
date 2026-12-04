@@ -16,6 +16,11 @@ in the agent's working directory.
 }
 ```
 
+`.agents/mcp_config.json.example` in the repository is a checked-in copy of a
+working file: copy it to `.agents/mcp_config.json` in the seat's working
+directory, which `.gitignore` keeps out of the repository because it is
+machine-local.
+
 Or globally, for every workspace: `agy mcp add roundtable http://127.0.0.1:8765/mcp`, then add
 `"timeoutSeconds": 900` to its entry in `~/.gemini/config/mcp_config.json`.
 
