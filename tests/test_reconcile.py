@@ -1,0 +1,130 @@
+"""The hub's startup check that marks pushed tasks merged when git shows them on main.
+
+Without it, a merge made while the hub was stopped leaves the task pushed and everything that
+needs it blocked (transcript of 2026-12-03, entries 321 and 322). The invariants: only pushed
+tasks whose branch is on main change; a branch git cannot answer about is left alone with a
+warning; the change is one hub entry that survives a restore; and a real repository gives the
+same answers as the fake one.
+"""
+
+import subprocess
+from pathlib import Path
+
+from test_engine import seated
+
+from roundtable.engine import Engine
+from roundtable.limits import Limits
+from roundtable.reconcile import git_runner, reconcile_merged
+
+
+def pushed_ledger() -> tuple[Engine, list, object]:
+    """Builds a session with T1 and T2 pushed on branches b1 and b2, and T3 needing T1."""
+    engine, stored, clock, (a, b) = seated(2)
+    engine.start("goal")
+    engine.post(
+        a,
+        "plan",
+        tasks=[
+            {"title": "one", "owns": ["one"]},
+            {"title": "two", "owns": ["two"]},
+            {"title": "three", "owns": ["three"], "needs": ["T1"]},
+        ],
+        task_updates=[{"id": "T1", "claim": True, "branch": "b1"}],
+    )
+    engine.post(b, "two", task_updates=[{"id": "T2", "claim": True, "branch": "b2"}])
+    engine.post(a, "pushed", task_updates=[{"id": "T1", "status": "pushed"}])
+    engine.post(b, "pushed", task_updates=[{"id": "T2", "status": "pushed"}])
+    return engine, stored, clock
+
+
+def fake_git(answers: dict[str, int]) -> object:
+    """Returns a runner answering is-ancestor for each branch from a table of exit codes."""
+    return lambda args: answers[args[2]]
+
+
+def test_only_branches_on_main_are_marked_merged() -> None:
+    engine, stored, _clock = pushed_ledger()
+    merged, warnings = reconcile_merged(engine, fake_git({"b1": 0, "b2": 1}))
+    assert merged == ["T1"] and warnings == []
+    states = {t.id: t.status for t in engine.tasks(include_finished=True)}
+    assert states == {"T1": "merged", "T2": "pushed", "T3": "open"}
+    assert engine.task_json(engine.tasks()[-1])["runnable"] is True
+    assert sum(1 for e in stored if e.event and e.event["type"] == "tasks_merged") == 1
+
+
+def test_unanswerable_branch_is_left_pushed_with_a_warning() -> None:
+    engine, stored, _clock = pushed_ledger()
+    before = len(stored)
+    merged, warnings = reconcile_merged(engine, fake_git({"b1": 128, "b2": 1}))
+    assert merged == [] and len(stored) == before
+    assert len(warnings) == 1 and "b1 (T1)" in warnings[0]
+
+
+def test_reconciled_merge_survives_restore() -> None:
+    engine, stored, clock = pushed_ledger()
+    reconcile_merged(engine, fake_git({"b1": 0, "b2": 0}))
+    restored = Engine.restore(list(stored), Limits(), sink=stored.append, clock=clock)
+    assert {t.id: t.status for t in restored.tasks(include_finished=True)} == {
+        "T1": "merged",
+        "T2": "merged",
+        "T3": "open",
+    }
+    # Running the check again finds nothing left to change.
+    assert reconcile_merged(restored, fake_git({}))[0] == []
+
+
+def test_real_git_answers_the_three_ways(tmp_path: Path) -> None:
+    def git(*args: str) -> None:
+        subprocess.run(
+            ["git", "-C", str(tmp_path), *args], check=True, capture_output=True
+        )
+
+    git("init", "-q", "-b", "main")
+    git(
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.invalid",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "a",
+    )
+    git("branch", "b1")
+    git("checkout", "-q", "-b", "b2")
+    git(
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.invalid",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "b",
+    )
+    run = git_runner(tmp_path)
+    assert run(["merge-base", "--is-ancestor", "b1", "main"]) == 0
+    assert run(["merge-base", "--is-ancestor", "b2", "main"]) == 1
+    assert run(["merge-base", "--is-ancestor", "gone", "main"]) not in (0, 1)
+    assert git_runner(tmp_path / "missing")(["status"]) not in (0, 1)
+
+
+def test_merge_record_covers_pruned_branches(tmp_path: Path) -> None:
+    # --prune deletes the branches git would be asked about; the record still names the tasks.
+    engine, _stored, _clock = pushed_ledger()
+    record = tmp_path / "merged.json"
+    record.write_text('{"merged": ["T1", "T9"]}')
+    merged, warnings = reconcile_merged(engine, fake_git({"b2": 128}), record)
+    assert merged == ["T1"]
+    assert len(warnings) == 1 and "b2 (T2)" in warnings[0]
+
+
+def test_unreadable_record_falls_back_to_git(tmp_path: Path) -> None:
+    engine, _stored, _clock = pushed_ledger()
+    record = tmp_path / "merged.json"
+    record.write_text("not json")
+    merged, warnings = reconcile_merged(engine, fake_git({"b1": 0, "b2": 1}), record)
+    assert merged == ["T1"]
+    assert len(warnings) == 1 and "cannot read the merge record" in warnings[0]
