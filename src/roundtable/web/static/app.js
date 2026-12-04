@@ -17,6 +17,8 @@
   };
 
   const uiBase = window.location.pathname.endsWith("/ui") ? "/ui/" : "./";
+  const TAB_ID = `tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const OUTBOX_LOCK_TTL_MS = 15000;
 
   const state = {
     lastSeq: 0,
@@ -178,6 +180,10 @@
     return `rt:outbox:${state.sessionKey || "default"}`;
   }
 
+  function outboxLockKey() {
+    return `rt:outbox:lock:${state.sessionKey || "default"}`;
+  }
+
   function storageGet(key) {
     try {
       return window.localStorage.getItem(key);
@@ -202,27 +208,21 @@
     }
   }
 
-  function saveOutbox() {
-    if (!state.sessionKey) return;
-    if (!state.outbox.length) {
-      storageRemove(outboxKey());
-      return;
-    }
-    storageSet(outboxKey(), JSON.stringify(state.outbox));
-  }
-
-  function loadOutbox() {
-    state.outbox = [];
-    if (!state.sessionKey) return;
-    const raw = storageGet(outboxKey());
-    if (!raw) return;
+  function readOutboxFromStorage(key) {
+    if (!key) return [];
+    const raw = storageGet(key);
+    if (!raw) return [];
+    const items = [];
     try {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
         for (const item of parsed) {
           if (item && typeof item.line === "string" && item.line.trim()) {
-            state.outbox.push({
-              id: typeof item.id === "string" && item.id ? item.id : `ob-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            items.push({
+              id:
+                typeof item.id === "string" && item.id
+                  ? item.id
+                  : `ob-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
               line: item.line.trim(),
               ts: typeof item.ts === "string" && item.ts ? item.ts : new Date().toISOString(),
             });
@@ -231,6 +231,97 @@
       }
     } catch (err) {
       console.warn("Ignoring unreadable outbox cache", err);
+    }
+    return items;
+  }
+
+  function writeOutboxToStorage(key, items) {
+    if (!key) return;
+    if (!items.length) {
+      storageRemove(key);
+      return;
+    }
+    storageSet(key, JSON.stringify(items));
+  }
+
+  function saveOutbox() {
+    if (!state.sessionKey) return;
+    writeOutboxToStorage(outboxKey(), state.outbox);
+  }
+
+  function loadOutbox() {
+    if (!state.sessionKey) {
+      state.outbox = [];
+      return;
+    }
+    state.outbox = readOutboxFromStorage(outboxKey());
+  }
+
+  function removeOutboxItem(id) {
+    if (!state.sessionKey) {
+      state.outbox = state.outbox.filter((queued) => queued.id !== id);
+      return;
+    }
+    const key = outboxKey();
+    const updated = readOutboxFromStorage(key).filter((queued) => queued.id !== id);
+    writeOutboxToStorage(key, updated);
+    state.outbox = updated;
+  }
+
+  function tryAcquireOutboxLock() {
+    const key = outboxLockKey();
+    const now = Date.now();
+    const raw = storageGet(key);
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.owner && parsed.owner !== TAB_ID && Number(parsed.until) > now) {
+          return false;
+        }
+      } catch (_err) {
+        // Ignore corrupt lock entry and allow takeover.
+      }
+    }
+    storageSet(key, JSON.stringify({ owner: TAB_ID, until: now + OUTBOX_LOCK_TTL_MS }));
+    const verify = storageGet(key);
+    if (!verify) return true;
+    try {
+      const winner = JSON.parse(verify);
+      return !winner || winner.owner === TAB_ID;
+    } catch (_err) {
+      return true;
+    }
+  }
+
+  function releaseOutboxLock() {
+    const key = outboxLockKey();
+    const raw = storageGet(key);
+    if (!raw) return;
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.owner && parsed.owner !== TAB_ID) return;
+    } catch (_err) {
+      // Remove corrupt lock entry.
+    }
+    storageRemove(key);
+  }
+
+  async function parseHumanLineResponse(resp) {
+    if (!resp.ok && resp.status >= 500) {
+      throw new Error(`HTTP ${resp.status}`);
+    }
+    const rawBody = await resp.text();
+    try {
+      return JSON.parse(rawBody);
+    } catch (_err) {
+      if (!resp.ok) {
+        const snippet = rawBody.trim().replace(/\s+/g, " ").slice(0, 120);
+        return {
+          ok: false,
+          text: `Refused (HTTP ${resp.status}): ${snippet || resp.statusText || "non-JSON response"}`,
+        };
+      }
+      throw new Error("Invalid JSON response from hub");
     }
   }
 
@@ -278,8 +369,7 @@
       cancelBtn.type = "button";
       cancelBtn.setAttribute("aria-label", "Cancel queued message");
       cancelBtn.addEventListener("click", () => {
-        state.outbox = state.outbox.filter((queued) => queued.id !== item.id);
-        saveOutbox();
+        removeOutboxItem(item.id);
         renderOutbox();
       });
       right.appendChild(cancelBtn);
@@ -293,44 +383,44 @@
     if (!state.sessionKey) {
       state.sessionKey = (state.status && state.status.session) || "default";
     }
-    state.outbox.push({
+    const key = outboxKey();
+    const current = readOutboxFromStorage(key);
+    current.push({
       id: `ob-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       line,
       ts: new Date().toISOString(),
     });
-    saveOutbox();
+    writeOutboxToStorage(key, current);
+    state.outbox = current;
     renderOutbox();
   }
 
   async function flushOutbox(force = false) {
+    loadOutbox();
     if (state.flushingOutbox || !state.outbox.length || !state.connected) return;
     if (state.status && state.status.state === "ended") {
       renderOutbox();
       return;
     }
     if (!force && Date.now() < state.outboxRetryAfter) return;
+    if (!tryAcquireOutboxLock()) return;
     state.flushingOutbox = true;
     renderOutbox();
     let sentAny = false;
     try {
-      while (state.outbox.length && state.connected) {
+      while (state.connected) {
         if (state.status && state.status.state === "ended") break;
+        if (!tryAcquireOutboxLock()) break;
+        loadOutbox();
+        if (!state.outbox.length) break;
         const head = state.outbox[0];
         const resp = await fetch("/human/line", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ line: head.line }),
         });
-        if (!resp.ok && resp.status >= 500) {
-          throw new Error(`HTTP ${resp.status}`);
-        }
-        const data = await resp.json();
-        if (state.outbox[0] && state.outbox[0].id === head.id) {
-          state.outbox.shift();
-        } else {
-          state.outbox = state.outbox.filter((item) => item.id !== head.id);
-        }
-        saveOutbox();
+        const data = await parseHumanLineResponse(resp);
+        removeOutboxItem(head.id);
         renderOutbox();
         showReply(Boolean(data.ok), data.text || "", "queued");
         sentAny = true;
@@ -338,6 +428,7 @@
     } catch (_err) {
       state.outboxRetryAfter = Date.now() + 5000;
     } finally {
+      releaseOutboxLock();
       state.flushingOutbox = false;
       renderOutbox();
       if (sentAny) {
@@ -1716,7 +1807,10 @@
     const trimmed = line.trim();
     if (!trimmed) return;
     const isSlash = trimmed.startsWith("/");
-    const isRestart = trimmed.toLowerCase() === "/restart" || trimmed.toLowerCase().startsWith("/restart ");
+    const isRestart = trimmed.toLowerCase() === "/restart";
+    if (!isSlash) {
+      loadOutbox();
+    }
     if (!isSlash && (!state.connected || state.outbox.length > 0 || state.flushingOutbox)) {
       enqueueOutbox(trimmed);
       if (!state.connected) {
@@ -1744,10 +1838,7 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ line: trimmed }),
       });
-      if (!resp.ok && resp.status >= 500) {
-        throw new Error(`HTTP ${resp.status}`);
-      }
-      const data = await resp.json();
+      const data = await parseHumanLineResponse(resp);
       showReply(Boolean(data.ok), data.text || "", isSlash ? trimmed.split(" ")[0] : "msg");
       if (!isRestart || !data.ok) {
         await refreshStatus();
@@ -2195,11 +2286,19 @@
     }
     if (els.outboxClearBtn) {
       els.outboxClearBtn.addEventListener("click", () => {
+        if (state.sessionKey) {
+          writeOutboxToStorage(outboxKey(), []);
+        }
         state.outbox = [];
-        saveOutbox();
         renderOutbox();
       });
     }
+    window.addEventListener("storage", (e) => {
+      if (state.sessionKey && e.key === outboxKey()) {
+        loadOutbox();
+        renderOutbox();
+      }
+    });
   }
 
   async function init() {

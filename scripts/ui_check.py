@@ -728,17 +728,30 @@ async def run_cdp_assertions(
         assert closed_tasks is True, closed_tasks
         print("PASS tasks drawer, badge, DAG blocked/ready, lease, and XSS check")
 
-        # 10. Offline outbox: queues plain messages under rt:outbox:<session>, restores
-        # failed slash commands instead of queueing, supports per-item cancel, isolates
-        # by session key, and flushes FIFO after reload without XSS.
+        # 10. Offline outbox: queues plain messages under rt:outbox:<session>, preserves
+        # concurrent tab writes, treats non-JSON 4xx responses as non-retryable refusals,
+        # restores failed slash commands, isolates by session key, and flushes FIFO after
+        # reload without XSS.
         session_key = await cdp.eval(
             """(async () => {
               const s = await (await fetch('/status')).json();
               const realFetch = window.fetch.bind(window);
+              window.__realFetch = realFetch;
+              window.__lineStubMode = 'offline';
               window.fetch = (input, init) => {
                 const url = typeof input === 'string' ? input : input?.url || '';
                 if (url.includes('/human/line')) {
-                  return Promise.reject(new TypeError('simulated offline'));
+                  if (window.__lineStubMode === 'offline') {
+                    return Promise.reject(new TypeError('simulated offline'));
+                  }
+                  if (window.__lineStubMode === '413') {
+                    return Promise.resolve(
+                      new Response('<html>413 Too Large</html>', {
+                        status: 413,
+                        headers: { 'Content-Type': 'text/html' },
+                      })
+                    );
+                  }
                 }
                 return realFetch(input, init);
               };
@@ -747,16 +760,33 @@ async def run_cdp_assertions(
                 input.value = text;
                 document.getElementById('composer-form').requestSubmit();
               };
+              window.__submitLine = submit;
               submit('offline queued one');
-              submit('<img src=x onerror=window.__outboxXss=1> offline queued two');
-              submit('cancel me');
-              submit('/pause');
               return s.session;
             })()"""
         )
         assert session_key, session_key
         await cdp.wait_until(
-            "document.querySelectorAll('#outbox-list [data-outbox-item]').length === 3 && "
+            "document.querySelectorAll('#outbox-list [data-outbox-item]').length === 1"
+        )
+        # Simulate another open tab appending to shared localStorage before Tab A enqueues more.
+        await cdp.eval(
+            f"""(() => {{
+              const k = 'rt:outbox:' + {json.dumps(session_key)};
+              const existing = JSON.parse(localStorage.getItem(k) || '[]');
+              existing.push({{
+                id: 'tab-b-1',
+                line: 'tab b queued msg',
+                ts: '2026-12-03T00:00:00Z',
+              }});
+              localStorage.setItem(k, JSON.stringify(existing));
+              window.__submitLine('<img src=x onerror=window.__outboxXss=1> offline queued two');
+              window.__submitLine('cancel me');
+              window.__submitLine('/pause');
+            }})()"""
+        )
+        await cdp.wait_until(
+            "document.querySelectorAll('#outbox-list [data-outbox-item]').length === 4 && "
             "document.getElementById('line-input')?.value === '/pause'"
         )
         queued_check = await cdp.eval(
@@ -779,9 +809,10 @@ async def run_cdp_assertions(
             }})()"""
         )
         assert queued_check["barVisible"] is True, queued_check
-        assert queued_check["afterCancelCount"] == 2, queued_check
+        assert queued_check["afterCancelCount"] == 3, queued_check
         assert queued_check["storedLines"] == [
             "offline queued one",
+            "tab b queued msg",
             "<img src=x onerror=window.__outboxXss=1> offline queued two",
         ], queued_check
         assert queued_check["xss"] is False, queued_check
@@ -812,10 +843,58 @@ async def run_cdp_assertions(
         assert "cancel me" not in reloaded_outbox["txt"], reloaded_outbox
         assert "wrong session msg" not in reloaded_outbox["txt"], reloaded_outbox
         idx1 = reloaded_outbox["txt"].find("offline queued one")
+        idx_b = reloaded_outbox["txt"].find("tab b queued msg")
         idx2 = reloaded_outbox["txt"].find("offline queued two")
-        assert 0 <= idx1 < idx2, (idx1, idx2)
+        assert 0 <= idx1 < idx_b < idx2, (idx1, idx_b, idx2)
         assert reloaded_outbox["xss"] is False, reloaded_outbox
-        print("PASS offline outbox queue, reload durability, FIFO flush, session isolation, and XSS check")
+
+        # Non-JSON 4xx proxy response (413) removes item cleanly instead of looping forever.
+        await cdp.eval(
+            """(() => {
+              const realFetch = window.fetch.bind(window);
+              window.__lineStubMode = 'offline';
+              window.fetch = (input, init) => {
+                const url = typeof input === 'string' ? input : input?.url || '';
+                if (url.includes('/human/line')) {
+                  if (window.__lineStubMode === 'offline') {
+                    return Promise.reject(new TypeError('simulated offline'));
+                  }
+                  if (window.__lineStubMode === '413') {
+                    return Promise.resolve(
+                      new Response('<html>413 Too Large</html>', {
+                        status: 413,
+                        headers: { 'Content-Type': 'text/html' },
+                      })
+                    );
+                  }
+                }
+                return realFetch(input, init);
+              };
+              const input = document.getElementById('line-input');
+              input.value = 'too large 413';
+              document.getElementById('composer-form').requestSubmit();
+            })()"""
+        )
+        await cdp.wait_until(
+            "document.querySelectorAll('#outbox-list [data-outbox-item]').length === 1"
+        )
+        await cdp.eval(
+            """(() => {
+              window.__lineStubMode = '413';
+              document.getElementById('outbox-retry-btn').click();
+            })()"""
+        )
+        await cdp.wait_until(
+            "document.getElementById('outbox-bar')?.classList.contains('hidden') && "
+            "document.getElementById('replies-bar')?.textContent.includes('Refused (HTTP 413)')"
+        )
+        assert (
+            await cdp.eval(
+                f"localStorage.getItem('rt:outbox:' + {json.dumps(session_key)})"
+            )
+            is None
+        )
+        print("PASS offline outbox queue, multi-tab sync, 4xx refusal, reload FIFO flush, session isolation, and XSS check")
 
         if screenshot_path is not None:
             shot = await cdp.call("Page.captureScreenshot", {"format": "png"})
