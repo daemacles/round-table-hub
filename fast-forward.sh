@@ -20,8 +20,8 @@
 # one is refused, and main is re-checked before each merge so a base that moved mid-run stops the run
 # rather than landing work on top of a diff nobody planned for.
 # Run in a clone of a repository that keeps main checked out — the hub's directory is one — and the
-# merge lands locally while the script prints the fetch-and-fast-forward to run over there, because
-# git refuses a push onto a checked-out branch.
+# merge lands locally while the script prints the fetch-and-merge to run over there, under that
+# repository's merge lock, because git refuses a push onto a checked-out branch.
 # A branch that fast-forwards is fast-forwarded; one that has diverged from main gets a merge
 # commit. A branch that conflicts is skipped and named at the end, with main left as it was
 # before that branch. Requires being on main with no uncommitted changes to tracked files.
@@ -271,10 +271,19 @@ main() {
         if [[ -n "$origin_path" &&
             "$(git -C "$origin_path" rev-parse --is-bare-repository 2>/dev/null)" == false &&
             "$(git -C "$origin_path" symbolic-ref --quiet --short HEAD 2>/dev/null)" == main ]]; then
+            # The landing belongs in origin, taken under that repository's own merge lock — the
+            # one the hub watches to refuse restarts mid-merge — so the hint runs the script
+            # there rather than a bare `git merge`, and fetches the branches from this clone so
+            # origin sees exactly what this run merged (transcript entry 467).
+            local fetch_refs="" only_flags=""
+            for b in "${merged[@]}"; do
+                fetch_refs+=" $b:$b"
+                only_flags+=" --only $b"
+            done
             echo
             echo "main here is ahead of origin, and origin has main checked out, so git would"
-            echo "refuse a push of it. Land the merge there with:"
-            echo "  cd $origin_path && git fetch $PWD main && git merge --ff-only FETCH_HEAD"
+            echo "refuse a push of it. Land the same merge there, under its merge lock, with:"
+            echo "  cd $origin_path && git fetch $PWD$fetch_refs && ./fast-forward.sh$only_flags"
         fi
     fi
     if ((${#skipped[@]})); then

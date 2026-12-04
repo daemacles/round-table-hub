@@ -586,13 +586,15 @@ def test_a_clone_says_how_to_land_onto_a_main_checkout(
     out = run(clone)
     assert out.returncode == 0, out.stdout + out.stderr
     assert merged_already(clone, "agents/a")
+    # The hint must run the script in origin, which takes that repository's merge lock — the
+    # guard the hub watches before restarts — never a bare `git merge` around it (entry 467).
     assert (
-        f"cd {repo} && git fetch {clone} main && git merge --ff-only FETCH_HEAD"
+        f"cd {repo} && git fetch {clone} agents/a:agents/a && ./fast-forward.sh --only agents/a"
         in out.stdout
     )
 
 
-def test_a_clone_of_a_free_origin_keits_the_refusal_silent(
+def test_a_clone_of_a_free_origin_keeps_the_hint_silent(
     repo: Path, tmp_path: Path
 ) -> None:
     # When origin does not have main checked out, a plain push works and the hint would only
@@ -602,4 +604,4 @@ def test_a_clone_of_a_free_origin_keits_the_refusal_silent(
     add_branch(clone, "agents/a", "src/a.py")
     out = run(clone)
     assert out.returncode == 0, out.stdout + out.stderr
-    assert "git merge --ff-only FETCH_HEAD" not in out.stdout
+    assert "./fast-forward.sh --only" not in out.stdout
