@@ -309,6 +309,11 @@ def next_after_post(seq: int) -> str:
     return f"Posted as entry {seq}. Your turn is over. Call wait_for_turn now."
 
 
+def ev_merged_from_git(task_ids: list[str]) -> str:
+    """Returns the event text for the hub marking tasks merged after finding them on main."""
+    return f"Marked {', '.join(task_ids)} merged: git shows their branches on main."
+
+
 def ev_lease_expired(name: str, task_id: str) -> str:
     """Returns the event text for a heads-down lease lapsing without a heartbeat."""
     return (

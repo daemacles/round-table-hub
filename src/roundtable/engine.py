@@ -1041,6 +1041,39 @@ class Engine:
             self._touch()
         return messages.heartbeat_ok(task.id, format_ts(self._leases[seat.name].until))
 
+    def mark_merged_by_hub(self, task_ids: list[str]) -> list[str]:
+        """Records pushed tasks as merged on the hub's own authority, from evidence in git.
+
+        For the hub's startup check that compares pushed branches with main; agents mark
+        merges with `post` instead.
+
+        Args:
+            task_ids: Canonical task names whose branches git shows on main.
+
+        Returns:
+            The names actually changed; tasks no longer pushed are left out.
+
+        Side effects:
+            Records one hub entry carrying the updates when any task changes; none otherwise.
+        """
+        updates = [
+            {"id": t, "status": tasks_mod.MERGED}
+            for t in task_ids
+            if (task := self._tasks.get(t)) is not None and task.status == tasks_mod.PUSHED
+        ]
+        if not updates:
+            return []
+        changed = [u["id"] for u in updates]
+        self._append(
+            HUB,
+            Kind.SYSTEM,
+            messages.ev_merged_from_git(changed),
+            event={"type": "tasks_merged", "ids": changed},
+            task_updates=tuple(updates),
+        )
+        self._log(f"event: {messages.ev_merged_from_git(changed)}")
+        return changed
+
     def _heads_down_requests(
         self,
         name: str,

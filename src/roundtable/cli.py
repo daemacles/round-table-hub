@@ -22,6 +22,7 @@ from roundtable import logfile, transcript
 from roundtable.console import Console
 from roundtable.engine import Engine, Refusal
 from roundtable.limits import DEFAULTS, LIMIT_INFO, LimitError, Limits
+from roundtable.reconcile import git_runner, reconcile_merged
 from roundtable.server import Hub
 from roundtable.web import MOUNT_PATH
 
@@ -170,6 +171,12 @@ def main(argv: list[str] | None = None) -> int:
         console.warn(f"error: {exc}")
         return EXIT_CANNOT_START
 
+    # Merges made while the hub was stopped would otherwise leave their tasks blocking others.
+    merged, warnings = reconcile_merged(engine, git_runner(Path.cwd()))
+    for line in warnings:
+        console.warn(f"warning: {line}")
+    if merged:
+        console.info(f"tasks found merged on main: {', '.join(merged)}")
     console.info(f"listening: agents register http://127.0.0.1:{args.port}/mcp")
     console.info(f"human client: roundtable --hub http://127.0.0.1:{args.port}")
     if not args.no_web:
