@@ -445,6 +445,44 @@ def test_failed_tests_write_no_record_and_keep_the_branch(repo: Path) -> None:
     assert "agents/a" in git(repo, "branch", "--format=%(refname:short)")
 
 
+def test_the_default_test_command_fails_a_repository_with_no_tests(
+    repo: Path,
+) -> None:
+    # Every other test here hands the script a test command, so nothing asked what it does when
+    # nobody does. A scratch repository has no suite, so the default command reports that it ran
+    # nothing, and the run must treat that as a gate that did not pass rather than one that was
+    # quietly skipped (docs/changes/parallel-tests.md).
+    add_branch(repo, "agents/a", "src/a.py")
+    write_ledger(
+        repo,
+        {
+            "id": "T1",
+            "branch": "agents/a",
+            "status": "pushed",
+            "owns": ["src/a.py"],
+            "needs": [],
+        },
+    )
+    out = subprocess.run(
+        ["bash", "fast-forward.sh"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+        env={
+            **os.environ,
+            "FAST_FORWARD_PYTHON": sys.executable,
+            # Set to empty rather than left out, so a value in the developer's own shell cannot
+            # replace the command this test exists to check.
+            "FAST_FORWARD_TESTS": "",
+            "FAST_FORWARD_JOBS": "1",
+        },
+    )
+    assert out.returncode == 1, out.stdout + out.stderr
+    assert "Tests failed" in out.stdout + out.stderr
+    assert read_record(repo) is None
+
+
 def test_only_succeeds_although_an_unrelated_branch_is_held(repo: Path) -> None:
     # Someone else's work in flight is not this run's failure. It is still reported, because the
     # operator wants to know what is waiting, but it does not decide the exit code (entry 380).

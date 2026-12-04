@@ -42,7 +42,21 @@ main() {
     # interpreter pytest is already using instead of reaching for uv.
     local -a py=(${FAST_FORWARD_PYTHON:-uv run python})
     # How to run the tests. Overridable for the same reason, so tests can make the run fail on purpose.
-    local -a test_cmd=(${FAST_FORWARD_TESTS:-uv run pytest -q})
+    local -a test_cmd=(${FAST_FORWARD_TESTS:-})
+    if ((!${#test_cmd[@]})); then
+        # The tests run in parallel when their plugin is installed and one at a time when it is not:
+        # this script waits on that run, and a plugin nobody asked to install must never be a reason
+        # a merge stops (docs/changes/parallel-tests.md).
+        if "${py[@]}" -c "import xdist" >/dev/null 2>&1; then
+            # `worksteal` gives the long tests out first instead of finding at the end that one
+            # worker still has most of a restart test left. The worker count is a ceiling, not a
+            # request: past about a dozen the run is bound by its slowest single test, so more
+            # workers would only add start-up cost.
+            test_cmd=("${py[@]}" -m pytest -q -n "${FAST_FORWARD_JOBS:-12}" --dist worksteal)
+        else
+            test_cmd=("${py[@]}" -m pytest -q)
+        fi
+    fi
     while (($#)); do
         case "$1" in
             -n | --dry-run) dry_run=1 ;;

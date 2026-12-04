@@ -97,6 +97,10 @@ def start_hub(
 ) -> HubProcess:
     """Launches a hub subprocess and waits until it answers.
 
+    A port chosen here is tried up to three times, because `free_port` cannot hold what it found:
+    see the note in the loop. A port the caller named is used once, since a clash there is the
+    caller's fact to see.
+
     Args:
         tmp_path: Directory for the transcripts and captured output.
         extra: Additional command-line flags.
@@ -106,7 +110,25 @@ def start_hub(
     Raises:
         RuntimeError: The hub exited or did not answer within ten seconds.
     """
-    port = port or free_port()
+    attempts = 1 if port is not None else 3
+    failure: RuntimeError | None = None
+    for _ in range(attempts):
+        try:
+            return _start_hub_once(tmp_path, port or free_port(), extra, name)
+        except RuntimeError as exc:
+            # Only a port that was taken from under us is worth another try; anything else the hub
+            # died of is the real failure and saying so twice would only bury it.
+            if "Address already in use" not in str(exc):
+                raise
+            failure = exc
+    assert failure is not None
+    raise RuntimeError(f"no free port could be claimed for the hub: {failure}")
+
+
+def _start_hub_once(
+    tmp_path: Path, port: int, extra: tuple[str, ...], name: str
+) -> HubProcess:
+    """Launches one hub subprocess on one port and waits until it answers."""
     tdir = tmp_path / "transcripts"
     out_path, err_path = tmp_path / f"{name}.out", tmp_path / f"{name}.err"
     args = [
