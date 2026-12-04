@@ -32,6 +32,7 @@ def repo(tmp_path: Path) -> Path:
     git(root, "commit", "-q", "-m", "seed")
     (root / "scripts").mkdir()
     shutil.copy(_ROOT / "scripts" / "task_order.py", root / "scripts" / "task_order.py")
+    shutil.copy(_ROOT / "scripts" / "check_md_wrap.py", root / "scripts" / "check_md_wrap.py")
     shutil.copy(_ROOT / "fast-forward.sh", root / "fast-forward.sh")
     (root / "transcripts").mkdir()
     return root
@@ -570,6 +571,9 @@ def make_clone(canonical_root: Path, clone_dir: Path) -> Path:
     shutil.copy(
         _ROOT / "scripts" / "task_order.py", clone_dir / "scripts" / "task_order.py"
     )
+    shutil.copy(
+        _ROOT / "scripts" / "check_md_wrap.py", clone_dir / "scripts" / "check_md_wrap.py"
+    )
     shutil.copy(_ROOT / "fast-forward.sh", clone_dir / "fast-forward.sh")
     (clone_dir / "transcripts").mkdir(exist_ok=True)
     return clone_dir
@@ -605,3 +609,46 @@ def test_a_clone_of_a_free_origin_keeps_the_hint_silent(
     out = run(clone)
     assert out.returncode == 0, out.stdout + out.stderr
     assert "./fast-forward.sh --only" not in out.stdout
+
+
+# ----- Markdown line width -----------------------------------------------------------------------
+
+# Prose long enough to exceed the gate's limit while still holding a place to break it.
+WIDE = (
+    "this prose line is deliberately far longer than the merge gate allows so the width check has "
+    "a finding to report back to the seat that wrote it, and it keeps on going " + "x" * 30
+)
+
+
+def test_a_wide_markdown_line_undoes_the_merge(repo: Path) -> None:
+    # The width check is a gate, not a note: a finding fails the run, and the message names the
+    # line and how to clear it (jims-grab-bag.md item 7).
+    add_branch(repo, "agents/a", "src/a.py")
+    commit_on(repo, "agents/a", "docs/note.md", WIDE + "\n")
+    git(repo, "checkout", "-q", "main")
+    out = run(repo)
+    assert out.returncode == 1, out.stdout + out.stderr
+    assert "docs/note.md:1" in out.stdout + out.stderr
+    assert "md-wrap: allow" in out.stdout + out.stderr
+    # Like the test gate, the run reports a finding and leaves the undo to the operator; what it
+    # must not do is tell the hub the task landed (transcript of 2026-12-03, entry 379).
+    assert "git reset --hard" in out.stdout + out.stderr
+    assert read_record(repo) is None
+
+
+def test_wrapped_prose_lands(repo: Path) -> None:
+    add_branch(repo, "agents/a", "src/a.py")
+    commit_on(repo, "agents/a", "docs/note.md", "short prose line\n")
+    git(repo, "checkout", "-q", "main")
+    out = run(repo)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert merged_already(repo, "agents/a")
+
+
+def test_the_width_check_can_be_skipped(repo: Path) -> None:
+    add_branch(repo, "agents/a", "src/a.py")
+    commit_on(repo, "agents/a", "docs/note.md", WIDE + "\n")
+    git(repo, "checkout", "-q", "main")
+    out = run(repo, "--no-md-wrap")
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert merged_already(repo, "agents/a")
