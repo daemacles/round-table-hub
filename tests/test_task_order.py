@@ -182,7 +182,40 @@ def test_cycle_degrades_to_commit_date_order(
     assert "cycle" in capsys.readouterr().out
 
 
-# ----- Ownership ---------------------------------------------------------------------------------
+def test_a_parent_already_on_main_does_not_hold_the_child(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The ledger is written after the fact, so T1 can still say pushed after its branch landed.
+    commit_on(repo, "agents/base", "src/base.py", "landed\n")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "--no-ff", "-m", "land T1", "agents/base")
+    commit_on(repo, "agents/child", "src/child.py", "built on it\n")
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/base", "status": "pushed", "needs": []},
+        {"id": "T2", "branch": "agents/child", "status": "pushed", "needs": ["T1"]},
+    )
+    assert decisions(["agents/child"], tasks, repo=repo) == [("agents/child", None)]
+    assert "already on main" in capsys.readouterr().out
+
+
+def test_an_abandoned_dependency_says_so(repo: Path) -> None:
+    # A cancelled parent never lands, so the child is held indefinitely and the reason has to show
+    # why, or the operator hunts for a stuck build instead of a task that was dropped.
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/dead", "status": "cancelled", "needs": []},
+        {"id": "T2", "branch": "agents/child", "status": "pushed", "needs": ["T1"]},
+    )
+    held = dict(decisions(["agents/child"], tasks, repo=repo))
+    assert "T1 (cancelled)" in held["agents/child"]
+
+
+def test_a_vanished_parent_ref_is_reported_as_unknown(repo: Path) -> None:
+    # git answers "not an ancestor" and "no such ref" differently; the second is not a fact about main.
+    assert task_order.is_on_main("agents/nothing-here", "main", repo) is None
+    assert task_order.is_on_main("main", "main", repo) is True
+
+
+# ----- Ownership -------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(

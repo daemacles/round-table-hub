@@ -195,7 +195,7 @@ def order(
     # dependents unsatisfiable, so this repeats until the set of landing branches stops shrinking.
     while True:
         landing = set(eligible)
-        held_by_need = _unsatisfied(eligible, by_branch, by_id, landing)
+        held_by_need = _unsatisfied(eligible, by_branch, by_id, landing, main_ref, repo)
         if not held_by_need:
             break
         for branch, reason in held_by_need:
@@ -205,43 +205,90 @@ def order(
     return decisions + topo(eligible, by_branch, by_id)
 
 
+def is_on_main(branch: str, main_ref: str, repo: Path) -> bool | None:
+    """Returns whether `branch` is already contained in `main_ref`, or `None` if git cannot say.
+
+    The ledger is written by an agent after the fact, so it can lag the repository: the work is on
+    main and the task still says `pushed`. Git is the ground truth for what landed, and a child held
+    behind a parent that is already there would wait for nothing.
+
+    Args:
+        branch: The parent task's branch.
+        main_ref: The ref to test containment in, normally `main`.
+        repo: Repository to run git in.
+
+    Returns:
+        `True` when main already contains the branch, `False` when it does not, and `None` when git
+        could not answer at all, such as a branch that no longer exists.
+    """
+    try:
+        subprocess.run(
+            ["git", "merge-base", "--is-ancestor", branch, main_ref],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        # git uses exit 1 for "not an ancestor" and 128 for "no such ref", which are different facts.
+        return False if exc.returncode == 1 else None
+    except OSError:
+        return None
+    return True
+
+
 def _unsatisfied(
     eligible: list[str],
     by_branch: dict[str, dict],
     by_id: dict[str, dict] | None,
     landing: set[str],
+    main_ref: str,
+    repo: Path,
 ) -> list[tuple[str, str]]:
     """Returns the branches whose `needs` cannot be met by this run, each with its reason.
 
     A need counts as met when it is not in the ledger at all (a typo must not freeze everything
-    behind it), when that task is already merged, or when its branch is landing in this run and
-    `topo` will put it first. Anything else — claimed, cancelled, or a push whose ref is gone —
-    holds the child, because landing work on top of a dependency that is not there is the exact
-    failure the ledger exists to prevent.
+    behind it), when that task is already merged, when its branch is landing in this run and `topo`
+    will put it first, or when git says its branch is already on main. Anything else — claimed,
+    cancelled, or a ref that is gone — holds the child, because landing work on top of a dependency
+    that is not there is the exact failure the ledger exists to prevent.
 
     Args:
         eligible: Branches currently slated to merge.
         by_branch: Ledger entry per branch, possibly empty.
         by_id: The whole ledger, keyed by task id.
         landing: The branches in `eligible` as a set, for the membership test.
+        main_ref: Ref used to ask git whether a parent already landed.
+        repo: Repository to run git in.
 
     Returns:
         `(branch, reason)` pairs for the branches that must wait.
     """
     held: list[tuple[str, str]] = []
+    already_landed: set[str] = set()
     for branch in eligible:
         task = by_branch.get(branch)
         if task is None:
             continue
-        waiting_on = [
-            parent
-            for parent in _needs(task)
-            if parent in (by_id or {})
-            and str((by_id or {})[parent].get("status", "open")) not in MERGED_STATUSES
-            and (by_id or {})[parent].get("branch") not in landing
-        ]
+        tid = str(task.get("id"))
+        waiting_on = []
+        for parent in _needs(task):
+            if parent not in (by_id or {}):
+                continue
+            entry = by_id[parent]
+            if str(entry.get("status", "open")) in MERGED_STATUSES:
+                continue
+            parent_branch = entry.get("branch")
+            if parent_branch in landing:
+                continue
+            if parent_branch and is_on_main(parent_branch, main_ref, repo) is True:
+                if parent not in already_landed:
+                    already_landed.add(parent)
+                    note(f"{parent} is already on main, so nothing waits for it")
+                continue
+            status = str(entry.get("status", "open"))
+            waiting_on.append(f"{parent} ({status})")
         if waiting_on:
-            tid = str(task.get("id"))
             held.append(
                 (
                     branch,
