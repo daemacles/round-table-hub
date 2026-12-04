@@ -728,6 +728,95 @@ async def run_cdp_assertions(
         assert closed_tasks is True, closed_tasks
         print("PASS tasks drawer, badge, DAG blocked/ready, lease, and XSS check")
 
+        # 10. Offline outbox: queues plain messages under rt:outbox:<session>, restores
+        # failed slash commands instead of queueing, supports per-item cancel, isolates
+        # by session key, and flushes FIFO after reload without XSS.
+        session_key = await cdp.eval(
+            """(async () => {
+              const s = await (await fetch('/status')).json();
+              const realFetch = window.fetch.bind(window);
+              window.fetch = (input, init) => {
+                const url = typeof input === 'string' ? input : input?.url || '';
+                if (url.includes('/human/line')) {
+                  return Promise.reject(new TypeError('simulated offline'));
+                }
+                return realFetch(input, init);
+              };
+              const submit = (text) => {
+                const input = document.getElementById('line-input');
+                input.value = text;
+                document.getElementById('composer-form').requestSubmit();
+              };
+              submit('offline queued one');
+              submit('<img src=x onerror=window.__outboxXss=1> offline queued two');
+              submit('cancel me');
+              submit('/pause');
+              return s.session;
+            })()"""
+        )
+        assert session_key, session_key
+        await cdp.wait_until(
+            "document.querySelectorAll('#outbox-list [data-outbox-item]').length === 3 && "
+            "document.getElementById('line-input')?.value === '/pause'"
+        )
+        queued_check = await cdp.eval(
+            f"""(() => {{
+              const barVisible = !document.getElementById('outbox-bar').classList.contains('hidden');
+              const items = Array.from(document.querySelectorAll('#outbox-list [data-outbox-item]'));
+              const cancelTarget = items.find((el) => el.textContent.includes('cancel me'));
+              cancelTarget?.querySelector('button[aria-label="Cancel queued message"]')?.click();
+              const stored = JSON.parse(localStorage.getItem('rt:outbox:' + {json.dumps(session_key)}) || '[]');
+              localStorage.setItem(
+                'rt:outbox:other-session-1999',
+                JSON.stringify([{{ id: 'other-1', line: 'wrong session msg', ts: '1999-01-01T00:00:00Z' }}])
+              );
+              return {{
+                barVisible,
+                afterCancelCount: document.querySelectorAll('#outbox-list [data-outbox-item]').length,
+                storedLines: stored.map((x) => x.line),
+                xss: Boolean(window.__outboxXss),
+              }};
+            }})()"""
+        )
+        assert queued_check["barVisible"] is True, queued_check
+        assert queued_check["afterCancelCount"] == 2, queued_check
+        assert queued_check["storedLines"] == [
+            "offline queued one",
+            "<img src=x onerror=window.__outboxXss=1> offline queued two",
+        ], queued_check
+        assert queued_check["xss"] is False, queued_check
+
+        await cdp.call("Page.reload", {"ignoreCache": True})
+        await cdp.wait_until(
+            "document.documentElement.dataset.rtReady === 'true' && "
+            "document.getElementById('outbox-bar')?.classList.contains('hidden')"
+        )
+        # Active agents hold the turn token, so flushed human lines queue until a turn boundary.
+        await client.post(f"{base}/human/line", json={"line": "/skip"})
+        await cdp.wait_until(
+            "document.getElementById('transcript')?.textContent.includes('offline queued two')"
+        )
+        reloaded_outbox = await cdp.eval(
+            f"""(() => {{
+              const txt = document.getElementById('transcript')?.textContent || '';
+              return {{
+                txt,
+                clearedKey: localStorage.getItem('rt:outbox:' + {json.dumps(session_key)}),
+                otherKey: localStorage.getItem('rt:outbox:other-session-1999'),
+                xss: Boolean(window.__outboxXss),
+              }};
+            }})()"""
+        )
+        assert reloaded_outbox["clearedKey"] is None, reloaded_outbox
+        assert reloaded_outbox["otherKey"] is not None, reloaded_outbox
+        assert "cancel me" not in reloaded_outbox["txt"], reloaded_outbox
+        assert "wrong session msg" not in reloaded_outbox["txt"], reloaded_outbox
+        idx1 = reloaded_outbox["txt"].find("offline queued one")
+        idx2 = reloaded_outbox["txt"].find("offline queued two")
+        assert 0 <= idx1 < idx2, (idx1, idx2)
+        assert reloaded_outbox["xss"] is False, reloaded_outbox
+        print("PASS offline outbox queue, reload durability, FIFO flush, session isolation, and XSS check")
+
         if screenshot_path is not None:
             shot = await cdp.call("Page.captureScreenshot", {"format": "png"})
             screenshot_path.parent.mkdir(parents=True, exist_ok=True)

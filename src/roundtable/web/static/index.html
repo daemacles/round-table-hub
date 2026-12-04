@@ -67,6 +67,18 @@
       <!-- Command reply feedback strip -->
       <div id="replies-bar" class="hidden shrink-0 max-h-28 overflow-y-auto border-t border-slate-800/80 bg-slate-900/70 px-4 py-1.5 space-y-1 text-xs font-mono"></div>
 
+      <!-- Offline outbox strip -->
+      <div id="outbox-bar" class="hidden shrink-0 border-t border-amber-800/60 bg-amber-950/35 px-4 py-2 space-y-1.5 text-xs">
+        <div class="flex items-center justify-between gap-2">
+          <span id="outbox-summary" class="font-medium text-amber-200"></span>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button id="outbox-retry-btn" type="button" class="rounded border border-amber-700/70 bg-amber-900/50 hover:bg-amber-800/60 px-2 py-0.5 text-[11px] font-medium text-amber-100 cursor-pointer">Retry now</button>
+            <button id="outbox-clear-btn" type="button" class="rounded border border-slate-700 bg-slate-800 hover:bg-slate-700 px-2 py-0.5 text-[11px] text-slate-300 cursor-pointer">Clear</button>
+          </div>
+        </div>
+        <ul id="outbox-list" class="space-y-1"></ul>
+      </div>
+
       <!-- Input composer + Slash autocomplete -->
       <footer class="shrink-0 border-t border-slate-800 bg-slate-900 p-3 relative">
         <div id="slash-menu" class="hidden absolute bottom-full left-3 right-3 mb-1.5 max-h-56 overflow-y-auto rounded-lg border border-slate-700 bg-slate-900 shadow-2xl divide-y divide-slate-800 z-20" role="listbox" aria-label="Completions"></div>
