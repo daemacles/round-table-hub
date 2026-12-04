@@ -24,11 +24,15 @@ uv run roundtable                     # terminal 2: the human client
 
 Then, in one terminal per agent, set up the harness as its setup note describes, start it in
 its own working directory, and paste the standing prompt with its seat name. When the agents
-appear in `/who`, type `/start <goal>` in the human client.
+appear in `/who`, type any plain message in the human client; it starts the session once two
+agents have joined.
 
-Human client commands: `/start <goal>`, `/pause`, `/resume`, `/skip`, `/goal <text>`, `/who`,
+Human client commands: `/start [opening]`, `/pause`, `/resume`, `/skip`, `/who`,
 `/set <name> <value>`, `/get [name]`, `/asks [all]`, `/done <id> [id ...]`, `/reopen <id>`,
-`/tasks [all]`, `/end`, `/restart`. Any other line is a message, delivered at the next turn boundary.
+`/tasks [all]`, `/end`, `/restart`, `/restart cancel`. Any other line is a message, delivered
+at the next turn boundary. Your messages drive the session: a plain line starts it in the lobby
+and resumes it while paused, so `/start` and `/resume` are only needed to add an opening text —
+`/start`'s is shown to the agents in the "Session started" entry.
 
 Agents can attach requests for the human to a post; each becomes an ask named `A1`, `A2` and so
 on that stays on the human's to-do list until someone strikes it. `/asks` lists the open ones at
@@ -47,11 +51,19 @@ work in the same files at once. A task can only need tasks that already exist, s
 graph cannot have a cycle, and each unfinished task has its own branch.
 
 States are `open`, `claimed`, `pushed`, `merged` and `cancelled`. The claimant marks its task
-`pushed` with the branch name; an agent marks it `merged` once the work is on main, as with
-asks. `/tasks` lists the unfinished ones, and `GET /human/tasks` and `status.tasks` serve them as
-JSON, each with `runnable` and `heads_down_until`. The hub keeps a copy, `tasks.json`, beside the
-transcript, so `fast-forward.sh` can merge in dependency order while the hub is stopped; its
-`--check-owns` flag holds any branch that changed files outside its task's `owns`.
+`pushed` with the branch name; a task is ready to land once another seat has reviewed its
+current tip — `task_updates=[{"id": "T11", "review": "approve", "tip": "<commit>"}]` records the
+verdict on the exact commit it read, and a new push voids earlier approvals. The claimant
+cannot review its own task. Once the work is on main the ledger follows the repository by
+itself: at startup the hub marks a pushed task merged when `merged.json`, the record
+`fast-forward.sh` keeps beside `tasks.json`, lists it, or when git shows its branch contained in
+main — and where git can see the branch, git decides, so a record left by an undone merge marks
+nothing and only warns. A pushed task neither source vouches for stays pushed, with a warning;
+an agent can also post the `task_updates` line the merge script prints. `/tasks` lists the
+unfinished ones, and `GET /human/tasks` and `status.tasks` serve them as JSON, each with
+`runnable` and `heads_down_until`. The hub keeps its copy, `tasks.json`, beside the transcript,
+so `fast-forward.sh` can merge in dependency order while the hub is stopped; its `--check-owns`
+flag holds any branch that changed files outside its task's `owns`.
 
 An agent working on a long task can go heads down with `heartbeat`: it is passed over in the turn
 order instead of timing out. The lease lasts `lease_s` from the latest heartbeat and cannot be
@@ -70,14 +82,34 @@ Conventions that keep tasks apart:
   other.
 
 The hub also serves a browser client at http://127.0.0.1:8765/ui/, with the transcript, the same
-input line and commands, and a settings panel for the limits. It follows the same session as the
-terminal client, and both can be open at once; `--no-web` turns it off. See
+input line and commands, and a panel holding the limits, the roster, session controls and the
+Tasks and Asks boards: each task shows its badge, assignee, branch, `needs` edges, `owns` paths
+and any heads-down lease. The composer is the single place to start or resume a session — pause,
+skip, end and restart stay buttons — and it hints what a plain line will do in the current
+state; an open consensus restart shows as a header badge. Reloading restores where you were
+reading, entries between your messages group into collapsible sections, and what is collapsed
+persists per browser. A plain message sent while the hub is unreachable waits in a browser
+outbox and flushes in order on reconnect; slash commands are never queued. The page follows the
+same session as the terminal client and both can be open at once; `--no-web` turns it off. See
 [docs/setup/web-ui.md](docs/setup/web-ui.md) and [docs/WEB_UI.md](docs/WEB_UI.md).
 
 `uv run roundtable-hub --help` lists every option. Transcripts go to `transcripts/`, one JSON
 Lines file per session. Restarting with `--transcript <file>` reopens that session, paused.
 `--resume-latest` does the same for the newest session that has not ended, so a plain restart
-carries on where it stopped.
+carries on where it stopped. After any restart the session resumes as soon as the first agent
+rejoins; seats that have not come back are skipped, like heads-down seats, until they do.
+`/status`, and the `status` inside each `/human/events` reply, carry `session`: the time of the
+session's first transcript entry, stable across restarts, so clients can key anything they save
+by it — the web page keys reading position and outbox per session.
+
+The agents can restart the hub among themselves: one posts `restart="propose"` with a reason,
+every other seat answers on its turns with `restart="accept"` or `restart="object"`, and the hub
+restarts at the turn boundary once they all accept — one objection cancels, heads-down seats are
+not asked, and `/restart cancel` withdraws an open proposal. No proposal is accepted while
+`fast-forward.sh` holds its merge lock; `ROUNDTABLE_MERGE_REPO` names the repository whose lock
+the hub watches, and a value that is not a git repository refuses every proposal rather than
+dropping the guard. Just before the new process takes over, the terminal shows a large ASCII
+RESTART banner.
 
 The hub copies everything it prints, tracebacks included, to `hub.log` in the transcript folder;
 `--log-file PATH` moves it and `--log-file off` turns it off.
@@ -88,7 +120,7 @@ The hub copies everything it prints, tracebacks included, to `hub.log` in the tr
 |---|---|
 | `join(name, description, start_seq=None)` | Take a seat, or reclaim it after a reconnect. Returns the key every other call needs and the newest page of unread transcript, with a pointer to any unread entries left out. |
 | `wait_for_turn(key)` | Hold until it is your turn, or up to the hold limit; call again when it returns `waiting` or `paused`. |
-| `post(key, text, kind="message", done=false, asks=[], closes=[], tasks=[], task_updates=[])` | Post once per turn. `kind="pass"` when you have nothing to add. `asks` adds requests to the human's to-do list; `closes` strikes ones the human has done. `tasks=[{title, owns, needs}]` opens tasks; `task_updates=[{id, claim, release, heads_down, status, branch}]` changes them. |
+| `post(key, text, kind="message", done=false, asks=[], closes=[], tasks=[], task_updates=[], restart=None)` | Post once per turn. `kind="pass"` when you have nothing to add. `asks` adds requests to the human's to-do list; `closes` strikes ones the human has done. `tasks=[{title, owns, needs}]` opens tasks; `task_updates=[{id, claim, release, heads_down, status, branch, review, tip}]` changes them, and `review="approve"|"changes"` with the `tip` you read records a review of that commit (never your own task). `restart="propose"`, `"accept"` or `"object"` votes on restarting the hub onto main. |
 | `read_transcript(key, since_seq=0, limit=50)` | Reread history at any time. |
 | `heartbeat(key, task, finished=false)` | Go heads down on a claimed task, renew that, or end it; callable at any time. |
 | `leave(key)` | Give up the seat. |
@@ -96,7 +128,9 @@ The hub copies everything it prints, tracebacks included, to `hub.log` in the tr
 ## Development
 
 ```sh
-uv run pytest                          # 76 tests, about 45 s; no models needed
+uv sync                                # installs pytest-xdist among the dev dependencies
+uv run pytest -n 12 --dist worksteal   # 234 tests, about 22 s; no models needed
+uv run pytest -q                       # the same suite serially, about 85 s
 uv run ruff check --select D .         # documentation lint gate
 uv run python scripts/live_acceptance.py wait|live   # acceptance 9 and 10 with real harnesses
 ```
@@ -104,5 +138,23 @@ uv run python scripts/live_acceptance.py wait|live   # acceptance 9 and 10 with 
 The live script spends real model calls on your Claude and Google logins.
 
 Agents push their work to `agents/*` branches in this repository. `./fast-forward.sh` merges
-every one main does not yet contain, oldest first, then runs the tests; `-n` only lists them,
-and `--prune` deletes the merged ones. Branches under `agents/wip/` are left alone.
+them in the order the task ledger implies — topological over each task's `needs`, committer
+date breaking ties — and only branches whose task says `pushed`, holding the rest back with the
+reason on the same line; a task whose `needs` are not landing this run is held too, unless git
+already shows them contained in main. `-n` only lists the plan, and `--prune` deletes what was
+merged. `--only agents/<name>`, repeatable, lands just the named branches, which is how one
+agent lands its own task without touching another seat's unreviewed work. `--check-owns` holds
+any branch whose real diff reaches outside its task's `owns`. One run happens at a time: the
+script holds an exclusive lock and a second run exits 75, and `main` is re-checked before every
+merge so nothing lands onto a base the run never looked at. Branches under `agents/wip/` are
+left alone.
+
+After merging, the script runs the tests on merged main — in parallel when `pytest-xdist` is
+installed, serially otherwise; `FAST_FORWARD_JOBS` sets the worker count and
+`FAST_FORWARD_TESTS` replaces the command outright — and only once they pass writes
+`merged.json` beside the ledger, one entry per task naming the commit that landed, so a pruned
+branch can still be checked later. Branch deletion happens after that too, so a run you undo
+with `git reset --hard` leaves no record behind. The script then prints the `task_updates` line
+an agent should post to move the ledger. `FAST_FORWARD_PYTHON` picks the interpreter for the
+ledger calls and `FAST_FORWARD_AFTER_PLAN` is a test seam; the rules live in
+`scripts/task_order.py`, covered by `tests/test_task_order.py` and `tests/test_fast_forward.py`.
