@@ -18,7 +18,10 @@ once, so paused agents do not spin.
 
 import asyncio
 import datetime
+import json
+import os
 import time
+from pathlib import Path
 from typing import Any, Literal
 
 import uvicorn
@@ -67,12 +70,22 @@ TOOL_POST = (
     "to add. Set done=true if you believe the goal is met. Write only your own words, never "
     "lines for other participants. Put anything the human must do in asks, one short "
     "imperative each, unless it is already in the open asks list; they stay on the human's "
-    "to-do list until struck. Strike asks the human has done with closes, such as ['A3']."
+    "to-do list until struck. Strike asks the human has done with closes, such as ['A3']. "
+    "Split work into tasks with tasks=[{title, owns: [repository paths, folders ending in /], "
+    "needs: [task names]}], and change them with task_updates=[{id, claim, release, "
+    "heads_down, status: pushed|merged|cancelled, branch}]. A claim is refused while a needed "
+    "task is unmerged or another active task owns an overlapping path."
 )
 TOOL_READ = (
     "Reread the transcript, for example to catch up after joining or after your context was "
     "compacted. Returns entries after since_seq, in order, a page at a time. Callable at any "
     "time; it does not affect your turn."
+)
+TOOL_HEARTBEAT = (
+    "Go heads down on a task you have claimed, renew that, or end it. While heads down you are "
+    "passed over in the turn order, so long work does not time out your turns. Callable at any "
+    "time. Call it again before the time it gives you to renew, and with finished=true when "
+    "you are done; then call wait_for_turn."
 )
 TOOL_LEAVE = (
     "Leave the discussion for good. Your seat is removed at the next turn boundary."
@@ -92,7 +105,12 @@ class Hub:
     """
 
     def __init__(
-        self, engine: Engine, console: Console, port: int, web: bool = True
+        self,
+        engine: Engine,
+        console: Console,
+        port: int,
+        web: bool = True,
+        tasks_file: Path | None = None,
     ) -> None:
         """Builds the MCP server and HTTP routes around an engine.
 
@@ -101,6 +119,8 @@ class Hub:
             console: Where status lines go.
             port: TCP port to listen on, on 127.0.0.1.
             web: Whether to serve the browser client at /ui as well.
+            tasks_file: Where to keep a copy of the task list for tools that run while the
+                hub is stopped, such as fast-forward.sh; `None` keeps none.
         """
         self.web = web
         self.restart_requested = False
@@ -112,6 +132,10 @@ class Hub:
         self.port = port
         self._changed = asyncio.Event()
         self._stopping = False
+        self.tasks_file = tasks_file
+        # The task-list version last written to the tasks file; -1 forces the first write.
+        self._tasks_written = -1
+        self._write_tasks_file()
         self.mcp = MCPServer(name="roundtable", instructions=messages.RULES)
         self._register_tools()
         self._register_routes()
@@ -119,9 +143,37 @@ class Hub:
     # ----- Change notification ---------------------------------------------------------------
 
     def notify(self) -> None:
-        """Wakes every waiting call so it rechecks the session. Call after any engine change."""
+        """Wakes every waiting call so it rechecks the session. Call after any engine change.
+
+        Side effects:
+            Rewrites the tasks file if the task list changed.
+        """
+        self._write_tasks_file()
         self._changed.set()
         self._changed = asyncio.Event()
+
+    def _write_tasks_file(self) -> None:
+        """Replaces the tasks file with the current task list, if it has changed.
+
+        Written to a temporary file and renamed, so a reader never sees half a file. A failure
+        to write is reported on the console and does not stop the hub.
+        """
+        if self.tasks_file is None or self.engine.tasks_version == self._tasks_written:
+            return
+        data = {
+            "tasks": [
+                self.engine.task_json(t)
+                for t in self.engine.tasks(include_finished=True)
+            ]
+        }
+        temp = self.tasks_file.with_name(self.tasks_file.name + ".tmp")
+        try:
+            temp.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+            os.replace(temp, self.tasks_file)
+        except OSError as exc:
+            self.console.warn(f"warning: could not write {self.tasks_file}: {exc}")
+            return
+        self._tasks_written = self.engine.tasks_version
 
     async def _wait_change(self, timeout_s: float) -> None:
         """Waits until the next change notification or until the timeout, whichever is first."""
@@ -177,8 +229,20 @@ class Hub:
             done: bool = False,
             asks: list[str] | None = None,
             closes: list[str] | None = None,
+            tasks: list[dict[str, Any]] | None = None,
+            task_updates: list[dict[str, Any]] | None = None,
         ) -> str:
-            seq = self._call(self.engine.post, key, text, kind, done, asks, closes)
+            seq = self._call(
+                self.engine.post,
+                key,
+                text,
+                kind,
+                done,
+                asks,
+                closes,
+                tasks,
+                task_updates,
+            )
             return messages.next_after_post(seq)
 
         @mcp.tool(description=TOOL_READ)
@@ -192,6 +256,10 @@ class Hub:
                 else "\n\nThat is the end of the transcript."
             )
             return messages.render_entries(entries) + more
+
+        @mcp.tool(description=TOOL_HEARTBEAT)
+        async def heartbeat(key: str, task: str, finished: bool = False) -> str:
+            return self._call(self.engine.heartbeat, key, task, finished)
 
         @mcp.tool(description=TOOL_LEAVE)
         async def leave(key: str) -> str:
@@ -298,9 +366,13 @@ class Hub:
                 else messages.next_not_in_rotation()
             )
         hint = messages.mentioned_hint(entries, ctx["name"])
-        # Only the token holder can strike or add asks, so only its turn carries the list.
+        # Only the token holder can strike or add asks and tasks, so only its turn carries
+        # the lists.
         asks = (
             messages.render_open_asks(self.engine.asks())
+            + messages.render_tasks(
+                [self.engine.task_json(t) for t in self.engine.tasks()]
+            )
             if status is TurnStatus.YOUR_TURN
             else ""
         )
@@ -342,6 +414,19 @@ class Hub:
                 {"asks": [a.to_json() for a in self.engine.asks(include_closed)]}
             )
 
+        @mcp.custom_route("/human/tasks", methods=["GET"])
+        async def human_tasks(request: Request) -> JSONResponse:
+            # Read-only; ?all=1 adds merged and cancelled tasks.
+            include_finished = request.query_params.get("all", "") not in ("", "0")
+            return JSONResponse(
+                {
+                    "tasks": [
+                        self.engine.task_json(t)
+                        for t in self.engine.tasks(include_finished)
+                    ]
+                }
+            )
+
         @mcp.custom_route("/human/line", methods=["POST"])
         async def line(request: Request) -> JSONResponse:
             body = await request.json()
@@ -372,6 +457,7 @@ class Hub:
             "queued": s.queued,
             "limits": s.limits,
             "asks": s.asks,
+            "tasks": s.tasks,
         }
 
     # ----- Lifecycle -------------------------------------------------------------------------

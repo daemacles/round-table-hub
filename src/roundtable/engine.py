@@ -29,6 +29,7 @@ from typing import Any
 
 from roundtable import asks as asks_mod
 from roundtable import mentions, messages
+from roundtable import tasks as tasks_mod
 from roundtable.entry import HUB, Entry, Kind, format_ts
 from roundtable.limits import LimitError, Limits
 from roundtable.policy import next_seat
@@ -134,6 +135,9 @@ class Status:
         queued: Human messages waiting for the next turn boundary.
         limits: Every limit's current value.
         asks: The human's open requests, oldest first, as JSON-ready mappings.
+        tasks: Units of work not yet merged or cancelled, oldest first, as JSON-ready
+            mappings; each also carries `heads_down_until`, when its claimant's heads-down
+            lease lapses, as timestamp text or `None`.
     """
 
     state: State
@@ -148,6 +152,23 @@ class Status:
     queued: int
     limits: dict[str, Any]
     asks: list[dict[str, Any]] = field(default_factory=list)
+    tasks: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass
+class _Lease:
+    """A heads-down agent's leave from the rotation while it works on a claimed task.
+
+    Attributes:
+        task: The task being worked on.
+        started: When the lease began, in Unix-epoch seconds; renewals cannot extend it past
+            this plus the `lease_max_s` limit.
+        until: When the lease lapses unless renewed, in Unix-epoch seconds.
+    """
+
+    task: str
+    started: float
+    until: float
 
 
 @dataclass
@@ -225,6 +246,15 @@ class Engine:
         self._human_queue: list[str] = []
         # Requests to the human, derived from every entry recorded or replayed.
         self._asks = asks_mod.AskBook()
+        # Units of work and their claims, derived like the asks.
+        self._tasks = tasks_mod.TaskBook()
+        # Heads-down agents by seat name. Kept only in memory: a restart ends every lease,
+        # and the agents rejoin the rotation when they join again.
+        self._leases: dict[str, _Lease] = {}
+        # True while paused because everyone still taking turns passed, or no one was left
+        # to take one, while some agent was heads down; that agent finishing resumes the
+        # session, since its result is what the others are waiting for.
+        self._idle_pause = False
         # Incremented on every change, so the server can tell waiters something happened.
         self.version = 0
         if not _restoring:
@@ -360,6 +390,8 @@ class Engine:
         done: bool = False,
         asks: list[str] | None = None,
         closes: list[str] | None = None,
+        tasks: list[dict[str, Any]] | None = None,
+        task_updates: list[dict[str, Any]] | None = None,
     ) -> int:
         """Records the token holder's one contribution for this turn and passes the token on.
 
@@ -372,6 +404,12 @@ class Engine:
                 stays listed until struck. `None` or empty opens none.
             closes: Names of asks the human has dealt with, such as `A3`, to strike. Asks
                 already struck are left out of the record. `None` or empty strikes none.
+            tasks: Units of work to open, each a mapping with `title`, `owns` and `needs`;
+                see `tasks.TaskBook.check`. `None` or empty opens none.
+            task_updates: Changes to tasks, each a mapping with `id` and the fields to change;
+                see `tasks.TaskBook.check`. An update with `heads_down` on a task this agent
+                holds takes the agent out of the rotation; see `heartbeat`. `None` or empty
+                changes none.
 
         Returns:
             The sequence number the post was stored under.
@@ -384,7 +422,8 @@ class Engine:
         Raises:
             Refusal: The key is unknown, the caller does not hold the token, the kind is
                 unknown, the text is empty for a message, the text exceeds the size limit,
-                an ask is empty, too long or one too many, or a name to strike is unknown.
+                an ask is empty, too long or one too many, a name to strike is unknown, or a
+                task change breaks a ledger rule.
                 A second post in one turn is refused as not holding the token, because the
                 first post already passed it on. Nothing is recorded.
         """
@@ -404,9 +443,28 @@ class Engine:
                 messages.refuse_too_long(len(text), self.limits.max_message_chars)
             )
         new_asks, to_close = self._check_ask_changes(asks or [], closes or [])
+        try:
+            new_tasks, updates = self._tasks.check(
+                seat.name, list(tasks or []), list(task_updates or [])
+            )
+        except tasks_mod.TaskError as exc:
+            raise Refusal(f"{exc} Nothing was posted.") from exc
+        heads_down = self._heads_down_requests(seat.name, task_updates or [], updates)
         entry = self._append(
-            seat.name, Kind(kind), text, done=done, asks=new_asks, closes=to_close
+            seat.name,
+            Kind(kind),
+            text,
+            done=done,
+            asks=new_asks,
+            closes=to_close,
+            tasks=new_tasks,
+            task_updates=updates,
         )
+        # Speaking ends any heads-down spell; one requested in this post starts afresh.
+        self._end_lease(seat.name, record=False)
+        self._end_leases_on_finished_tasks()
+        for task_id in heads_down:
+            self._start_lease(seat.name, task_id)
         self._log(messages.log_post(entry))
         seat.timeouts = 0
         self._tally.took_turn.add(seat.name)
@@ -564,7 +622,11 @@ class Engine:
             self._pick_first()
             rotation = self._rotation()
             self._resume_to = rotation[0]
-        target = self._resume_to if self._resume_to in rotation else rotation[0]
+        present = [n for n in rotation if n not in self._leases]
+        if not present:
+            raise Refusal(messages.refuse_all_heads_down())
+        target = self._resume_to if self._resume_to in present else present[0]
+        self._idle_pause = False
         self._state = State.RUNNING
         self._pause_reason = ""
         for seat in self._seats:
@@ -669,16 +731,31 @@ class Engine:
     # ----- Time ------------------------------------------------------------------------------
 
     def next_deadline(self) -> float | None:
-        """Returns when the current turn times out, in Unix-epoch seconds, or `None`."""
-        return self._deadline
+        """Returns when `tick` next has work: a turn timeout or a lease lapsing.
+
+        In Unix-epoch seconds, or `None` when nothing is due.
+        """
+        due = [lease.until for lease in self._leases.values()]
+        if self._deadline is not None:
+            due.append(self._deadline)
+        return min(due) if due else None
 
     def tick(self) -> None:
         """Applies the turn timeout if its deadline has passed. Safe to call at any time.
 
         Side effects:
             On a timeout, records the event and moves the token on. Pauses the session when
-            one seat has timed out too many times in a row.
+            one seat has timed out too many times in a row. Records each lapsed heads-down
+            lease and returns its agent to the rotation.
         """
+        now = self._clock()
+        for name, lease in list(self._leases.items()):
+            if lease.until <= now:
+                del self._leases[name]
+                self._system(
+                    messages.ev_lease_expired(name, lease.task),
+                    {"type": "lease_expired", "name": name, "task": lease.task},
+                )
         if (
             self._deadline is None
             or self._clock() < self._deadline
@@ -730,6 +807,11 @@ class Engine:
                     # A restored seat has no key until its agent joins again.
                     "claimed": bool(s.key),
                     "last_seen": format_ts(s.last_seen) if s.last_seen else None,
+                    "heads_down_until": (
+                        format_ts(self._leases[s.name].until)
+                        if s.name in self._leases
+                        else None
+                    ),
                 }
                 for s in self._seats
             ],
@@ -737,7 +819,18 @@ class Engine:
             queued=len(self._human_queue),
             limits=self.limits.as_dict(),
             asks=[a.to_json() for a in self._asks.listing()],
+            tasks=[self.task_json(t) for t in self._tasks.listing()],
         )
+
+    def task_json(self, task: tasks_mod.Task) -> dict[str, Any]:
+        """Returns a task as JSON-ready data, with its heads-down lease and whether it can start."""
+        lease = self._leases.get(task.claimed_by or "")
+        out = task.to_json()
+        out["runnable"] = self._tasks.runnable(task)
+        out["heads_down_until"] = (
+            format_ts(lease.until) if lease and lease.task == task.id else None
+        )
+        return out
 
     def turn_context(self, key: str) -> dict[str, Any]:
         """Returns what a waiting agent needs alongside its status: round, holder and deadline.
@@ -792,6 +885,7 @@ class Engine:
         ended = False
         for entry in entries:
             engine._asks.apply(entry)
+            engine._tasks.apply(entry)
             engine._round = max(engine._round, entry.round)
             ev = entry.event or {}
             kind = ev.get("type")
@@ -876,6 +970,136 @@ class Engine:
         engine._pause_reason = messages.reason_reopened()
         engine._system(messages.ev_reopened(), {"type": "reopen"})
         return engine
+
+    # ----- Tasks and heads-down work ---------------------------------------------------------
+
+    def tasks(self, include_finished: bool = False) -> list[tasks_mod.Task]:
+        """Returns the units of work, in the order opened; merged and cancelled ones if asked."""
+        return self._tasks.listing(include_finished)
+
+    @property
+    def tasks_version(self) -> int:
+        """A number that changes whenever any task changes, for rewriting snapshots."""
+        return self._tasks.version
+
+    def heads_down_until(self, name: str) -> float | None:
+        """Returns when an agent's heads-down lease lapses, in Unix-epoch seconds, or `None`."""
+        lease = self._leases.get(name)
+        return lease.until if lease else None
+
+    def heartbeat(self, key: str, raw_task: str, finished: bool = False) -> str:
+        """Starts, renews or ends an agent's heads-down spell on a task it has claimed.
+
+        While heads down, the agent is passed over in the rotation, so long work does not
+        time out its turns. Allowed at any time, with or without the token.
+
+        Args:
+            key: The agent's key from `join`.
+            raw_task: The task's name as typed, such as `T3`.
+            finished: End the spell now; the agent takes turns again from the next one.
+
+        Returns:
+            A line for the agent saying what happened and when the lease lapses.
+
+        Side effects:
+            Starting or ending a spell records an entry; renewing records nothing. Ending one
+            while the session is paused only because everyone else had nothing to add, or
+            everyone was heads down, resumes it.
+
+        Raises:
+            Refusal: The key is unknown, the session has ended, the agent has not claimed
+                the task, or the lease has reached its renewal cap.
+        """
+        seat = self._seat_by_key(key)
+        if self._state is State.ENDED:
+            raise Refusal(messages.refuse_ended())
+        task_id = tasks_mod.normalize_id(raw_task)
+        task = self._tasks.get(task_id) if task_id else None
+        if (
+            task is None
+            or task.claimed_by != seat.name
+            or task.status != tasks_mod.CLAIMED
+        ):
+            raise Refusal(messages.refuse_not_claimed(raw_task))
+        lease = self._leases.get(seat.name)
+        if finished:
+            if lease is None:
+                return messages.heartbeat_not_heads_down()
+            self._end_lease(seat.name, record=True)
+            if self._state is State.PAUSED and self._idle_pause:
+                self.resume()
+            return messages.heartbeat_finished()
+        now = self._clock()
+        if lease is None or lease.task != task.id:
+            self._end_lease(seat.name, record=False)
+            self._start_lease(seat.name, task.id)
+        else:
+            cap = lease.started + self.limits.lease_max_s
+            if now >= cap:
+                raise Refusal(messages.refuse_lease_cap())
+            lease.until = min(now + self.limits.lease_s, cap)
+            self._touch()
+        return messages.heartbeat_ok(task.id, format_ts(self._leases[seat.name].until))
+
+    def _heads_down_requests(
+        self,
+        name: str,
+        raw_updates: list[dict[str, Any]],
+        checked: tuple[dict[str, Any], ...],
+    ) -> list[str]:
+        """Picks out the tasks a post asks to go heads down on, before the post is recorded.
+
+        Raises:
+            Refusal: A heads-down request names a task the agent neither holds nor claims in
+                the same post.
+        """
+        wanted = []
+        claiming = {u["id"] for u in checked if u.get("claim")}
+        for raw in raw_updates:
+            if not (isinstance(raw, dict) and raw.get("heads_down")):
+                continue
+            task_id = tasks_mod.normalize_id(raw.get("id", ""))
+            task = self._tasks.get(task_id) if task_id else None
+            holds = (
+                task is not None
+                and task.claimed_by == name
+                and task.status == tasks_mod.CLAIMED
+            )
+            if not (holds or task_id in claiming):
+                raise Refusal(messages.refuse_not_claimed(str(raw.get("id"))))
+            wanted.append(task_id)
+        return wanted[-1:]
+
+    def _start_lease(self, name: str, task_id: str) -> None:
+        """Takes an agent out of the rotation while it works, and records that it did."""
+        now = self._clock()
+        self._leases[name] = _Lease(task_id, now, now + self.limits.lease_s)
+        self._system(
+            messages.ev_heads_down(name, task_id, format_ts(now + self.limits.lease_s)),
+            {"type": "heads_down", "name": name, "task": task_id},
+        )
+
+    def _end_lease(self, name: str, *, record: bool) -> None:
+        """Returns an agent to the rotation; with `record`, says so in the transcript."""
+        lease = self._leases.pop(name, None)
+        if lease is not None and record:
+            self._system(
+                messages.ev_back_from_heads_down(name, lease.task),
+                {"type": "heads_down_end", "name": name, "task": lease.task},
+            )
+        elif lease is not None:
+            self._touch()
+
+    def _end_leases_on_finished_tasks(self) -> None:
+        """Ends the leases on tasks no longer claimed: pushed, merged, released or cancelled."""
+        for name, lease in list(self._leases.items()):
+            task = self._tasks.get(lease.task)
+            if (
+                task is None
+                or task.status != tasks_mod.CLAIMED
+                or task.claimed_by != name
+            ):
+                self._end_lease(name, record=True)
 
     # ----- Requests to the human ------------------------------------------------------------
 
@@ -980,8 +1204,11 @@ class Engine:
         # 2. Choose the next speaker in this round, passing over seats that are leaving.
         rotation = self._rotation()
         leaving = {s.name for s in self._seats if s.leaving}
+        # Heads-down agents keep their seats but are passed over, and do not count towards
+        # the round-end votes, until their lease ends.
+        away = leaving | set(self._leases)
         nxt = (
-            next_seat(rotation, ended_turn, skip=leaving)
+            next_seat(rotation, ended_turn, skip=away)
             if ended_turn in rotation
             else None
         )
@@ -990,8 +1217,9 @@ class Engine:
         self._remove_leavers()
         # 3. At the end of a round, apply the round-end rules in order.
         pause_reason: str | None = None
+        idle = False
         if nxt is None:
-            finished = set(rotation) - leaving
+            finished = set(rotation) - away
             completed = self._round
             if self.limits.max_rounds and completed >= self.limits.max_rounds:
                 self.end(messages.reason_round_cap(completed))
@@ -1000,6 +1228,7 @@ class Engine:
                 pause_reason = messages.reason_all_done()
             elif finished and finished <= self._tally.passed:
                 pause_reason = messages.reason_all_passed()
+                idle = bool(self._leases)
             elif (
                 self.limits.checkpoint_rounds
                 and completed % self.limits.checkpoint_rounds == 0
@@ -1010,8 +1239,12 @@ class Engine:
             if self._reshuffle:
                 self._pick_first()
             rotation = self._rotation()
-            nxt = rotation[0] if rotation else None
-            if nxt is None:
+            present = [n for n in rotation if n not in self._leases]
+            nxt = present[0] if present else None
+            if nxt is None and rotation:
+                pause_reason = pause_reason or messages.reason_all_heads_down()
+                idle = True
+            elif nxt is None:
                 pause_reason = pause_reason or messages.reason_no_seats()
         # 4. A pending pause, from the human or from repeated timeouts, takes effect now.
         if self._pause_pending and pause_reason is None:
@@ -1019,6 +1252,7 @@ class Engine:
         if pause_reason is not None:
             self._resume_to = nxt
             self._enter_pause(pause_reason)
+            self._idle_pause = idle
             return
         assert nxt is not None
         self._grant(nxt)
@@ -1032,6 +1266,7 @@ class Engine:
 
     def _enter_pause(self, reason: str) -> None:
         """Moves to the paused state and records why."""
+        self._idle_pause = False
         self._state = State.PAUSED
         self._pause_pending = False
         self._pending_reason = None
@@ -1103,6 +1338,8 @@ class Engine:
         event: dict[str, Any] | None = None,
         asks: tuple[str, ...] = (),
         closes: tuple[str, ...] = (),
+        tasks: tuple[dict[str, Any], ...] = (),
+        task_updates: tuple[dict[str, Any], ...] = (),
     ) -> Entry:
         """Creates the next entry, hands it to the sink, then adds it to memory.
 
@@ -1126,10 +1363,13 @@ class Engine:
             mentions=tuple(found),
             asks=asks,
             closes=closes,
+            tasks=tasks,
+            task_updates=task_updates,
         )
         self._sink(entry)
         self._entries.append(entry)
         self._asks.apply(entry)
+        self._tasks.apply(entry)
         self._touch()
         return entry
 

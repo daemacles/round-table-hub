@@ -46,6 +46,11 @@ class Entry:
             in order; the hub numbers them as it records them. Empty otherwise.
         closes: For speech and passes, the names of open requests to the human that the post
             strikes. Empty otherwise.
+        tasks: For speech and passes, the units of work the post opens, each a mapping with
+            `title`, `owns` and `needs`; the hub numbers them as it records them. Empty
+            otherwise.
+        task_updates: For speech and passes, the changes the post makes to tasks, each a
+            mapping with `id` and the fields it changes. Empty otherwise.
     """
 
     seq: int
@@ -59,6 +64,8 @@ class Entry:
     mentions: tuple[dict[str, str], ...] = ()
     asks: tuple[str, ...] = ()
     closes: tuple[str, ...] = ()
+    tasks: tuple[dict[str, Any], ...] = ()
+    task_updates: tuple[dict[str, Any], ...] = ()
 
     def to_json(self) -> dict[str, Any]:
         """Returns the entry as a JSON-ready mapping in the transcript file's format."""
@@ -79,6 +86,10 @@ class Entry:
             out["asks"] = list(self.asks)
         if self.closes:
             out["closes"] = list(self.closes)
+        if self.tasks:
+            out["tasks"] = list(self.tasks)
+        if self.task_updates:
+            out["task_updates"] = list(self.task_updates)
         return out
 
     @classmethod
@@ -104,6 +115,8 @@ class Entry:
             mentions=tuple(data.get("mentions", ())),
             asks=tuple(data.get("asks", ())),
             closes=tuple(data.get("closes", ())),
+            tasks=tuple(data.get("tasks", ())),
+            task_updates=tuple(data.get("task_updates", ())),
         )
 
 

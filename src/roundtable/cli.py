@@ -177,7 +177,13 @@ def main(argv: list[str] | None = None) -> int:
     console.info(f"transcript: {path.resolve()}")
     if log_path:
         console.info(f"log file: {log_path.resolve()}")
-    hub = Hub(engine, console, args.port, web=not args.no_web)
+    hub = Hub(
+        engine,
+        console,
+        args.port,
+        web=not args.no_web,
+        tasks_file=path.parent / "tasks.json",
+    )
     try:
         asyncio.run(hub.serve())
     except KeyboardInterrupt:
