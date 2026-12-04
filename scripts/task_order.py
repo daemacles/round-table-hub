@@ -42,9 +42,10 @@ BUSY_STATUSES = frozenset({"open", "claimed", "cancelled"})
 # Already on main. Usually the branch is gone from the outstanding list by then; if it is not, a
 # task marked merged is not merged a second time.
 MERGED_STATUSES = frozenset({"merged"})
-# Statuses the hub accepts a `merged` update for. It refuses to merge a task that was never claimed
-# or pushed, and merged and cancelled are final, so naming one of those would be refused.
-MARKABLE_STATUSES = frozenset({"open", "claimed", "pushed"})
+# Statuses the hub accepts a `merged` update for. `ACTIVE` in `roundtable/tasks.py` is claimed and
+# pushed: an open task was never claimed, and merged and cancelled are final, so naming one of
+# those would come back from the hub as a refusal.
+MARKABLE_STATUSES = frozenset({"claimed", "pushed"})
 
 
 def normalize(path: str) -> str:

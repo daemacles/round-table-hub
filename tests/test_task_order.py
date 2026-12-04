@@ -320,14 +320,20 @@ def test_merged_branches_become_the_update_to_post() -> None:
 
 
 def test_the_note_skips_what_it_cannot_say() -> None:
-    # Already merged reads final, cancelled cannot be merged at all, a task with no branch did not
-    # land, and a branch the ledger does not know has no task to name. None belong in the post.
+    # Already merged reads final, cancelled cannot be merged at all, open was never claimed so the
+    # hub refuses it, a task with no branch did not land, and a branch the ledger does not know has
+    # no task to name. None of them belong in the post.
     tasks = ledger(
         {"id": "T1", "branch": "agents/a", "status": "merged", "needs": []},
         {"id": "T2", "branch": "agents/b", "status": "cancelled", "needs": []},
-        {"id": "T3", "status": "open", "needs": []},
+        {"id": "T3", "branch": "agents/c", "status": "open", "needs": []},
     )
-    assert task_order.merged_note(["agents/a", "agents/b", "agents/stray"], tasks) == ""
+    assert (
+        task_order.merged_note(
+            ["agents/a", "agents/b", "agents/c", "agents/stray"], tasks
+        )
+        == ""
+    )
 
 
 def test_no_ledger_asks_for_no_update() -> None:
