@@ -148,7 +148,7 @@ def reconcile_merged(
             # a task that has one should not be trusted further than a branch that was pruned.
             if task.id not in recorded:
                 continue
-            if not _recorded_commit_landed(run, recorded[task.id]):
+            if _recorded_commit_landed(run, recorded[task.id]) is False:
                 warnings.append(
                     f"the merge record lists {task.id} at {recorded[task.id]}, but that "
                     f"commit is not on {MAIN}; leaving it pushed"

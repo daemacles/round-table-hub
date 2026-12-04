@@ -215,3 +215,22 @@ def test_a_branchless_task_is_checked_by_its_recorded_commit(tmp_path: Path) -> 
     merged, warnings = reconcile_merged(engine, fake_git({"sha-gone": 1}), record)
     assert merged == []
     assert len(warnings) == 1 and "sha-gone" in warnings[0]
+
+
+def test_a_commit_git_cannot_answer_about_still_leaves_the_record_in_charge(
+    tmp_path: Path,
+) -> None:
+    # Only an explicit "not an ancestor" is evidence against the record. git failing outright —
+    # a hub started somewhere with no repository, say — is not, and the record exists precisely for
+    # the case where there is nothing else to ask (entry 401).
+    for branchless in (True, False):
+        engine, _stored, _clock = branchless_pushed() if branchless else pushed_ledger()
+        record = tmp_path / "merged.json"
+        record.write_text('{"merged": [{"id": "T1", "sha": "sha-1"}]}')
+        merged, warnings = reconcile_merged(
+            engine, fake_git({"sha-1": 128, "b1": 128, "b2": 128}), record
+        )
+        assert "T1" in merged, branchless
+        # T2 earns its own warning for the same silence, which is the rule from entry 380; what
+        # must not happen is the recorded commit being read as evidence against the record.
+        assert not any("sha-1" in w for w in warnings), branchless
