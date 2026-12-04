@@ -172,7 +172,9 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_CANNOT_START
 
     # Merges made while the hub was stopped would otherwise leave their tasks blocking others.
-    merged, warnings = reconcile_merged(engine, git_runner(Path.cwd()))
+    merged, warnings = reconcile_merged(
+        engine, git_runner(Path.cwd()), path.parent / "merged.json"
+    )
     for line in warnings:
         console.warn(f"warning: {line}")
     if merged:

@@ -109,3 +109,22 @@ def test_real_git_answers_the_three_ways(tmp_path: Path) -> None:
     assert run(["merge-base", "--is-ancestor", "b2", "main"]) == 1
     assert run(["merge-base", "--is-ancestor", "gone", "main"]) not in (0, 1)
     assert git_runner(tmp_path / "missing")(["status"]) not in (0, 1)
+
+
+def test_merge_record_covers_pruned_branches(tmp_path: Path) -> None:
+    # --prune deletes the branches git would be asked about; the record still names the tasks.
+    engine, _stored, _clock = pushed_ledger()
+    record = tmp_path / "merged.json"
+    record.write_text('{"merged": ["T1", "T9"]}')
+    merged, warnings = reconcile_merged(engine, fake_git({"b2": 128}), record)
+    assert merged == ["T1"]
+    assert len(warnings) == 1 and "b2 (T2)" in warnings[0]
+
+
+def test_unreadable_record_falls_back_to_git(tmp_path: Path) -> None:
+    engine, _stored, _clock = pushed_ledger()
+    record = tmp_path / "merged.json"
+    record.write_text("not json")
+    merged, warnings = reconcile_merged(engine, fake_git({"b1": 0, "b2": 1}), record)
+    assert merged == ["T1"]
+    assert len(warnings) == 1 and "cannot read the merge record" in warnings[0]
