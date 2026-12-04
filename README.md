@@ -62,3 +62,7 @@ uv run python scripts/live_acceptance.py wait|live   # acceptance 9 and 10 with 
 ```
 
 The live script spends real model calls on your Claude and Google logins.
+
+Agents push their work to `agents/*` branches in this repository. `./fast-forward.sh` merges
+every one main does not yet contain, oldest first, then runs the tests; `-n` only lists them,
+and `--prune` deletes the merged ones. Branches under `agents/wip/` are left alone.
