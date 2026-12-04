@@ -40,6 +40,11 @@
     asksOpenSig: "",
     asksDrawerOpen: false,
     asksShowClosed: false,
+    tasksActive: [],
+    tasksAll: [],
+    tasksActiveSig: "",
+    tasksDrawerOpen: false,
+    tasksShowFinished: false,
     sessionKey: null,
     initialCatchupDone: false,
     suppressScrollCount: 0,
@@ -62,6 +67,15 @@
     toggleSettingsBtn: document.getElementById("toggle-settings-btn"),
     settingsPanel: document.getElementById("settings-panel"),
     toggleAllSectionsBtn: document.getElementById("toggle-all-sections-btn"),
+    toggleTasksBtn: document.getElementById("toggle-tasks-btn"),
+    tasksBadge: document.getElementById("tasks-badge"),
+    tasksDrawer: document.getElementById("tasks-drawer"),
+    closeTasksBtn: document.getElementById("close-tasks-btn"),
+    tasksActiveCount: document.getElementById("tasks-active-count"),
+    tasksShowFinished: document.getElementById("tasks-show-finished"),
+    tasksActiveList: document.getElementById("tasks-active-list"),
+    tasksFinishedSection: document.getElementById("tasks-finished-section"),
+    tasksFinishedList: document.getElementById("tasks-finished-list"),
     toggleAsksBtn: document.getElementById("toggle-asks-btn"),
     asksBadge: document.getElementById("asks-badge"),
     asksDrawer: document.getElementById("asks-drawer"),
@@ -201,6 +215,7 @@
     try {
       fn();
     } finally {
+      // Instant scrollTop mutations fire scroll asynchronously on the next frame; rAF + 60ms cover one paint cycle cleanly.
       window.requestAnimationFrame(release);
       window.setTimeout(release, 60);
     }
@@ -211,13 +226,9 @@
     return t.scrollHeight - t.scrollTop - t.clientHeight < 48;
   }
 
-  function scrollToBottom(smooth = false) {
+  function scrollToBottom() {
     withSuppressedScroll(() => {
-      if (smooth) {
-        els.transcript.scrollTo({ top: els.transcript.scrollHeight, behavior: "smooth" });
-      } else {
-        els.transcript.scrollTop = els.transcript.scrollHeight;
-      }
+      els.transcript.scrollTop = els.transcript.scrollHeight;
     });
     state.autoScroll = true;
     els.jumpLatestBtn.classList.add("hidden");
@@ -837,7 +848,9 @@
   function buildAskMetaStrip(entry) {
     const asks = Array.isArray(entry.asks) ? entry.asks : [];
     const closes = Array.isArray(entry.closes) ? entry.closes : [];
-    if (!asks.length && !closes.length) return null;
+    const tasks = Array.isArray(entry.tasks) ? entry.tasks : [];
+    const taskUpdates = Array.isArray(entry.task_updates) ? entry.task_updates : [];
+    if (!asks.length && !closes.length && !tasks.length && !taskUpdates.length) return null;
     const strip = el("div", "flex flex-wrap items-center gap-2 text-[11px] text-slate-400");
     if (asks.length) {
       strip.appendChild(
@@ -854,6 +867,32 @@
           "span",
           "px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-800/70 text-emerald-300 font-mono",
           `strikes: ${closes.join(", ")}`
+        )
+      );
+    }
+    for (const t of tasks) {
+      if (!t || !t.title) continue;
+      strip.appendChild(
+        el(
+          "span",
+          "px-1.5 py-0.5 rounded bg-indigo-950/70 border border-indigo-700/70 text-indigo-200 font-medium",
+          `opens task: ${t.title}`
+        )
+      );
+    }
+    for (const u of taskUpdates) {
+      if (!u || !u.id) continue;
+      const bits = [];
+      if (u.claim) bits.push("claimed");
+      if (u.release) bits.push("released");
+      if (u.status) bits.push(u.status);
+      if (u.heads_down) bits.push("heads-down");
+      if (!bits.length) continue;
+      strip.appendChild(
+        el(
+          "span",
+          "px-1.5 py-0.5 rounded bg-sky-950/70 border border-sky-800/70 text-sky-200 font-mono",
+          `${u.id}: ${bits.join(" ")}`
         )
       );
     }
@@ -924,9 +963,205 @@
     if (isEnded) els.endConfirmBox.classList.add("hidden");
     els.btnRestart.disabled = !state.connected;
 
+    syncTasksFromStatus(s);
     renderRoster(s);
     syncAsksFromStatus(s);
     syncLimits(s.limits || {});
+  }
+
+  function formatLeaseRemaining(isoTs) {
+    if (!isoTs) return "";
+    const untilMs = Date.parse(isoTs);
+    if (!Number.isFinite(untilMs)) return "";
+    const diffMs = untilMs - Date.now();
+    if (diffMs <= 0) return "expired";
+    const totalMin = Math.floor(diffMs / 60000);
+    if (totalMin < 1) return "<1m left";
+    const hours = Math.floor(totalMin / 60);
+    const mins = totalMin % 60;
+    return hours > 0 ? `${hours}h ${mins}m left` : `${totalMin}m left`;
+  }
+
+  function taskStatusDisplay(task) {
+    const status = task.status || "open";
+    if (status === "pushed") {
+      return { label: "pushed", cls: "bg-emerald-950/80 border-emerald-700/70 text-emerald-200" };
+    }
+    if (status === "claimed") {
+      return { label: "claimed", cls: "bg-indigo-950/80 border-indigo-700/70 text-indigo-200" };
+    }
+    if (status === "merged") {
+      return { label: "merged", cls: "bg-emerald-950/40 border-emerald-800/60 text-emerald-300" };
+    }
+    if (status === "cancelled") {
+      return { label: "cancelled", cls: "bg-slate-800 border-slate-700 text-slate-400" };
+    }
+    if (task.runnable) {
+      return { label: "ready", cls: "bg-sky-950/80 border-sky-700/70 text-sky-200" };
+    }
+    return { label: "blocked", cls: "bg-amber-950/80 border-amber-700/70 text-amber-200" };
+  }
+
+  function createTaskListItem(task) {
+    const isFinished = task.status === "merged" || task.status === "cancelled";
+    const li = el(
+      "li",
+      isFinished
+        ? "rounded-md border border-slate-800/80 bg-slate-950/40 px-2.5 py-2 space-y-1.5 opacity-75"
+        : "rounded-md border border-slate-800 bg-slate-950/70 px-2.5 py-2 space-y-1.5"
+    );
+    li.dataset.taskId = task.id;
+    li.dataset.taskStatus = task.status;
+
+    const top = el("div", "flex flex-wrap items-center gap-1.5");
+    top.appendChild(
+      el(
+        "span",
+        "px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-200 text-[10px] font-mono font-semibold shrink-0",
+        task.id
+      )
+    );
+    const badgeInfo = taskStatusDisplay(task);
+    const statusBadge = el(
+      "span",
+      `px-1.5 py-0.5 rounded border text-[10px] font-medium shrink-0 ${badgeInfo.cls}`,
+      badgeInfo.label
+    );
+    statusBadge.dataset.taskBadge = badgeInfo.label;
+    top.appendChild(statusBadge);
+
+    if (task.heads_down_until) {
+      const rem = formatLeaseRemaining(task.heads_down_until);
+      if (rem) {
+        const leaseBadge = el(
+          "span",
+          "ml-auto px-1.5 py-0.5 rounded bg-cyan-950/80 border border-cyan-700/70 text-cyan-200 text-[10px] font-mono",
+          `heads-down · ${rem}`
+        );
+        leaseBadge.dataset.taskLease = "true";
+        leaseBadge.title = `Lease until ${formatTime(task.heads_down_until)}`;
+        top.appendChild(leaseBadge);
+      }
+    }
+    li.appendChild(top);
+
+    const titleCls =
+      task.status === "cancelled"
+        ? "break-words line-through text-slate-400"
+        : task.status === "merged"
+          ? "break-words text-slate-300"
+          : "break-words text-slate-100 font-medium";
+    li.appendChild(el("p", titleCls, task.title));
+
+    const metaParts = [];
+    if (task.claimed_by) {
+      metaParts.push(`claimed by ${task.claimed_by}`);
+    } else if (task.by) {
+      metaParts.push(`opened by ${task.by}`);
+    }
+    metaParts.push(`#${task.seq}`);
+    const metaRow = el("div", "flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-slate-400");
+    metaRow.appendChild(el("span", "", metaParts.join(" · ")));
+    if (task.branch) {
+      metaRow.appendChild(
+        el("span", "px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300", task.branch)
+      );
+    }
+    li.appendChild(metaRow);
+
+    if (Array.isArray(task.needs) && task.needs.length) {
+      li.appendChild(
+        el("div", "text-[11px] font-mono text-amber-300/90", `needs: ${task.needs.join(", ")}`)
+      );
+    }
+
+    if (Array.isArray(task.owns) && task.owns.length) {
+      const ownsWrap = el("div", "flex flex-wrap items-center gap-1 pt-0.5");
+      ownsWrap.appendChild(el("span", "text-[10px] font-mono text-slate-500 mr-0.5", "owns:"));
+      for (const path of task.owns) {
+        ownsWrap.appendChild(
+          el("span", "px-1 py-0.5 rounded bg-slate-900/90 border border-slate-800 text-slate-300 text-[10px] font-mono", path)
+        );
+      }
+      li.appendChild(ownsWrap);
+    }
+    return li;
+  }
+
+  function renderTasksDrawer() {
+    els.tasksActiveList.replaceChildren();
+    if (!state.tasksActive.length) {
+      els.tasksActiveList.appendChild(el("li", "text-slate-500 italic", "No active tasks."));
+    } else {
+      for (const task of state.tasksActive) {
+        els.tasksActiveList.appendChild(createTaskListItem(task));
+      }
+    }
+
+    if (!state.tasksShowFinished) {
+      els.tasksFinishedSection.classList.add("hidden");
+      return;
+    }
+
+    els.tasksFinishedSection.classList.remove("hidden");
+    els.tasksFinishedList.replaceChildren();
+    const finished = state.tasksAll.filter(
+      (t) => t.status === "merged" || t.status === "cancelled"
+    );
+    if (!finished.length) {
+      els.tasksFinishedList.appendChild(
+        el("li", "text-slate-500 italic", "No finished tasks yet.")
+      );
+      return;
+    }
+    for (const task of finished) {
+      els.tasksFinishedList.appendChild(createTaskListItem(task));
+    }
+  }
+
+  async function fetchAllTasks() {
+    try {
+      const resp = await fetch("/human/tasks?all=1");
+      if (!resp.ok) return;
+      const data = await resp.json();
+      state.tasksAll = Array.isArray(data.tasks) ? data.tasks : [];
+      renderTasksDrawer();
+    } catch (_err) {
+      // Follow loop reports disconnects.
+    }
+  }
+
+  function syncTasksFromStatus(s) {
+    const active = Array.isArray(s.tasks) ? s.tasks : [];
+    const sig = active
+      .map((t) => `${t.id}:${t.status}:${t.claimed_by || ""}:${t.branch || ""}:${t.runnable}:${t.heads_down_until || ""}`)
+      .join("|");
+    state.tasksActive = active;
+    const hasActive = active.length > 0;
+    els.tasksBadge.textContent = String(active.length);
+    els.tasksBadge.classList.toggle("hidden", !hasActive);
+    els.tasksBadge.classList.toggle("inline-flex", hasActive);
+    els.tasksActiveCount.textContent = `${active.length} active`;
+    renderTasksDrawer();
+    if (sig !== state.tasksActiveSig) {
+      state.tasksActiveSig = sig;
+      if (state.tasksDrawerOpen && state.tasksShowFinished) {
+        fetchAllTasks();
+      }
+    }
+  }
+
+  function setTasksDrawerOpen(open) {
+    state.tasksDrawerOpen = Boolean(open);
+    if (state.tasksDrawerOpen && state.asksDrawerOpen) {
+      setAsksDrawerOpen(false);
+    }
+    els.tasksDrawer.classList.toggle("hidden", !state.tasksDrawerOpen);
+    els.toggleTasksBtn.setAttribute("aria-expanded", String(state.tasksDrawerOpen));
+    renderTasksDrawer();
+    if (state.tasksDrawerOpen && state.tasksShowFinished) {
+      fetchAllTasks();
+    }
   }
 
   function createAskListItem(ask, isClosed, isEnded) {
@@ -1052,6 +1287,9 @@
 
   function setAsksDrawerOpen(open) {
     state.asksDrawerOpen = Boolean(open);
+    if (state.asksDrawerOpen && state.tasksDrawerOpen) {
+      setTasksDrawerOpen(false);
+    }
     els.asksDrawer.classList.toggle("hidden", !state.asksDrawerOpen);
     els.toggleAsksBtn.setAttribute("aria-expanded", String(state.asksDrawerOpen));
     renderAsksDrawer();
@@ -1129,6 +1367,21 @@
         );
       }
 
+      const activeLease = state.tasksActive.find(
+        (t) => t.claimed_by === seat.name && t.heads_down_until
+      );
+      if (activeLease) {
+        const rem = formatLeaseRemaining(activeLease.heads_down_until);
+        if (rem) {
+          top.appendChild(
+            el(
+              "span",
+              "px-1.5 py-0.5 rounded bg-cyan-950/80 border border-cyan-700/70 text-cyan-200 text-[10px] font-mono",
+              `heads-down ${activeLease.id} · ${rem}`
+            )
+          );
+        }
+      }
       if (!seat.in_rotation) {
         top.appendChild(
           el("span", "px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 text-[10px]", "joins next round")
@@ -1470,6 +1723,7 @@
         }
         if (data.status) renderStatus(data.status);
         let sawAskEvent = false;
+        let sawTaskEvent = false;
         const batch = data.entries || [];
         for (const entry of batch) {
           appendEntry(entry);
@@ -1478,6 +1732,13 @@
             (entry.event.type === "ask_closed" || entry.event.type === "ask_reopened")
           ) {
             sawAskEvent = true;
+          }
+          if (
+            (Array.isArray(entry.tasks) && entry.tasks.length) ||
+            (Array.isArray(entry.task_updates) && entry.task_updates.length) ||
+            (entry.event && entry.event.type === "lease_expired")
+          ) {
+            sawTaskEvent = true;
           }
         }
         if (!state.initialCatchupDone) {
@@ -1493,6 +1754,9 @@
         }
         if (sawAskEvent && state.asksDrawerOpen && state.asksShowClosed) {
           await fetchAllAsks();
+        }
+        if (sawTaskEvent && state.tasksDrawerOpen && state.tasksShowFinished) {
+          await fetchAllTasks();
         }
         document.documentElement.dataset.rtReady = "true";
       } catch (_err) {
@@ -1516,7 +1780,7 @@
         window.clearTimeout(state.saveScrollTimer);
         state.saveScrollTimer = null;
       }
-      scrollToBottom(false);
+      scrollToBottom();
       saveReadingPositionNow();
     });
 
@@ -1541,6 +1805,23 @@
     els.toggleSettingsBtn.addEventListener("click", () => {
       const hidden = els.settingsPanel.classList.toggle("hidden");
       els.toggleSettingsBtn.setAttribute("aria-expanded", hidden ? "false" : "true");
+    });
+
+    els.toggleTasksBtn.addEventListener("click", () => {
+      setTasksDrawerOpen(!state.tasksDrawerOpen);
+    });
+
+    els.closeTasksBtn.addEventListener("click", () => {
+      setTasksDrawerOpen(false);
+    });
+
+    els.tasksShowFinished.addEventListener("change", () => {
+      state.tasksShowFinished = els.tasksShowFinished.checked;
+      if (state.tasksShowFinished) {
+        fetchAllTasks();
+      } else {
+        renderTasksDrawer();
+      }
     });
 
     els.toggleAsksBtn.addEventListener("click", () => {
@@ -1691,7 +1972,10 @@
     bindEvents();
     autoResizeComposer();
     setInterval(() => {
-      if (state.status) renderRoster(state.status);
+      if (state.status) {
+        renderRoster(state.status);
+        renderTasksDrawer();
+      }
     }, 30000);
     await Promise.all([loadMeta(), refreshStatus()]);
     followLoop();

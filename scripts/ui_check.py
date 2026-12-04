@@ -625,6 +625,109 @@ async def run_cdp_assertions(
         assert restored_bottom["jumpHidden"] is True, restored_bottom
         print("PASS scroll catch-up, reading-position restore, and collapsible bookmark sections")
 
+        async with (
+            streamable_http_client(f"{base}/mcp") as (r1, w1),
+            ClientSession(r1, w1) as agent_a,
+            streamable_http_client(f"{base}/mcp") as (r2, w2),
+            ClientSession(r2, w2) as agent_b,
+        ):
+            await agent_a.initialize()
+            await agent_b.initialize()
+            join_a = await agent_a.call_tool("join", {"name": "a", "description": "a"})
+            join_b = await agent_b.call_tool("join", {"name": "b", "description": "b"})
+            key_a = join_a.content[0].text.split("Your key is ")[1].split()[0]
+            key_b = join_b.content[0].text.split("Your key is ")[1].split()[0]
+
+            status = (await client.get(f"{base}/status")).json()
+            holder = status["holder"]
+            first_agent, first_key = (
+                (agent_a, key_a) if holder == "a" else (agent_b, key_b)
+            )
+            other_agent, other_key = (
+                (agent_b, key_b) if holder == "a" else (agent_a, key_a)
+            )
+            await first_agent.call_tool("wait_for_turn", {"key": first_key})
+            await first_agent.call_tool(
+                "post",
+                {
+                    "key": first_key,
+                    "text": "opening tasks",
+                    "tasks": [
+                        {"title": "Backend API", "owns": ["src/demo.py"], "needs": []},
+                        {
+                            "title": "Build UI <img src=x onerror=window.__taskXss=1>",
+                            "owns": ["src/ui/"],
+                            "needs": ["T1"],
+                        },
+                    ],
+                    "task_updates": [
+                        {
+                            "id": "T1",
+                            "claim": True,
+                            "heads_down": True,
+                            "branch": "agents/demo",
+                        }
+                    ],
+                },
+            )
+
+            await cdp.wait_until(
+                "document.getElementById('tasks-badge')?.textContent === '2' && "
+                "window.getComputedStyle(document.getElementById('tasks-badge')).display !== 'none'"
+            )
+            opened_tasks = await cdp.eval(
+                """(() => {
+                  document.getElementById('toggle-tasks-btn').click();
+                  const drawerVisible = !document.getElementById('tasks-drawer').classList.contains('hidden');
+                  const t1 = document.querySelector('#tasks-active-list [data-task-id="T1"]');
+                  const t2 = document.querySelector('#tasks-active-list [data-task-id="T2"]');
+                  document.getElementById('tasks-show-finished').click();
+                  return {
+                    drawerVisible,
+                    t1Text: t1 ? t1.textContent : '',
+                    t1Badge: t1?.querySelector('[data-task-badge]')?.dataset.taskBadge,
+                    t1Lease: Boolean(t1?.querySelector('[data-task-lease="true"]')),
+                    t2Text: t2 ? t2.textContent : '',
+                    t2Badge: t2?.querySelector('[data-task-badge]')?.dataset.taskBadge,
+                    taskXss: Boolean(window.__taskXss),
+                  };
+                })()"""
+            )
+            assert opened_tasks["drawerVisible"] is True, opened_tasks
+            assert opened_tasks["t1Badge"] == "claimed", opened_tasks
+            assert "agents/demo" in opened_tasks["t1Text"], opened_tasks
+            assert opened_tasks["t1Lease"] is True, opened_tasks
+            assert opened_tasks["t2Badge"] == "blocked", opened_tasks
+            assert "needs: T1" in opened_tasks["t2Text"], opened_tasks
+            assert "<img src=x onerror=window.__taskXss=1>" in opened_tasks["t2Text"], (
+                opened_tasks
+            )
+            assert opened_tasks["taskXss"] is False, opened_tasks
+
+            await other_agent.call_tool("wait_for_turn", {"key": other_key})
+            await other_agent.call_tool(
+                "post",
+                {
+                    "key": other_key,
+                    "text": "merged T1",
+                    "task_updates": [{"id": "T1", "status": "merged"}],
+                },
+            )
+
+        await cdp.wait_until(
+            "document.getElementById('tasks-badge')?.textContent === '1' && "
+            "document.querySelector('#tasks-active-list [data-task-id=\"T2\"] [data-task-badge]')?.dataset.taskBadge === 'ready' && "
+            "Boolean(document.querySelector('#tasks-finished-list [data-task-id=\"T1\"]'))"
+        )
+        closed_tasks = await cdp.eval(
+            """(() => {
+              document.getElementById('close-tasks-btn').click();
+              return document.getElementById('tasks-drawer').classList.contains('hidden');
+            })()"""
+        )
+        assert closed_tasks is True, closed_tasks
+        print("PASS tasks drawer, badge, DAG blocked/ready, lease, and XSS check")
+
         if screenshot_path is not None:
             shot = await cdp.call("Page.captureScreenshot", {"format": "png"})
             screenshot_path.parent.mkdir(parents=True, exist_ok=True)
