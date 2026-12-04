@@ -19,10 +19,13 @@ Two ways to accept a line that is correct as written:
     - put `md-wrap: allow` on the line, in a comment;
     - leave it unsplittable, which the rule above already passes.
 
+The default limit is 80 columns: Jim's setting across his projects, whose terminals are sized for
+it (transcript of 2026-12-04, entry 763). `--max` overrides it per run.
+
 Usage:
     python3 scripts/check_md_wrap.py --diff BASE [PATH ...]   the lines BASE..worktree adds
     python3 scripts/check_md_wrap.py FILE [FILE ...]          whole files
-    python3 scripts/check_md_wrap.py --diff BASE --max 80     a different limit (default 100)
+    python3 scripts/check_md_wrap.py --diff BASE --max 100    a different limit (default 80)
 
 `--diff` reads `PATH`, default every `*.md` file, against `BASE` with `git diff`, so a rename or
 a deleted file cannot confuse it. `BASE` may be any revision: a commit, a branch, or `HEAD` to
@@ -39,7 +42,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-MAX_DEFAULT = 100
+MAX_DEFAULT = 80
 ALLOW_MARK = "md-wrap: allow"
 # A diff hunk header; group 1 is the first line number in the new version.
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
