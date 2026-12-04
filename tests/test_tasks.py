@@ -310,6 +310,27 @@ def test_resume_while_everyone_is_heads_down_is_refused() -> None:
     assert engine.status().holder == "b"
 
 
+def test_finishing_a_lease_that_never_started_says_so_and_records_nothing() -> None:
+    engine, stored, _clock, (a, _b, _c) = started()
+    engine.post(
+        a,
+        "x",
+        tasks=[{"title": "x", "owns": ["x"]}],
+        task_updates=[{"id": "T1", "claim": True}],
+    )
+    reply = engine.heartbeat(a, "T1", finished=True)
+    assert reply == "You were not heads down. Call wait_for_turn now."
+    assert not any("takes turns again" in e.text for e in stored)
+
+
+def test_heartbeat_after_the_session_ends_is_refused() -> None:
+    engine, _stored, _clock, (a, _b, _c) = started()
+    claim_heads_down(engine, a)
+    engine.end()
+    with pytest.raises(Refusal, match="ended"):
+        engine.heartbeat(a, "T1")
+
+
 # ----- Through the hub -------------------------------------------------------------------------
 
 

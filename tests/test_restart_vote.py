@@ -352,3 +352,32 @@ def test_a_merge_repo_override_that_is_not_a_repository_fails_closed(
         assert "not a git repository" in (hub.transcript_dir / "hub.log").read_text()
     finally:
         stop_hub(hub)
+
+
+# ----- merge_lock_path and merge_running ---------------------------------------------------------
+
+
+def test_no_merge_lock_path_outside_a_repository(tmp_path: Path) -> None:
+    assert merge_lock_path(tmp_path) is None
+
+
+def test_merge_lock_path_lives_in_the_shared_common_dir(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    assert merge_lock_path(tmp_path) == tmp_path / ".git" / "merge.lock"
+
+
+def test_merge_lock_path_is_none_when_git_cannot_be_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def raiser(*args: object, **kwargs: object) -> None:
+        raise OSError("no git")
+
+    monkeypatch.setattr("roundtable.restart_vote.subprocess.run", raiser)
+    assert merge_lock_path(tmp_path) is None
+
+
+def test_a_lock_that_cannot_be_opened_counts_as_free(tmp_path: Path) -> None:
+    lock = tmp_path / "merge.lock"
+    lock.write_text("")
+    lock.chmod(0)
+    assert merge_running(lock) is False

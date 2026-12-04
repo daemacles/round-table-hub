@@ -16,7 +16,12 @@ import pytest
 from roundtable.engine import Engine, State
 from roundtable.entry import Entry
 from roundtable.limits import Limits
-from roundtable.transcript import TranscriptError, TranscriptWriter, load
+from roundtable.transcript import (
+    TranscriptError,
+    TranscriptWriter,
+    latest_open,
+    load,
+)
 
 
 def schema() -> dict:
@@ -160,3 +165,44 @@ def test_ended_session_restores_as_ended(tmp_path: Path) -> None:
         load(path), Limits(), sink=lambda e: None, clock=lambda: 0.0
     )
     assert restored.state is State.ENDED
+
+
+# ----- latest_open ------------------------------------------------------------------------------
+
+
+def test_latest_open_finds_the_unfinished_newest(tmp_path: Path) -> None:
+    assert latest_open(tmp_path) is None  # empty folder
+    assert latest_open(tmp_path / "absent") is None  # missing folder counts as empty
+    old = tmp_path / "2026-12-01T00-00-00Z.jsonl"
+    run_session(old)
+    assert latest_open(tmp_path) == old
+    newest = tmp_path / "2026-12-02T00-00-00Z.jsonl"
+    run_session(newest)
+    assert latest_open(tmp_path) == newest
+
+
+def test_latest_open_ignores_an_older_session_behind_an_ended_one(tmp_path: Path) -> None:
+    old = tmp_path / "2026-12-01T00-00-00Z.jsonl"
+    run_session(old)
+    newest = tmp_path / "2026-12-02T00-00-00Z.jsonl"
+    live = run_session(newest)
+    writer = TranscriptWriter(newest)
+    live._sink = writer.append
+    live.end()
+    writer.close()
+    assert latest_open(tmp_path) is None
+
+
+def test_latest_open_trims_a_part_written_last_line(tmp_path: Path) -> None:
+    path = tmp_path / "2026-12-01T00-00-00Z.jsonl"
+    run_session(path)
+    with path.open("a", encoding="utf-8") as f:
+        f.write('{"seq": 99, "trunc')
+    assert latest_open(tmp_path) == path
+
+
+def test_latest_open_refuses_a_file_it_cannot_read(tmp_path: Path) -> None:
+    path = tmp_path / "2026-12-01T00-00-00Z.jsonl"
+    path.write_text('{"not": "an entry"}\n', encoding="utf-8")
+    with pytest.raises(TranscriptError):
+        latest_open(tmp_path)
