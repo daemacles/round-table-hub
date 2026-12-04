@@ -7,6 +7,8 @@ commands can be tested without a terminal (docs/SPEC.md, Human client).
 
 from dataclasses import dataclass
 
+from roundtable import messages
+from roundtable.asks import normalize_id
 from roundtable.engine import Engine, Refusal
 from roundtable.limits import DEFAULTS, LIMIT_INFO
 
@@ -53,6 +55,9 @@ COMMANDS: tuple[Command, ...] = (
     Command("/who", "/who", "Show the roster and who holds the token"),
     Command("/set", "/set <name> <value>", "Change a limit"),
     Command("/get", "/get [name]", "Show one limit, or all of them"),
+    Command("/asks", "/asks [all]", "List what agents have asked you to do"),
+    Command("/done", "/done <id> [id ...]", "Strike asks you have dealt with"),
+    Command("/reopen", "/reopen <id>", "Put a struck ask back on the list"),
     Command("/end", "/end", "End the session for good"),
     Command(
         "/restart",
@@ -123,6 +128,21 @@ def handle_line(engine: Engine, line: str) -> Reply:
                 return Reply(True, f"{name} = {stored}")
             case "/get":
                 return get_text(engine, rest)
+            case "/asks":
+                include_closed = rest.lower() == "all"
+                return Reply(
+                    True,
+                    messages.human_asks(engine.asks(include_closed), include_closed),
+                )
+            case "/done":
+                return done_text(engine, rest)
+            case "/reopen":
+                if not rest:
+                    return Reply(False, "Usage: /reopen <id>. /asks all lists them.")
+                changed = engine.reopen_ask(rest)
+                return Reply(
+                    True, f"Reopened {rest}." if changed else f"{rest} is already open."
+                )
             case "/end":
                 engine.end()
                 return Reply(True, "Session ended.")
@@ -138,6 +158,33 @@ def handle_line(engine: Engine, line: str) -> Reply:
                 return Reply(False, f"Unknown command {command}. {COMMAND_HELP}")
     except Refusal as exc:
         return Reply(False, str(exc))
+
+
+def done_text(engine: Engine, rest: str) -> Reply:
+    """Strikes each named ask and says what happened to each.
+
+    Every name is checked before any is struck, so a typo strikes none of them.
+
+    Args:
+        engine: The session whose asks to strike.
+        rest: The names as typed, separated by spaces or commas.
+
+    Raises:
+        Refusal: A name matches no ask.
+    """
+    names = rest.replace(",", " ").split()
+    if not names:
+        return Reply(False, "Usage: /done <id> [id ...]. /asks lists them.")
+    known = {a.id for a in engine.asks(include_closed=True)}
+    canonical = [normalize_id(n) for n in names]
+    for name, ask_id in zip(names, canonical, strict=True):
+        if ask_id not in known:
+            raise Refusal(messages.refuse_unknown_ask(name))
+    parts = []
+    for ask_id in dict.fromkeys(canonical):
+        struck = engine.close_ask(ask_id)
+        parts.append(f"Struck {ask_id}." if struck else f"{ask_id} was already struck.")
+    return Reply(True, " ".join(parts))
 
 
 def who_text(engine: Engine) -> str:

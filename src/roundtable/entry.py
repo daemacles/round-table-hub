@@ -42,6 +42,10 @@ class Entry:
             Its `type` key names the event, for example `join` or `set`.
         mentions: For speech and passes, each `@` handle in the text that named a participant
             when the entry was made, as `{"token", "name"}` mappings; empty otherwise.
+        asks: For speech and passes, the texts of requests to the human that the post opens,
+            in order; the hub numbers them as it records them. Empty otherwise.
+        closes: For speech and passes, the names of open requests to the human that the post
+            strikes. Empty otherwise.
     """
 
     seq: int
@@ -53,6 +57,8 @@ class Entry:
     done: bool = False
     event: dict[str, Any] | None = None
     mentions: tuple[dict[str, str], ...] = ()
+    asks: tuple[str, ...] = ()
+    closes: tuple[str, ...] = ()
 
     def to_json(self) -> dict[str, Any]:
         """Returns the entry as a JSON-ready mapping in the transcript file's format."""
@@ -69,6 +75,10 @@ class Entry:
             out["event"] = self.event
         if self.mentions:
             out["mentions"] = list(self.mentions)
+        if self.asks:
+            out["asks"] = list(self.asks)
+        if self.closes:
+            out["closes"] = list(self.closes)
         return out
 
     @classmethod
@@ -92,6 +102,8 @@ class Entry:
             done=bool(data["done"]),
             event=data.get("event"),
             mentions=tuple(data.get("mentions", ())),
+            asks=tuple(data.get("asks", ())),
+            closes=tuple(data.get("closes", ())),
         )
 
 

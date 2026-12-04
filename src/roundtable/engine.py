@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from roundtable import asks as asks_mod
 from roundtable import mentions, messages
 from roundtable.entry import HUB, Entry, Kind, format_ts
 from roundtable.limits import LimitError, Limits
@@ -132,6 +133,7 @@ class Status:
         last_seq: Sequence number of the newest entry.
         queued: Human messages waiting for the next turn boundary.
         limits: Every limit's current value.
+        asks: The human's open requests, oldest first, as JSON-ready mappings.
     """
 
     state: State
@@ -145,6 +147,7 @@ class Status:
     last_seq: int
     queued: int
     limits: dict[str, Any]
+    asks: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -220,6 +223,8 @@ class Engine:
         self._resume_to: str | None = None
         self._tally = _RoundTally()
         self._human_queue: list[str] = []
+        # Requests to the human, derived from every entry recorded or replayed.
+        self._asks = asks_mod.AskBook()
         # Incremented on every change, so the server can tell waiters something happened.
         self.version = 0
         if not _restoring:
@@ -348,7 +353,13 @@ class Engine:
         return new
 
     def post(
-        self, key: str, text: str, kind: str = "message", done: bool = False
+        self,
+        key: str,
+        text: str,
+        kind: str = "message",
+        done: bool = False,
+        asks: list[str] | None = None,
+        closes: list[str] | None = None,
     ) -> int:
         """Records the token holder's one contribution for this turn and passes the token on.
 
@@ -357,6 +368,10 @@ class Engine:
             text: The contribution. May be empty only for a pass.
             kind: `message` for speech, or `pass` when the agent has nothing to add.
             done: The agent's vote that the session goal is met.
+            asks: Requests for the human to act on, each opened as a numbered ask that
+                stays listed until struck. `None` or empty opens none.
+            closes: Names of asks the human has dealt with, such as `A3`, to strike. Asks
+                already struck are left out of the record. `None` or empty strikes none.
 
         Returns:
             The sequence number the post was stored under.
@@ -368,7 +383,8 @@ class Engine:
 
         Raises:
             Refusal: The key is unknown, the caller does not hold the token, the kind is
-                unknown, the text is empty for a message, or the text exceeds the size limit.
+                unknown, the text is empty for a message, the text exceeds the size limit,
+                an ask is empty, too long or one too many, or a name to strike is unknown.
                 A second post in one turn is refused as not holding the token, because the
                 first post already passed it on. Nothing is recorded.
         """
@@ -387,7 +403,10 @@ class Engine:
             raise Refusal(
                 messages.refuse_too_long(len(text), self.limits.max_message_chars)
             )
-        entry = self._append(seat.name, Kind(kind), text, done=done)
+        new_asks, to_close = self._check_ask_changes(asks or [], closes or [])
+        entry = self._append(
+            seat.name, Kind(kind), text, done=done, asks=new_asks, closes=to_close
+        )
         self._log(messages.log_post(entry))
         seat.timeouts = 0
         self._tally.took_turn.add(seat.name)
@@ -717,6 +736,7 @@ class Engine:
             last_seq=self._last_seq(),
             queued=len(self._human_queue),
             limits=self.limits.as_dict(),
+            asks=[a.to_json() for a in self._asks.listing()],
         )
 
     def turn_context(self, key: str) -> dict[str, Any]:
@@ -771,6 +791,7 @@ class Engine:
         engine._entries = list(entries)
         ended = False
         for entry in entries:
+            engine._asks.apply(entry)
             engine._round = max(engine._round, entry.round)
             ev = entry.event or {}
             kind = ev.get("type")
@@ -855,6 +876,99 @@ class Engine:
         engine._pause_reason = messages.reason_reopened()
         engine._system(messages.ev_reopened(), {"type": "reopen"})
         return engine
+
+    # ----- Requests to the human ------------------------------------------------------------
+
+    def asks(self, include_closed: bool = False) -> list[asks_mod.Ask]:
+        """Returns the requests agents have made of the human, in the order they were opened.
+
+        Args:
+            include_closed: Also return the ones already struck.
+        """
+        return self._asks.listing(include_closed)
+
+    def close_ask(self, raw_id: str) -> bool:
+        """Strikes a request the human has dealt with.
+
+        Args:
+            raw_id: The ask's name as typed, such as `A3`, `a3` or `3`.
+
+        Returns:
+            True if it was open and is now struck; false if it was already struck, in which
+            case nothing is recorded, so a repeated click or command changes nothing.
+
+        Raises:
+            Refusal: No ask has this name.
+        """
+        ask = self._find_ask(raw_id)
+        if not ask.is_open:
+            return False
+        self._system(
+            messages.ev_ask_closed(ask.id, ask.text),
+            {"type": asks_mod.EV_CLOSED, "id": ask.id, "by": HUMAN},
+        )
+        return True
+
+    def reopen_ask(self, raw_id: str) -> bool:
+        """Puts a struck request back on the human's open list, for a mistaken close.
+
+        Args:
+            raw_id: The ask's name as typed, such as `A3`, `a3` or `3`.
+
+        Returns:
+            True if it was struck and is now open again; false if it was already open, in
+            which case nothing is recorded.
+
+        Raises:
+            Refusal: No ask has this name.
+        """
+        ask = self._find_ask(raw_id)
+        if ask.is_open:
+            return False
+        self._system(
+            messages.ev_ask_reopened(ask.id, ask.text),
+            {"type": asks_mod.EV_REOPENED, "id": ask.id},
+        )
+        return True
+
+    def _find_ask(self, raw_id: str) -> asks_mod.Ask:
+        """Looks up an ask by its typed name.
+
+        Raises:
+            Refusal: The name is malformed or no ask has it.
+        """
+        ask_id = asks_mod.normalize_id(raw_id)
+        ask = self._asks.get(ask_id) if ask_id else None
+        if ask is None:
+            raise Refusal(messages.refuse_unknown_ask(raw_id))
+        return ask
+
+    def _check_ask_changes(
+        self, asks: list[str], closes: list[str]
+    ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """Validates the asks a post opens and strikes, before anything is recorded.
+
+        Returns:
+            The trimmed texts to open, and the canonical names of the open asks to strike,
+            without duplicates. Names already struck are dropped, so the record holds only
+            real changes.
+
+        Raises:
+            Refusal: An ask is empty or too long, there are too many, or a name to strike is
+                malformed or unknown.
+        """
+        texts = tuple(a.strip() for a in asks)
+        if len(texts) > asks_mod.MAX_PER_POST:
+            raise Refusal(messages.refuse_too_many_asks(asks_mod.MAX_PER_POST))
+        for text in texts:
+            if not text or len(text) > asks_mod.MAX_TEXT_CHARS:
+                raise Refusal(messages.refuse_bad_ask(asks_mod.MAX_TEXT_CHARS))
+        to_close: list[str] = []
+        for raw in closes:
+            ask = self._find_ask(raw)
+            if ask.is_open and ask.id not in to_close:
+                to_close.append(ask.id)
+        return texts, tuple(to_close)
 
     # ----- Internals -------------------------------------------------------------------------
 
@@ -987,6 +1101,8 @@ class Engine:
         *,
         done: bool = False,
         event: dict[str, Any] | None = None,
+        asks: tuple[str, ...] = (),
+        closes: tuple[str, ...] = (),
     ) -> Entry:
         """Creates the next entry, hands it to the sink, then adds it to memory.
 
@@ -1008,9 +1124,12 @@ class Engine:
             done=done,
             event=event,
             mentions=tuple(found),
+            asks=asks,
+            closes=closes,
         )
         self._sink(entry)
         self._entries.append(entry)
+        self._asks.apply(entry)
         self._touch()
         return entry
 
