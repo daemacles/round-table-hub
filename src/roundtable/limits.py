@@ -26,6 +26,10 @@ class Limits:
         max_rounds: Round cap. The session ends after this many complete rounds. Zero means
             no cap: the session runs until the human ends it.
         turn_timeout_s: Seconds a token holder has to post before the hub moves the token on.
+        lease_s: Seconds a heads-down agent is skipped in the rotation after its claim or its
+            latest heartbeat.
+        lease_max_s: Longest a heads-down lease may be renewed, in seconds from its start,
+            before the agent must post again.
         max_message_chars: Longest agent post accepted, in characters.
         checkpoint_rounds: Pause for the human after every this many rounds. Zero turns
             checkpoints off.
@@ -41,6 +45,8 @@ class Limits:
 
     max_rounds: int = 20
     turn_timeout_s: int = 600
+    lease_s: int = 1200
+    lease_max_s: int = 7200
     max_message_chars: int = 8000
     checkpoint_rounds: int = 0
     timeout_pause_after: int = 2
@@ -103,6 +109,12 @@ class LimitInfo:
 LIMIT_INFO: dict[str, LimitInfo] = {
     "max_rounds": LimitInfo(True, 0, "Round cap; 0 means no cap"),
     "turn_timeout_s": LimitInfo(True, 1, "Seconds a token holder has to post"),
+    "lease_s": LimitInfo(
+        True, 1, "Seconds a heads-down agent is skipped per heartbeat"
+    ),
+    "lease_max_s": LimitInfo(
+        True, 1, "Longest a heads-down lease may be renewed, in seconds"
+    ),
     "max_message_chars": LimitInfo(
         True, 1, "Longest agent post accepted, in characters"
     ),

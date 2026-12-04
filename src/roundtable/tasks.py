@@ -1,0 +1,414 @@
+"""Units of work the agents split a goal into, with who may work on what and in which order.
+
+Jim asked for parallel work streams that do not conflict, with a dependency graph deciding who
+may work on what when work overlaps (transcript of 2026-12-03, entry 235); the design was agreed
+in entries 238 to 243. Each task names the files it will change and the tasks that must be
+merged before it can start. The hub refuses a claim that would put two agents in the same files
+at once, so collisions are caught before work begins rather than at merge time.
+
+Like the asks list, the ledger keeps no file of its own: it is derived from transcript entries,
+and the engine feeds every entry it records or replays through `TaskBook.apply`. A task can only
+name tasks that already exist as its needs, so the graph cannot contain a cycle.
+"""
+
+from dataclasses import dataclass
+from typing import Any
+
+from roundtable.entry import Entry
+
+# Task states, in the order a task normally passes through them.
+OPEN = "open"
+CLAIMED = "claimed"
+PUSHED = "pushed"
+MERGED = "merged"
+CANCELLED = "cancelled"
+# States in which a task's files are being changed on some branch.
+ACTIVE = (CLAIMED, PUSHED)
+# States an update may set directly; claiming and releasing have their own fields.
+SETTABLE = (PUSHED, MERGED, CANCELLED)
+
+# Most tasks one post may open, and the most paths one task may own.
+MAX_PER_POST = 10
+MAX_PATHS = 40
+MAX_TITLE_CHARS = 300
+
+
+class TaskError(ValueError):
+    """A task change that breaks a ledger rule; the message says which, for the agent."""
+
+
+@dataclass
+class Task:
+    """One unit of work and its progress.
+
+    Attributes:
+        id: The hub-assigned name, `T` followed by a number counting up from 1 for the whole
+            session; never reused.
+        title: What the work is.
+        owns: Repository paths the work will change. An entry ending in `/` is a folder and
+            covers everything beneath it; any other entry is one file.
+        needs: Tasks that must be merged before this one can be claimed.
+        by: The participant that opened it.
+        seq: The transcript entry that opened it.
+        status: One of the module's state names.
+        claimed_by: The agent doing the work, or `None` while open or after release.
+        branch: The branch the work is pushed to, once known; otherwise `None`.
+        updated_seq: The transcript entry that last changed it.
+    """
+
+    id: str
+    title: str
+    owns: tuple[str, ...]
+    needs: tuple[str, ...]
+    by: str
+    seq: int
+    status: str = OPEN
+    claimed_by: str | None = None
+    branch: str | None = None
+    updated_seq: int = 0
+
+    def to_json(self) -> dict[str, Any]:
+        """Returns the task as a JSON-ready mapping for clients and the snapshot file."""
+        return {
+            "id": self.id,
+            "title": self.title,
+            "owns": list(self.owns),
+            "needs": list(self.needs),
+            "by": self.by,
+            "seq": self.seq,
+            "status": self.status,
+            "claimed_by": self.claimed_by,
+            "branch": self.branch,
+            "updated_seq": self.updated_seq,
+        }
+
+
+def normalize_path(raw: str) -> str:
+    """Puts an owned path into the canonical form the overlap check compares.
+
+    Strips surrounding space and a leading `./`, and collapses doubled slashes. A trailing `/`
+    is kept, since it marks a folder.
+
+    Raises:
+        TaskError: The path is empty, absolute, or climbs out of the repository with `..`.
+    """
+    path = raw.strip()
+    while path.startswith("./"):
+        path = path[2:]
+    while "//" in path:
+        path = path.replace("//", "/")
+    if not path or path == "/" or path.startswith("/"):
+        raise TaskError(f"'{raw}' is not a repository-relative path.")
+    if ".." in path.split("/"):
+        raise TaskError(f"'{raw}' leaves the repository.")
+    return path
+
+
+def paths_overlap(a: str, b: str) -> bool:
+    """True when two canonical owned paths can name the same file."""
+    if a == b:
+        return True
+    return (a.endswith("/") and b.startswith(a)) or (
+        b.endswith("/") and a.startswith(b)
+    )
+
+
+def normalize_id(raw: str) -> str | None:
+    """Turns a task name as typed into its canonical form.
+
+    Accepts `T3`, `t3` or `3`. Returns `None` for anything else.
+    """
+    text = str(raw).strip().upper().removeprefix("T")
+    return f"T{int(text)}" if text.isdigit() else None
+
+
+class TaskBook:
+    """Every task in the session, rebuilt from the transcript entries applied to it.
+
+    Holds no state that is not derived from those entries, so applying the same entries in the
+    same order always produces the same book. `check` validates a post's task changes against
+    the book before the post is recorded; `apply` then trusts what was recorded. Not
+    thread-safe; the engine owns it and calls it under the engine's own serialization.
+    """
+
+    def __init__(self) -> None:
+        """Creates an empty book; apply the session's entries to fill it."""
+        self._tasks: dict[str, Task] = {}
+        self._count = 0
+        # Incremented on every change, so the server knows when to rewrite the snapshot.
+        self.version = 0
+
+    # ----- Reading ---------------------------------------------------------------------------
+
+    def get(self, task_id: str) -> Task | None:
+        """Returns the task with this canonical name, or `None` if there is none."""
+        return self._tasks.get(task_id)
+
+    def listing(self, include_finished: bool = False) -> list[Task]:
+        """Returns tasks in the order opened; merged and cancelled ones only when asked."""
+        return [
+            t
+            for t in self._tasks.values()
+            if include_finished or t.status not in (MERGED, CANCELLED)
+        ]
+
+    def runnable(self, task: Task) -> bool:
+        """True when every task this one needs has been merged."""
+        return all(self._tasks[n].status == MERGED for n in task.needs)
+
+    def claimed_by(self, agent: str) -> list[Task]:
+        """Returns the tasks an agent has claimed and not yet pushed."""
+        return [
+            t
+            for t in self._tasks.values()
+            if t.claimed_by == agent and t.status == CLAIMED
+        ]
+
+    # ----- Validating ------------------------------------------------------------------------
+
+    def check(
+        self, actor: str, new: list[dict[str, Any]], updates: list[dict[str, Any]]
+    ) -> tuple[tuple[dict[str, Any], ...], tuple[dict[str, Any], ...]]:
+        """Validates the tasks a post opens and the changes it makes, before it is recorded.
+
+        Updates may name tasks the same post opens, by the names those tasks will receive.
+        Nothing in the book changes; the returned values are what to record.
+
+        Args:
+            actor: The agent making the post.
+            new: Tasks to open, each with `title`, and optionally `owns` and `needs` lists.
+            updates: Changes, each with `id` and any of `claim`, `release` and `heads_down`
+                as true or false, `status` as one of the settable states, and `branch`.
+
+        Returns:
+            The tasks to open and the updates to apply, normalized, with updates that would
+            change nothing left out.
+
+        Raises:
+            TaskError: Any task or update breaks a rule; the message names it.
+        """
+        if len(new) > MAX_PER_POST:
+            raise TaskError(f"A post may open at most {MAX_PER_POST} tasks.")
+        # Work on a scratch copy, so later updates in the same post see earlier ones.
+        scratch = TaskBook()
+        scratch._count = self._count
+        scratch._tasks = {k: _copy(v) for k, v in self._tasks.items()}
+        opened = []
+        for raw in new:
+            spec = _task_spec(raw, scratch)
+            opened.append(spec)
+            scratch._open(spec, actor, seq=0)
+        applied = []
+        for raw in updates:
+            update = _update_spec(raw)
+            if scratch._update(update, actor, seq=0, dry_run=True):
+                applied.append(update)
+                scratch._update(update, actor, seq=0)
+        return tuple(opened), tuple(applied)
+
+    # ----- Applying --------------------------------------------------------------------------
+
+    def apply(self, entry: Entry) -> None:
+        """Updates the book from one transcript entry; entries that touch no task are ignored.
+
+        Must be called for every entry, in sequence order, both as entries are recorded and
+        when a transcript is replayed, so that task numbers come out the same both times.
+        """
+        for spec in entry.tasks:
+            self._open(spec, entry.speaker, entry.seq)
+        for update in entry.task_updates:
+            # Recorded updates were checked when made; one a later rule would now refuse is
+            # still applied, so a replay reproduces what happened.
+            try:
+                self._update(update, entry.speaker, entry.seq, trusted=True)
+            except TaskError:
+                continue
+        if entry.tasks or entry.task_updates:
+            self.version += 1
+
+    def _open(self, spec: dict[str, Any], by: str, seq: int) -> None:
+        """Adds a task from a validated spec."""
+        self._count += 1
+        task_id = f"T{self._count}"
+        self._tasks[task_id] = Task(
+            task_id,
+            spec["title"],
+            tuple(spec.get("owns", ())),
+            tuple(spec.get("needs", ())),
+            by,
+            seq,
+            updated_seq=seq,
+        )
+
+    def _update(
+        self,
+        update: dict[str, Any],
+        actor: str,
+        seq: int,
+        *,
+        dry_run: bool = False,
+        trusted: bool = False,
+    ) -> bool:
+        """Applies one update, or with `dry_run` only reports whether it would change anything.
+
+        Args:
+            update: A normalized update.
+            actor: Who made it.
+            seq: The entry it was recorded in.
+            dry_run: Check and report without changing anything.
+            trusted: Skip the overlap and permission rules, for replaying the record.
+
+        Returns:
+            Whether the update changes the task.
+
+        Raises:
+            TaskError: The update breaks a rule.
+        """
+        task = self._tasks.get(update["id"])
+        if task is None:
+            raise TaskError(f"There is no task named {update['id']}.")
+        changed = False
+        target = _copy(task)
+        if update.get("release"):
+            if task.status == CLAIMED and (trusted or task.claimed_by == actor):
+                target.status, target.claimed_by = OPEN, None
+                changed = True
+            elif not trusted and task.status == CLAIMED:
+                raise TaskError(f"{task.id} is claimed by {task.claimed_by}, not you.")
+        if update.get("claim"):
+            if task.status == CLAIMED and task.claimed_by == actor:
+                pass
+            elif not trusted:
+                self._check_claim(task, actor)
+                target.status, target.claimed_by = CLAIMED, actor
+                changed = True
+            else:
+                target.status, target.claimed_by = CLAIMED, actor
+                changed = True
+        status = update.get("status")
+        if status and status != target.status:
+            if not trusted:
+                self._check_status(target, status, actor)
+            target.status = status
+            changed = True
+        branch = update.get("branch")
+        if branch and branch != target.branch:
+            target.branch = branch
+            changed = True
+        if changed and not dry_run:
+            target.updated_seq = seq
+            self._tasks[task.id] = target
+        return changed
+
+    def _check_claim(self, task: Task, actor: str) -> None:
+        """Refuses a claim that is not allowed now.
+
+        Raises:
+            TaskError: The task is not open, a task it needs is not merged, or its paths
+                overlap a claimed or pushed task.
+        """
+        if task.status != OPEN:
+            holder = f" by {task.claimed_by}" if task.claimed_by else ""
+            raise TaskError(
+                f"{task.id} is {task.status}{holder}, so it cannot be claimed."
+            )
+        waiting = [n for n in task.needs if self._tasks[n].status != MERGED]
+        if waiting:
+            raise TaskError(
+                f"{task.id} needs {', '.join(waiting)} merged first, so it cannot be claimed yet."
+            )
+        for other in self._tasks.values():
+            if other.id == task.id or other.status not in ACTIVE:
+                continue
+            for mine in task.owns:
+                for theirs in other.owns:
+                    if paths_overlap(mine, theirs):
+                        raise TaskError(
+                            f"{task.id} would change {mine}, which overlaps {theirs} in "
+                            f"{other.id}, {other.status} by {other.claimed_by}. Wait for "
+                            f"{other.id} to be merged, or open a task that needs it."
+                        )
+
+    def _check_status(self, task: Task, status: str, actor: str) -> None:
+        """Refuses a status change that is not allowed.
+
+        Pushing is for the claimant; merging needs the work to have been claimed or pushed;
+        cancelling is for whoever opened or claimed the task. Merged and cancelled tasks are
+        final.
+
+        Raises:
+            TaskError: The change is not allowed.
+        """
+        if task.status in (MERGED, CANCELLED):
+            raise TaskError(f"{task.id} is already {task.status}.")
+        if status == PUSHED and task.claimed_by != actor:
+            raise TaskError(
+                f"Only the agent that claimed {task.id} can mark it pushed."
+            )
+        if status == MERGED and task.status not in ACTIVE:
+            raise TaskError(f"{task.id} has not been claimed, so it cannot be merged.")
+        if status == CANCELLED and actor not in (task.by, task.claimed_by):
+            raise TaskError(f"Only whoever opened or claimed {task.id} can cancel it.")
+
+
+def _copy(task: Task) -> Task:
+    """Returns an independent copy of a task."""
+    return Task(**{k: getattr(task, k) for k in Task.__dataclass_fields__})
+
+
+def _task_spec(raw: Any, book: TaskBook) -> dict[str, Any]:
+    """Validates one task to open and returns it normalized.
+
+    Raises:
+        TaskError: The title is missing or too long, a path is invalid or there are too
+            many, or a needed task does not exist.
+    """
+    if not isinstance(raw, dict):
+        raise TaskError("Each task must be an object with a title, owns and needs.")
+    title = str(raw.get("title", "")).strip()
+    if not title or len(title) > MAX_TITLE_CHARS:
+        raise TaskError(
+            f"Each task needs a title of 1 to {MAX_TITLE_CHARS} characters."
+        )
+    owns = list(dict.fromkeys(normalize_path(str(p)) for p in raw.get("owns") or []))
+    if len(owns) > MAX_PATHS:
+        raise TaskError(f"A task may own at most {MAX_PATHS} paths.")
+    needs = []
+    for name in raw.get("needs") or []:
+        task_id = normalize_id(name)
+        if task_id is None or book.get(task_id) is None:
+            raise TaskError(
+                f"A task can only need tasks that exist; there is no {name}."
+            )
+        if task_id not in needs:
+            needs.append(task_id)
+    return {"title": title, "owns": owns, "needs": needs}
+
+
+def _update_spec(raw: Any) -> dict[str, Any]:
+    """Validates the shape of one update and returns it normalized.
+
+    Raises:
+        TaskError: The update is not an object, names no valid task, or sets an unknown
+            status.
+    """
+    if not isinstance(raw, dict):
+        raise TaskError("Each task update must be an object with an id.")
+    task_id = normalize_id(raw.get("id", ""))
+    if task_id is None:
+        raise TaskError(f"'{raw.get('id')}' is not a task name like T3.")
+    out: dict[str, Any] = {"id": task_id}
+    for flag in ("claim", "release", "heads_down"):
+        if raw.get(flag):
+            out[flag] = True
+    status = raw.get("status")
+    if status:
+        if status not in SETTABLE:
+            raise TaskError(
+                f"Status must be one of {', '.join(SETTABLE)}; claim and release have their own fields."
+            )
+        out["status"] = status
+    branch = str(raw.get("branch") or "").strip()
+    if branch:
+        out["branch"] = branch
+    return out

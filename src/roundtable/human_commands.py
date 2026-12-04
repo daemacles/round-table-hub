@@ -58,6 +58,9 @@ COMMANDS: tuple[Command, ...] = (
     Command("/asks", "/asks [all]", "List what agents have asked you to do"),
     Command("/done", "/done <id> [id ...]", "Strike asks you have dealt with"),
     Command("/reopen", "/reopen <id>", "Put a struck ask back on the list"),
+    Command(
+        "/tasks", "/tasks [all]", "List the agents' units of work and who holds them"
+    ),
     Command("/end", "/end", "End the session for good"),
     Command(
         "/restart",
@@ -134,6 +137,10 @@ def handle_line(engine: Engine, line: str) -> Reply:
                     True,
                     messages.human_asks(engine.asks(include_closed), include_closed),
                 )
+            case "/tasks":
+                include_finished = rest.lower() == "all"
+                listed = [engine.task_json(t) for t in engine.tasks(include_finished)]
+                return Reply(True, messages.human_tasks(listed, include_finished))
             case "/done":
                 return done_text(engine, rest)
             case "/reopen":

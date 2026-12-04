@@ -264,7 +264,7 @@ RULES = (
     "the new entries, do any work you need, then call post exactly once, with kind 'pass' if "
     "you have nothing to add and done=true if you believe the goal is met. Write only your own "
     "contribution, never other participants' lines. After posting, call wait_for_turn again. "
-    "Stop when a result says the session has ended."
+    "Keep calling it while paused. Stop only when its first line reads 'status: ended'."
 )
 
 
@@ -307,6 +307,74 @@ def next_ended() -> str:
 def next_after_post(seq: int) -> str:
     """Returns the next step after an accepted post."""
     return f"Posted as entry {seq}. Your turn is over. Call wait_for_turn now."
+
+
+def ev_lease_expired(name: str, task_id: str) -> str:
+    """Returns the event text for a heads-down lease lapsing without a heartbeat."""
+    return (
+        f"{name}'s heads-down lease on {task_id} lapsed without a heartbeat; {name} takes "
+        "turns again."
+    )
+
+
+def ev_heads_down(name: str, task_id: str, until: str) -> str:
+    """Returns the event text for an agent going heads down on a task."""
+    return (
+        f"{name} is heads down on {task_id} and is passed over in the rotation until {until}, "
+        "or longer if it renews."
+    )
+
+
+def ev_back_from_heads_down(name: str, task_id: str) -> str:
+    """Returns the event text for an agent ending its heads-down spell."""
+    return f"{name} finished heads-down work on {task_id} and takes turns again."
+
+
+def reason_all_heads_down() -> str:
+    """Returns the pause reason when every seat taking turns is heads down."""
+    return "every agent is heads down; the session resumes when one finishes"
+
+
+def refuse_all_heads_down() -> str:
+    """Returns the refusal for resuming while every seat is heads down."""
+    return (
+        "Every agent is heads down, so there is no one to give the token to. The session "
+        "resumes when one finishes."
+    )
+
+
+def refuse_not_claimed(raw_id: str) -> str:
+    """Returns the refusal for heads-down work on a task the agent has not claimed."""
+    return (
+        f"You have not claimed {raw_id}, or it is no longer claimed. Claim it in a post with "
+        "task_updates=[{'id': ..., 'claim': true}] first."
+    )
+
+
+def refuse_lease_cap() -> str:
+    """Returns the refusal for renewing a heads-down lease past its cap."""
+    return (
+        "This heads-down lease has reached its renewal cap. Post on your next turn, then go "
+        "heads down again if the work is not finished."
+    )
+
+
+def heartbeat_ok(task_id: str, until: str) -> str:
+    """Returns the reply to a heartbeat that started or renewed a lease."""
+    return (
+        f"Heads down on {task_id} until {until}. Call heartbeat again before then to renew, "
+        "or with finished=true when done; keep calling wait_for_turn when you are not working."
+    )
+
+
+def heartbeat_finished() -> str:
+    """Returns the reply to a heartbeat that ended a lease."""
+    return "You are back in the rotation. Call wait_for_turn now."
+
+
+def heartbeat_not_heads_down() -> str:
+    """Returns the reply to finishing a heads-down spell that was not running."""
+    return "You were not heads down. Call wait_for_turn now."
 
 
 def ev_ask_closed(ask_id: str, text: str) -> str:
@@ -383,6 +451,13 @@ def render_entry(entry: Entry) -> str:
     changes = "".join(f"\n[asks the human: {text}]" for text in entry.asks)
     if entry.closes:
         changes += f"\n[strikes: {', '.join(entry.closes)}]"
+    for spec in entry.tasks:
+        needs = f"; needs {', '.join(spec['needs'])}" if spec.get("needs") else ""
+        changes += f"\n[opens task: {spec['title']} (owns {', '.join(spec.get('owns') or ['nothing'])}{needs})]"
+    for update in entry.task_updates:
+        parts = [k for k in ("claim", "release") if update.get(k)]
+        parts += [f"{k} {update[k]}" for k in ("status", "branch") if update.get(k)]
+        changes += f"\n[{update['id']}: {', '.join(parts)}]"
     if entry.kind is Kind.PASS:
         body = f" passed{vote}." + (f" {entry.text}" if entry.text else "")
         return f"#{entry.seq} [round {entry.round}] {entry.speaker}{body}{changes}"
@@ -405,6 +480,49 @@ def render_open_asks(asks: list[Any]) -> str:
         "Open asks for the human; strike one with post(closes=[...]) once it is done, and do "
         f"not ask again for one listed here:\n{rows}\n"
     )
+
+
+def render_tasks(tasks: list[dict[str, Any]]) -> str:
+    """Lists the unfinished tasks for the token holder, so it can claim, update or plan.
+
+    Args:
+        tasks: Tasks as the engine's JSON-ready mappings, oldest first.
+
+    Returns:
+        A block ending in a blank line, or empty text when there are none.
+    """
+    if not tasks:
+        return ""
+    rows = "".join(f"  {_task_line(t)}\n" for t in tasks)
+    return f"Tasks not yet merged:\n{rows}\n"
+
+
+def _task_line(task: dict[str, Any]) -> str:
+    """Formats one task as a line: name, state, who, what it owns and waits for."""
+    state = task["status"]
+    if task["claimed_by"]:
+        state += f" by {task['claimed_by']}"
+    if task.get("heads_down_until"):
+        state += f", heads down until {task['heads_down_until']}"
+    if task["status"] == "open":
+        state += ", runnable" if task.get("runnable") else ", blocked"
+    needs = f"; needs {', '.join(task['needs'])}" if task["needs"] else ""
+    owns = ", ".join(task["owns"]) or "nothing"
+    branch = f"; branch {task['branch']}" if task.get("branch") else ""
+    return f"{task['id']} [{state}] {task['title']} (owns {owns}{needs}{branch})"
+
+
+def human_tasks(tasks: list[dict[str, Any]], include_finished: bool) -> str:
+    """Returns the task list for the human, one per line.
+
+    Args:
+        tasks: Tasks as the engine's JSON-ready mappings, oldest first.
+        include_finished: Whether merged and cancelled ones were asked for, which changes the
+            empty message.
+    """
+    if not tasks:
+        return "No tasks." if include_finished else "No unfinished tasks."
+    return "\n".join(_task_line(t) for t in tasks)
 
 
 def human_asks(asks: list[Any], include_closed: bool) -> str:
