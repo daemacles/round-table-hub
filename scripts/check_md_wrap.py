@@ -24,6 +24,10 @@ Two ways to accept a line that is correct as written:
 The default limit is 80 columns: Jim's setting across his projects, whose terminals are sized for
 it (transcript of 2026-12-04, entry 763). `--max` overrides it per run.
 
+The default `--diff` scope skips `.agents/`, `.claude/` and `jim/`: the first two hold tooling
+another project writes, and `jim/` holds notes the merge gate commits for Jim, so his prose must
+not fail a seat's merge (transcript of 2026-12-04, entries 769 and 771).
+
 Usage:
     python3 scripts/check_md_wrap.py --diff BASE [PATH ...]   the lines BASE..worktree adds
     python3 scripts/check_md_wrap.py FILE [FILE ...]          whole files
@@ -57,8 +61,9 @@ _TABLE_ROW = re.compile(r"^ {0,3}\|")
 _MANAGED_BEGIN = "<!-- dexiotites:begin"
 _MANAGED_END = "<!-- dexiotites:end"
 # The default `--diff` scope in git's pathspec syntax: every markdown file, except the agent
-# tooling installed in the project, whose prose is not this project's to set (ruff.toml agrees).
-MARKDOWN_SCOPE = ("*.md", ":(exclude).agents/*", ":(exclude).claude/*")
+# tooling installed in the project, whose prose is not this project's to set (ruff.toml agrees),
+# and except `jim/`, which Jim writes and the merge gate commits on his behalf.
+MARKDOWN_SCOPE = ("*.md", ":(exclude).agents/*", ":(exclude).claude/*", ":(exclude)jim/*")
 
 
 def _span_end(line: str, start: int) -> int:

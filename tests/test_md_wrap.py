@@ -178,19 +178,22 @@ def test_diff_mode_numbers_a_multi_line_hunk_right(tmp_path: Path):
     ]
 
 
-def test_the_default_scope_skips_installed_agent_tooling(tmp_path: Path):
-    """`.agents/` holds tooling another project writes, so the gate does not police its prose."""
+def test_the_default_scope_skips_agent_tooling_and_jims_folder(tmp_path: Path):
+    """`.agents/` holds tooling another project writes; `jim/` holds notes the gate commits for Jim."""
     repo = tmp_path / "repo"
     repo.mkdir()
     git(repo, "init", "-q", ".")
     (repo / "README.md").write_text("seed\n", encoding="utf-8")
     (repo / ".agents").mkdir()
     (repo / ".agents" / "SKILL.md").write_text("seed\n", encoding="utf-8")
-    git(repo, "add", "README.md", ".agents/SKILL.md")
+    (repo / "jim").mkdir()
+    (repo / "jim" / "notes.md").write_text("seed\n", encoding="utf-8")
+    git(repo, "add", "README.md", ".agents/SKILL.md", "jim/notes.md")
     git(repo, "commit", "-qm", "base")
     base = git(repo, "rev-parse", "HEAD").strip()
     (repo / "README.md").write_text("seed\n" + _LONG + "\n", encoding="utf-8")
     (repo / ".agents" / "SKILL.md").write_text("seed\n" + _LONG + "\n", encoding="utf-8")
+    (repo / "jim" / "notes.md").write_text("seed\n" + _LONG + "\n", encoding="utf-8")
 
     added = md_wrap.added_lines(base, md_wrap.MARKDOWN_SCOPE, cwd=repo)
 
