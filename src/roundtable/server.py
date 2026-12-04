@@ -442,9 +442,16 @@ class Hub:
             )
 
     def status_json(self) -> dict[str, Any]:
-        """Returns the session snapshot as JSON-ready data for the human client."""
+        """Returns the session snapshot as JSON-ready data for the human client.
+
+        `session` names the session for the life of its transcript: the time of its first
+        entry, which a restart that reopens the session keeps. The web page keys what it saves
+        in the browser by it (transcript of 2026-12-03, entries 297 to 301).
+        """
         s = self.engine.status()
+        entries = self.engine.entries
         return {
+            "session": entries[0].ts if entries else None,
             "state": str(s.state),
             "round": s.round,
             "holder": s.holder,
