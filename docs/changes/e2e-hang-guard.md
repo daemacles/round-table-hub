@@ -22,16 +22,18 @@ Two independent defects composed into the hang:
 
 ## What changed
 
-- `_start_hub_once` now requires this process's own `listening:` line in its
-  captured stdout before the first `/status` probe counts. The console flushes
-  every line, so the file is current; a foreign responder can no longer pass.
+- `_start_hub_once` now matches `/status`'s `session` id — the first entry's timestamp
+  of the transcript the hub has open — against our own transcript file in our own
+  per-test directory, so only our process can prove the port. The console's
+  `listening:` line cannot: `cli.py` prints it before `hub.serve()` binds, a fact
+  both reviewers verified when reviewing the first attempt at this fix.
 - `test_3`'s driver asserts on any status other than `your_turn`, `ended`, or
   `waiting`, naming the status it got, so a derailed session fails in seconds
   instead of eating a merge gate.
-- New regression test `test_start_hub_refuses_a_foreign_hub_on_the_port`: a
-  stub server answering `/status` on the port must make `start_hub` raise, not
-  return. It fails with "DID NOT RAISE" against the old readiness loop and
-  passes against the new one.
+- New regression test `test_start_hub_refuses_a_foreign_hub_on_the_port`: a stub
+  hub answering `/status` with its own session on the port must make `start_hub`
+  raise, not return. It fails with "DID NOT RAISE" against the old readiness loop
+  and passes against the new one.
 
 ## Not taken
 

@@ -14,21 +14,43 @@ from pathlib import Path
 
 import anyio
 import pytest
-from conftest import Agent, HubProcess, start_hub, stop_hub
+from conftest import Agent, HubProcess, _own_session, start_hub, stop_hub
 
 pytestmark = pytest.mark.anyio
 
 
 class _ForeignHub(http.server.BaseHTTPRequestHandler):
-    """Answers every GET with 200, standing in for a hub this test does not own."""
+    """Answers `/status` as a hub this test does not own, so identity must reject it."""
 
     def do_GET(self) -> None:
         self.send_response(200)
+        self.send_header("content-type", "application/json")
         self.end_headers()
-        self.wfile.write(b"{}")
+        self.wfile.write(b'{"session": "foreign"}')
 
     def log_message(self, *args: object) -> None:
         pass
+
+
+def test_own_session_identifies_the_hub_by_its_transcript(tmp_path: Path) -> None:
+    """`_own_session` answers from the newest transcript, or None until it can.
+
+    The e2e regression above cannot reach the session-mismatch branch on its own —
+    a foreign port claim kills our hub before the readiness loop can be fooled —
+    so the identity reader is pinned directly: the newest file wins because a
+    resumed hub appends to it, and missing, empty or torn files mean 'not yet'.
+    """
+    tdir = tmp_path / "transcripts"
+    tdir.mkdir()
+    assert _own_session(tdir) is None
+    (tdir / "2026-12-04T07-00-00Z.jsonl").write_text('{"seq":1,"ts":"first"}\n')
+    assert _own_session(tdir) == "first"
+    (tdir / "2026-12-04T08-00-00Z.jsonl").write_text('{"seq":1,"ts":"newest"}\n')
+    assert _own_session(tdir) == "newest"
+    (tdir / "2026-12-04T08-00-00Z.jsonl").write_text("")
+    assert _own_session(tdir) is None
+    (tdir / "2026-12-04T08-00-00Z.jsonl").write_text('{"seq":1,"ts":"torn')
+    assert _own_session(tdir) is None
 
 
 def test_start_hub_refuses_a_foreign_hub_on_the_port(tmp_path: Path) -> None:
@@ -36,8 +58,8 @@ def test_start_hub_refuses_a_foreign_hub_on_the_port(tmp_path: Path) -> None:
 
     Two parallel tests that pick the same port in the bind race used to accept whichever
     hub answered: the loser joined the winner's session and hung on the winner's pause.
-    The readiness loop now requires this process's own listening line, so a foreign
-    responder ends in a failure, not a hijacked hub.
+    The readiness loop now matches `/status`'s session id against our own transcript's
+    first entry, so a foreign hub ends in a failure, not a hijacked hub.
     """
     server = http.server.HTTPServer(("127.0.0.1", 0), _ForeignHub)
     threading.Thread(target=server.serve_forever, daemon=True).start()

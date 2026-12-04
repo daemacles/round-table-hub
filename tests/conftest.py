@@ -127,6 +127,26 @@ def start_hub(
     raise RuntimeError(f"no free port could be claimed for the hub: {failure}")
 
 
+def _own_session(tdir: Path) -> str | None:
+    """Returns the session id our hub would report, read from its own transcript file.
+
+    `/status` answers with the timestamp of the transcript's first entry, and the
+    transcript directory is unique per test, so that timestamp identifies our hub:
+    a foreign hub on the same port reports its own session from its own directory.
+    Returns None while the file is missing, empty, or its first line is still being
+    written, which the readiness loop treats as 'not answering yet'.
+    """
+    files = sorted(tdir.glob("*.jsonl"), reverse=True)
+    if not files:
+        return None
+    try:
+        with files[0].open() as file:
+            first = file.readline()
+        return json.loads(first)["ts"] if first else None
+    except (OSError, ValueError, KeyError):
+        return None
+
+
 def _start_hub_once(
     tmp_path: Path, port: int, extra: tuple[str, ...], name: str
 ) -> HubProcess:
@@ -152,6 +172,7 @@ def _start_hub_once(
     )
     hub = HubProcess(proc, port, tdir, out_path, err_path, args)
     deadline = time.monotonic() + 10
+    seen: str | None = None
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise RuntimeError(f"hub exited: {err_path.read_text()}")
@@ -159,18 +180,26 @@ def _start_hub_once(
         # answered `/status`: the loser's agents joined the winner's session, and the loser
         # hung on a pause the winner's seat timeouts caused (a merge gate ate seven minutes
         # on 2026-12-04 with four seats in a two-seat test). Only our own process proves the
-        # port, and it proves it by printing the listening line after a successful bind —
-        # the console flushes every line, so reading the captured stdout is current.
-        if f"listening: agents register http://127.0.0.1:{port}/mcp" not in out_path.read_text():
+        # port, and it proves it through the transcript: `/status` echoes the first entry's
+        # timestamp of the transcript the hub has open, and the transcript directory is
+        # unique per test, so the answer identifies the hub. The console's `listening:`
+        # line cannot prove it: cli.py prints it before `hub.serve()` binds the port.
+        expected = _own_session(tdir)
+        if expected is None:
             time.sleep(0.1)
             continue
         try:
-            httpx.get(f"{hub.base}/status", timeout=1)
-            return hub
-        except httpx.HTTPError:
-            time.sleep(0.1)
+            body = httpx.get(f"{hub.base}/status", timeout=1).json()
+            seen = str(body.get("session"))
+            if seen == str(expected):
+                return hub
+        except (httpx.HTTPError, ValueError):
+            pass
+        time.sleep(0.1)
     proc.kill()
-    raise RuntimeError("hub did not start")
+    raise RuntimeError(
+        f"hub did not start: port {port} answered with session {seen}, never our own {expected}"
+    )
 
 
 def stop_hub(hub: HubProcess, sig: int = signal.SIGINT) -> int:
