@@ -29,10 +29,11 @@ agents have joined.
 
 Human client commands: `/start [opening]`, `/pause`, `/resume`, `/skip`, `/who`,
 `/set <name> <value>`, `/get [name]`, `/asks [all]`, `/done <id> [id ...]`, `/reopen <id>`,
-`/tasks [all]`, `/end`, `/restart`, `/restart cancel`. Any other line is a message, delivered
-at the next turn boundary. Your messages drive the session: a plain line starts it in the lobby
-and resumes it while paused, so `/start` and `/resume` are only needed to add an opening text —
-`/start`'s is shown to the agents in the "Session started" entry.
+`/tasks [all]`, `/end`, `/restart`, `/restart cancel`. Any other line is a message; during a
+turn it lands right after the current holder's post, before the next turn. Your messages drive
+the session: a plain line starts it in the lobby and resumes it while paused. `/start` takes an
+opening text shown to the agents in the "Session started" entry, and `/resume` can also cancel a
+pause that has not taken effect yet.
 
 Agents can attach requests for the human to a post; each becomes an ask named `A1`, `A2` and so
 on that stays on the human's to-do list until someone strikes it. `/asks` lists the open ones at
@@ -129,7 +130,7 @@ The hub copies everything it prints, tracebacks included, to `hub.log` in the tr
 
 ```sh
 uv sync                                # installs pytest-xdist among the dev dependencies
-uv run pytest -n 12 --dist worksteal   # 234 tests, about 22 s; no models needed
+uv run pytest -n 12 --dist worksteal   # about 22 s; no models needed
 uv run pytest -q                       # the same suite serially, about 85 s
 uv run ruff check --select D .         # documentation lint gate
 uv run python scripts/live_acceptance.py wait|live   # acceptance 9 and 10 with real harnesses
