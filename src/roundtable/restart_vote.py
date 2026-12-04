@@ -1,0 +1,115 @@
+"""Agents agreeing among themselves to restart the hub, so merges no longer wait for Jim.
+
+Jim asked for agents to land work on main and restart the hub themselves, race free, with a
+consensus step before a restart, without stopping background work or losing messages
+(transcript of 2026-12-03, entries 360 and 369). The design is in entry 365, with Gemini's
+corrections from entry 366:
+
+- One agent proposes in a post; every other seat taking turns answers accept or object on
+  its next turn. Passing is not consent. One objection, or the human, cancels.
+- Seats that are heads down are not asked, so background work carries on; their leases are
+  carried across the restart.
+- When the last needed accept arrives, the hub restarts at that turn boundary, when no seat
+  holds the token, so no turn being written is lost.
+- The restarted hub resumes by itself once those seats rejoin, or when the grace period in
+  the `restart_grace_s` limit runs out, dropping any seat that has not come back.
+- No proposal is accepted while a merge holds fast-forward.sh's merge lock: merge first,
+  then restart.
+
+This module holds the proposal's state and the merge-lock probe; the engine applies the
+rules, and every step is a transcript entry.
+"""
+
+import fcntl
+import os
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+
+# Post field values: open a proposal, or answer the open one.
+PROPOSE = "propose"
+ACCEPT = "accept"
+OBJECT = "object"
+CHOICES = (PROPOSE, ACCEPT, OBJECT)
+
+# Hub event types recorded for each step.
+EV_PROPOSED = "restart_proposed"
+EV_ACCEPTED = "restart_accepted"
+EV_CANCELLED = "restart_cancelled"
+EV_AGREED = "restart_agreed"
+
+# Names the repository whose merge lock the hub watches, instead of the folder it runs from.
+# The end-to-end tests set it to a scratch folder: they run inside fast-forward.sh's own test
+# step, which holds the real lock (transcript of 2026-12-03, entry 379).
+REPO_ENV = "ROUNDTABLE_REPO"
+
+# Longest the git call that finds the merge lock may take, in seconds.
+GIT_TIMEOUT_S = 10
+
+
+@dataclass
+class Proposal:
+    """An open request to restart the hub.
+
+    Kept in memory only: a hub that stops for any other reason drops it, and the agents
+    propose again after rejoining.
+
+    Attributes:
+        seq: The transcript entry of the proposing post.
+        by: The proposing agent; it does not vote.
+        reason: Why, from the proposing post's text.
+        accepted: Agents that have accepted so far.
+    """
+
+    seq: int
+    by: str
+    reason: str
+    accepted: set[str] = field(default_factory=set)
+
+
+def merge_lock_path(repo: Path) -> Path | None:
+    """Finds the lock file fast-forward.sh holds while it merges in a repository.
+
+    Asks git for the folder every worktree of the repository shares, where the script keeps
+    the lock (transcript of 2026-12-03, entry 373). Returns `None` when the folder is not a
+    git repository or git cannot be run, in which case no merge can be running there.
+    """
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--git-common-dir"],
+            capture_output=True,
+            text=True,
+            timeout=GIT_TIMEOUT_S,
+            check=False,
+        )
+    except OSError, subprocess.TimeoutExpired:
+        return None
+    if done.returncode != 0 or not done.stdout.strip():
+        return None
+    common = Path(done.stdout.strip())
+    return (common if common.is_absolute() else repo / common) / "merge.lock"
+
+
+def merge_running(lock: Path | None) -> bool:
+    """True while some process holds the merge lock.
+
+    Tries to take the lock without waiting and releases it at once. The file existing proves
+    nothing, since it stays on disk after each merge (transcript of 2026-12-03, entry 366).
+    """
+    if lock is None or not lock.exists():
+        return False
+    try:
+        fd = os.open(lock, os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+    else:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return False
+    finally:
+        os.close(fd)

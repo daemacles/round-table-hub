@@ -314,6 +314,99 @@ def ev_merged_from_git(task_ids: list[str]) -> str:
     return f"Marked {', '.join(task_ids)} merged: the merge record or git shows them on main."
 
 
+def ev_restart_proposed(name: str, voters: list[str]) -> str:
+    """Returns the event text for an agent proposing that the hub restart."""
+    who = ", ".join(voters) if voters else "no one; it takes effect at once"
+    return (
+        f"{name} proposes restarting the hub. Waiting for accept or object from: {who}. "
+        "The human can cancel with /restart cancel."
+    )
+
+
+def ev_restart_accepted(name: str, waiting: list[str]) -> str:
+    """Returns the event text for an agent accepting the open restart proposal."""
+    rest = f" Still waiting for: {', '.join(waiting)}." if waiting else ""
+    return f"{name} accepts the restart.{rest}"
+
+
+def ev_restart_cancelled(by: str, why: str) -> str:
+    """Returns the event text for a restart proposal being withdrawn."""
+    return f"Restart cancelled by {by}: {why}"
+
+
+def ev_restart_agreed(waiting_for: list[str]) -> str:
+    """Returns the event text for the hub restarting because the agents agreed."""
+    back = ", ".join(waiting_for) if waiting_for else "no one"
+    return (
+        "Every seat taking turns agreed: the hub is restarting now. It resumes by itself "
+        f"once these seats rejoin: {back}."
+    )
+
+
+def ev_rejoin_grace_over(missing: list[str]) -> str:
+    """Returns the event text for resuming without seats that did not rejoin in time."""
+    return f"Resuming without {', '.join(missing)}, which did not rejoin after the restart."
+
+
+def reason_restart_agreed() -> str:
+    """Returns the pause reason while the hub restarts because the agents agreed."""
+    return "the hub is restarting because the agents agreed"
+
+
+def reason_awaiting_rejoin() -> str:
+    """Returns the pause reason after an agreed restart, until the seats rejoin."""
+    return "the hub restarted because the agents agreed; it resumes once they rejoin"
+
+
+def refuse_restart_open(by: str, seq: int) -> str:
+    """Returns the refusal for proposing a restart while one is already open."""
+    return f"{by} already proposed a restart in #{seq}; answer that one instead. Nothing was posted."
+
+
+def refuse_restarting() -> str:
+    """Returns the refusal for joining between an agreed restart and the hub stopping."""
+    return "The hub is restarting. Wait about a minute, then call join again."
+
+
+def refuse_no_restart_open() -> str:
+    """Returns the refusal for answering a restart proposal when there is none."""
+    return "No restart is proposed, so there is nothing to accept or object to. Nothing was posted."
+
+
+def refuse_restart_own() -> str:
+    """Returns the refusal for the proposer voting on its own proposal."""
+    return "You proposed this restart; the other seats answer it. Nothing was posted."
+
+
+def refuse_restart_merging() -> str:
+    """Returns the refusal for proposing a restart while fast-forward.sh is merging."""
+    return (
+        "A merge is running (fast-forward.sh holds its merge lock). Propose the restart "
+        "after it finishes. Nothing was posted."
+    )
+
+
+def refuse_restart_reason() -> str:
+    """Returns the refusal for a proposal or objection without a reason."""
+    return "Proposing or objecting to a restart needs a message saying why. Nothing was posted."
+
+
+def refuse_bad_restart(value: str) -> str:
+    """Returns the refusal for an unknown restart value."""
+    return (
+        f"restart must be propose, accept or object, not '{value}'. Nothing was posted."
+    )
+
+
+def render_restart_proposal(by: str, seq: int, reason: str) -> str:
+    """Tells a seat that must vote about the open restart proposal, on its turn."""
+    return (
+        f"Restart proposed by {by} in #{seq}: {reason}\n"
+        "Answer in this turn's post with restart='accept', or restart='object' and say why. "
+        "A plain pass does not count as an answer.\n\n"
+    )
+
+
 def ev_lease_expired(name: str, task_id: str) -> str:
     """Returns the event text for a heads-down lease lapsing without a heartbeat."""
     return (
@@ -462,6 +555,8 @@ def render_entry(entry: Entry) -> str:
     for update in entry.task_updates:
         parts = [k for k in ("claim", "release") if update.get(k)]
         parts += [f"{k} {update[k]}" for k in ("status", "branch") if update.get(k)]
+        if update.get("review"):
+            parts.append(f"review {update['review']} at {update['tip']}")
         changes += f"\n[{update['id']}: {', '.join(parts)}]"
     if entry.kind is Kind.PASS:
         body = f" passed{vote}." + (f" {entry.text}" if entry.text else "")

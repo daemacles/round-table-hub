@@ -1,0 +1,308 @@
+"""Agents agreeing to restart the hub: proposing, voting, restarting between turns, resuming.
+
+Jim asked for agents to restart the hub themselves, race free and by consensus, without
+stopping background work or losing messages (transcript of 2026-12-03, entries 360 and 369;
+design in entries 365 and 366). The invariants: every other seat taking turns must accept,
+and a pass is not an answer; one objection or the human cancels; refused votes record
+nothing; no proposal while a merge holds the merge lock; the restart happens at a turn
+boundary with no token held; heads-down seats are not waited for and keep their leases
+across the restart; and the restored session resumes by itself when the agreeing seats
+rejoin, or drops the missing ones when the grace period ends.
+"""
+
+import asyncio
+import fcntl
+import os
+import subprocess
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+from conftest import start_hub, stop_hub
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+from test_engine import events, seated
+
+from roundtable.engine import Engine, Refusal, State
+from roundtable.human_commands import handle_line
+from roundtable.limits import Limits
+from roundtable.restart_vote import REPO_ENV, merge_lock_path, merge_running
+
+
+def three_running() -> tuple[Engine, list, object, list[str]]:
+    """Starts a session with seats a, b and c, a holding the first turn."""
+    engine, stored, clock, keys = seated(3)
+    engine.start("goal")
+    assert engine.status().holder == "a"
+    return engine, stored, clock, keys
+
+
+def test_unanimous_accepts_restart_at_the_turn_boundary() -> None:
+    engine, stored, _clock, (a, b, c) = three_running()
+    engine.post(a, "landed T11", restart="propose")
+    assert engine.restart_proposal()["waiting"] == ["b", "c"]
+    engine.post(b, "", kind="pass", restart="accept")
+    assert not engine.restart_agreed
+    engine.post(c, "fine", restart="accept")
+    assert engine.restart_agreed
+    # A rejoin now would be lost with the old process, so it is refused until the restart.
+    with pytest.raises(Refusal, match="restarting"):
+        engine.join("a", "early")
+    status = engine.status()
+    assert status.state is State.PAUSED and status.holder is None
+    (agreed,) = events(stored, "restart_agreed")
+    assert agreed.event["expect"] == ["a", "b", "c"]
+    assert engine.restart_proposal() is None
+
+
+def test_a_pass_is_not_consent_and_an_objection_cancels() -> None:
+    engine, stored, _clock, (a, b, c) = three_running()
+    engine.post(a, "landed T11", restart="propose")
+    engine.post(b, "", kind="pass")
+    assert engine.restart_proposal()["waiting"] == ["b", "c"]
+    engine.post(c, "T12 is mid-push", restart="object")
+    assert engine.restart_proposal() is None and not engine.restart_agreed
+    assert events(stored, "restart_cancelled")[0].event["by"] == "c"
+
+
+@pytest.mark.parametrize(
+    ("setup", "vote", "text", "match"),
+    [
+        (False, "accept", "x", "No restart is proposed"),
+        (False, "propose", "", "needs a message"),
+        (False, "maybe", "x", "propose, accept or object"),
+        (True, "propose", "again", "already proposed"),
+        (True, "object", "", "needs a message"),
+    ],
+)
+def test_refused_votes_record_nothing(
+    setup: bool, vote: str, text: str, match: str
+) -> None:
+    engine, stored, _clock, (a, b, _c) = three_running()
+    if setup:
+        engine.post(a, "landed", restart="propose")
+    holder = b if setup else a
+    before = len(stored)
+    with pytest.raises(Refusal, match=match):
+        engine.post(holder, text, kind="message" if text else "pass", restart=vote)
+    assert len(stored) == before
+
+
+def test_proposer_cannot_vote_on_its_own_proposal() -> None:
+    engine, stored, _clock, (a, b, c) = three_running()
+    engine.post(a, "landed", restart="propose")
+    engine.post(b, "ok", restart="accept")
+    engine.post(c, "", kind="pass")
+    before = len(stored)
+    with pytest.raises(Refusal, match="You proposed"):
+        engine.post(a, "", kind="pass", restart="accept")
+    assert len(stored) == before
+
+
+def test_no_proposal_while_a_merge_runs() -> None:
+    engine, stored, _clock, (a, _b, _c) = three_running()
+    engine.merge_running = lambda: True
+    before = len(stored)
+    with pytest.raises(Refusal, match="merge is running"):
+        engine.post(a, "landed", restart="propose")
+    assert engine.restart_proposal() is None and len(stored) == before
+
+
+def test_leaving_seat_stops_being_waited_for() -> None:
+    engine, _stored, _clock, (a, b, c) = three_running()
+    engine.post(a, "landed", restart="propose")
+    engine.post(b, "ok", restart="accept")
+    # c leaves while holding the token: its turn ends and nobody is left to answer.
+    engine.leave(c)
+    assert engine.restart_agreed
+
+
+def test_human_cancels_with_restart_cancel() -> None:
+    engine, _stored, _clock, (a, _b, _c) = three_running()
+    engine.post(a, "landed", restart="propose")
+    assert handle_line(engine, "/restart cancel").ok
+    assert engine.restart_proposal() is None
+    assert not handle_line(engine, "/restart cancel").ok
+
+
+def heads_down_agreement() -> tuple[Engine, list, object]:
+    """Agrees a restart among a and b while c works heads down on T1."""
+    engine, stored, clock, (a, b, c) = three_running()
+    engine.post(a, "plan", tasks=[{"title": "work", "owns": ["x"]}])
+    engine.post(b, "", kind="pass")
+    engine.post(
+        c, "on it", task_updates=[{"id": "T1", "claim": True, "heads_down": True}]
+    )
+    assert engine.heads_down_until("c") is not None
+    engine.post(a, "landed", restart="propose")
+    assert engine.restart_proposal()["waiting"] == ["b"]
+    engine.post(b, "ok", restart="accept")
+    assert engine.restart_agreed
+    return engine, stored, clock
+
+
+def test_heads_down_seat_is_not_asked_and_keeps_its_lease() -> None:
+    _engine, stored, clock = heads_down_agreement()
+    (agreed,) = events(stored, "restart_agreed")
+    assert agreed.event["expect"] == ["a", "b"] and "c" in agreed.event["leases"]
+    restored = Engine.restore(list(stored), Limits(), sink=stored.append, clock=clock)
+    assert restored.heads_down_until("c") is not None
+    assert restored.status().state is State.PAUSED
+
+
+def test_restored_session_resumes_when_the_agreeing_seats_rejoin() -> None:
+    _engine, stored, clock = heads_down_agreement()
+    restored = Engine.restore(list(stored), Limits(), sink=stored.append, clock=clock)
+    restored.join("a", "back")
+    assert restored.status().state is State.PAUSED
+    restored.join("b", "back")
+    status = restored.status()
+    assert status.state is State.RUNNING and status.holder in ("a", "b")
+    # Restarting again later is an ordinary restore: it reopens paused and waits for Jim.
+    again = Engine.restore(list(stored), Limits(), sink=stored.append, clock=clock)
+    again.join("a", "back")
+    again.join("b", "back")
+    assert again.status().state is State.PAUSED
+
+
+def test_grace_period_drops_seats_that_did_not_come_back() -> None:
+    _engine, stored, clock = heads_down_agreement()
+    restored = Engine.restore(list(stored), Limits(), sink=stored.append, clock=clock)
+    restored.join("a", "back")
+    assert restored.next_deadline() is not None
+    clock.advance(Limits().restart_grace_s + 1)
+    restored.tick()
+    status = restored.status()
+    assert status.state is State.RUNNING and status.holder == "a"
+    assert [r["name"] for r in status.roster] == ["a", "c"]
+    assert events(stored, "rejoin_grace_over")[0].event["missing"] == ["b"]
+
+
+def test_human_who_resumed_first_is_not_overridden() -> None:
+    _engine, stored, clock = heads_down_agreement()
+    restored = Engine.restore(list(stored), Limits(), sink=stored.append, clock=clock)
+    restored.join("a", "back")
+    restored.resume()
+    restored.pause()
+    before = len(events(stored, "resume"))
+    restored.join("b", "back")
+    # Jim resumed and then asked for a pause; b rejoining must not resume over that.
+    assert restored.status().pause_pending
+    assert len(events(stored, "resume")) == before
+    assert restored.next_deadline() == restored.status().deadline
+
+
+def test_merge_lock_probe_reads_the_lock_not_the_file(tmp_path: Path) -> None:
+    lock = tmp_path / "merge.lock"
+    assert not merge_running(lock)
+    lock.write_text("")
+    # A lock file left behind by a finished merge is not a running merge.
+    assert not merge_running(lock)
+    fd = os.open(lock, os.O_RDWR)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        assert merge_running(lock)
+    finally:
+        os.close(fd)
+    assert not merge_running(lock)
+
+
+def test_agreed_restart_runs_end_to_end_on_a_real_hub(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Two agents agree over MCP; the hub restarts itself in the same process and resumes as
+    # soon as both rejoin, with no human command after the start.
+
+    # This test runs inside fast-forward.sh's test step, which holds the real merge lock.
+    monkeypatch.setenv(REPO_ENV, str(tmp_path))
+    hub = start_hub(tmp_path)
+
+    async def call(name: str, args: dict) -> str:
+        async with (
+            streamable_http_client(f"{hub.base}/mcp") as (r, w),
+            ClientSession(r, w) as s,
+        ):
+            await s.initialize()
+            result = await s.call_tool(name, args)
+            assert not result.is_error, result.content[0].text
+            return result.content[0].text
+
+    def key_of(joined: str) -> str:
+        return joined.split("Your key is ")[1].split()[0]
+
+    def wait_state(state: str) -> dict:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            try:
+                status = httpx.get(f"{hub.base}/status", timeout=2).json()
+                if status["state"] == state:
+                    return status
+            except httpx.HTTPError:
+                pass
+            time.sleep(0.2)
+        raise AssertionError(f"hub never reached {state}")
+
+    try:
+        keys = {
+            n: key_of(asyncio.run(call("join", {"name": n, "description": n})))
+            for n in "ab"
+        }
+        assert hub.human("/start agree")["ok"]
+        holder = wait_state("running")["holder"]
+        other = "b" if holder == "a" else "a"
+        asyncio.run(
+            call("post", {"key": keys[holder], "text": "landed", "restart": "propose"})
+        )
+        turn = asyncio.run(call("wait_for_turn", {"key": keys[other]}))
+        assert "Restart proposed by" in turn
+        asyncio.run(
+            call("post", {"key": keys[other], "text": "ok", "restart": "accept"})
+        )
+        wait_state("paused")
+        # The restarted hub answers again once it is back; both rejoin and it resumes alone.
+        rejoined = set()
+        deadline = time.monotonic() + 30
+        while rejoined != {"a", "b"} and time.monotonic() < deadline:
+            for name in sorted({"a", "b"} - rejoined):
+                try:
+                    asyncio.run(call("join", {"name": name, "description": name}))
+                    rejoined.add(name)
+                except Exception:  # noqa: BLE001 - the hub is still restarting.
+                    time.sleep(0.3)
+        wait_state("running")
+        log = (hub.transcript_dir / "hub.log").read_text()
+        assert "restart agreed by the agents" in log
+        assert "Traceback" not in log, log[-2000:]
+        assert hub.proc.poll() is None
+    finally:
+        stop_hub(hub)
+
+
+def test_every_worktree_finds_the_same_lock(tmp_path: Path) -> None:
+    # fast-forward.sh locks the shared git folder, so a linked worktree must find that lock
+    # and not one of its own (transcript of 2026-12-03, entry 373).
+    repo = tmp_path / "repo"
+
+    def git(*args: str) -> None:
+        subprocess.run(["git", *args], check=True, capture_output=True)
+
+    git("init", "-q", "-b", "main", str(repo))
+    git(
+        "-C",
+        str(repo),
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.invalid",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "a",
+    )
+    git("-C", str(repo), "worktree", "add", "-q", "-b", "side", str(tmp_path / "side"))
+    main_lock = merge_lock_path(repo)
+    assert main_lock is not None
+    assert merge_lock_path(tmp_path / "side").resolve() == main_lock.resolve()
+    assert merge_lock_path(tmp_path / "nothing") is None

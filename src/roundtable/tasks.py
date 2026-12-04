@@ -11,6 +11,7 @@ and the engine feeds every entry it records or replays through `TaskBook.apply`.
 name tasks that already exist as its needs, so the graph cannot contain a cycle.
 """
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -26,6 +27,12 @@ CANCELLED = "cancelled"
 ACTIVE = (CLAIMED, PUSHED)
 # States an update may set directly; claiming and releasing have their own fields.
 SETTABLE = (PUSHED, MERGED, CANCELLED)
+# Review verdicts: the work may land, or it needs changes first.
+APPROVE = "approve"
+CHANGES = "changes"
+VERDICTS = (APPROVE, CHANGES)
+# A branch tip as a reviewer gives it: an abbreviated or full commit name in hex.
+_TIP = re.compile(r"^[0-9a-f]{7,40}$")
 
 # Most tasks one post may open, and the most paths one task may own.
 MAX_PER_POST = 10
@@ -54,6 +61,11 @@ class Task:
         claimed_by: The agent doing the work, or `None` while open or after release.
         branch: The branch the work is pushed to, once known; otherwise `None`.
         updated_seq: The transcript entry that last changed it.
+        reviews: Verdicts from agents other than the claimant, oldest first, each naming the
+            reviewer, the verdict, the branch tip it applies to and the entry that recorded
+            it. A verdict covers only that tip, so a later push needs a fresh review before
+            the merge gate in scripts/task_order.py counts it (transcript of 2026-12-03,
+            entries 368 and 370).
     """
 
     id: str
@@ -66,6 +78,7 @@ class Task:
     claimed_by: str | None = None
     branch: str | None = None
     updated_seq: int = 0
+    reviews: tuple[dict[str, Any], ...] = ()
 
     def to_json(self) -> dict[str, Any]:
         """Returns the task as a JSON-ready mapping for clients and the snapshot file."""
@@ -80,6 +93,7 @@ class Task:
             "claimed_by": self.claimed_by,
             "branch": self.branch,
             "updated_seq": self.updated_seq,
+            "reviews": [dict(r) for r in self.reviews],
         }
 
 
@@ -178,7 +192,8 @@ class TaskBook:
             actor: The agent making the post.
             new: Tasks to open, each with `title`, and optionally `owns` and `needs` lists.
             updates: Changes, each with `id` and any of `claim`, `release` and `heads_down`
-                as true or false, `status` as one of the settable states, and `branch`.
+                as true or false, `status` as one of the settable states, `branch`, and a
+                `review` verdict with the `tip` it was given for.
 
         Returns:
             The tasks to open and the updates to apply, normalized, with updates that would
@@ -297,6 +312,18 @@ class TaskBook:
                 self._check_branch_free(task.id, branch)
             target.branch = branch
             changed = True
+        review = update.get("review")
+        if review:
+            if not trusted:
+                self._check_review(task, actor)
+            record = {"by": actor, "verdict": review, "tip": update["tip"], "seq": seq}
+            # The same verdict on the same tip from the same reviewer is already on record.
+            if not any(
+                (r["by"], r["verdict"], r["tip"]) == (actor, review, update["tip"])
+                for r in target.reviews
+            ):
+                target.reviews = (*target.reviews, record)
+                changed = True
         if changed and not dry_run:
             target.updated_seq = seq
             self._tasks[task.id] = target
@@ -350,6 +377,21 @@ class TaskBook:
                             f"{other.id}, {other.status} by {other.claimed_by}. Wait for "
                             f"{other.id} to be merged, or open a task that needs it."
                         )
+
+    def _check_review(self, task: Task, actor: str) -> None:
+        """Refuses a review of a task that is not in progress, or of one's own work.
+
+        Raises:
+            TaskError: The task is not claimed or pushed, or the reviewer is its claimant.
+        """
+        if task.status not in ACTIVE:
+            raise TaskError(
+                f"{task.id} is {task.status}; only work in progress is reviewed."
+            )
+        if task.claimed_by == actor:
+            raise TaskError(
+                f"{task.id} is your own work; another agent must review it."
+            )
 
     def _check_status(self, task: Task, status: str, actor: str) -> None:
         """Refuses a status change that is not allowed.
@@ -411,8 +453,8 @@ def _update_spec(raw: Any) -> dict[str, Any]:
     """Validates the shape of one update and returns it normalized.
 
     Raises:
-        TaskError: The update is not an object, names no valid task, or sets an unknown
-            status.
+        TaskError: The update is not an object, names no valid task, sets an unknown
+            status, or gives a review without a known verdict and a commit name as its tip.
     """
     if not isinstance(raw, dict):
         raise TaskError("Each task update must be an object with an id.")
@@ -433,4 +475,14 @@ def _update_spec(raw: Any) -> dict[str, Any]:
     branch = str(raw.get("branch") or "").strip()
     if branch:
         out["branch"] = branch
+    review = raw.get("review")
+    if review:
+        if review not in VERDICTS:
+            raise TaskError(f"A review must be one of {', '.join(VERDICTS)}.")
+        tip = str(raw.get("tip") or "").strip().lower()
+        if not _TIP.match(tip):
+            raise TaskError(
+                "A review needs tip: the commit name of the branch tip you reviewed."
+            )
+        out["review"], out["tip"] = review, tip
     return out

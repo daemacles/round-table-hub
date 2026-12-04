@@ -29,6 +29,7 @@ from typing import Any
 
 from roundtable import asks as asks_mod
 from roundtable import mentions, messages
+from roundtable import restart_vote as rv
 from roundtable import tasks as tasks_mod
 from roundtable.entry import HUB, Entry, Kind, format_ts
 from roundtable.limits import LimitError, Limits
@@ -138,6 +139,8 @@ class Status:
         tasks: Units of work not yet merged or cancelled, oldest first, as JSON-ready
             mappings; each also carries `heads_down_until`, when its claimant's heads-down
             lease lapses, as timestamp text or `None`.
+        restart: The open restart proposal, with who made it, in which entry, why, who has
+            accepted and who has still to answer; `None` when there is none.
     """
 
     state: State
@@ -153,6 +156,7 @@ class Status:
     limits: dict[str, Any]
     asks: list[dict[str, Any]] = field(default_factory=list)
     tasks: list[dict[str, Any]] = field(default_factory=list)
+    restart: dict[str, Any] | None = None
 
 
 @dataclass
@@ -255,6 +259,16 @@ class Engine:
         # to take one, while some agent was heads down; that agent finishing resumes the
         # session, since its result is what the others are waiting for.
         self._idle_pause = False
+        # The open proposal to restart the hub, if any; see restart_vote.
+        self._proposal: rv.Proposal | None = None
+        # Set when the seats agreed to restart; the server then stops and re-executes the hub.
+        self.restart_agreed = False
+        # Reports whether fast-forward.sh is merging; the server supplies the real probe.
+        self.merge_running: Callable[[], bool] = lambda: False
+        # After an agreed restart: the seats still to rejoin before the session resumes by
+        # itself, and when it resumes without them, in Unix-epoch seconds.
+        self._awaiting_rejoin: set[str] = set()
+        self._rejoin_deadline: float | None = None
         # Incremented on every change, so the server can tell waiters something happened.
         self.version = 0
         if not _restoring:
@@ -287,14 +301,18 @@ class Engine:
             The new key, the seat number, the roster, the goal and one page of transcript.
 
         Raises:
-            Refusal: The name is reserved or empty, the session has ended, or every seat is
-                taken.
+            Refusal: The name is reserved or empty, the session has ended, every seat is
+                taken, or the hub is about to restart because the agents agreed.
         """
         name = name.strip()
         if not name or name.lower() in (HUMAN, HUB):
             raise Refusal(messages.refuse_bad_name(name))
         if self._state is State.ENDED:
             raise Refusal(messages.refuse_ended())
+        # A join here, after the agreement and before the stop, would be lost with this
+        # process, and the restarted hub would wait for a seat that believes it is back.
+        if self.restart_agreed:
+            raise Refusal(messages.refuse_restarting())
         key = f"{name}-{secrets.token_hex(3)}"
         seat = self._seat_by_name(name)
         rejoined = seat is not None
@@ -304,6 +322,10 @@ class Engine:
             seat.description = description or seat.description
             seat.leaving = False
             self._system(messages.ev_rejoined(name), {"type": "rejoin", "name": name})
+            if name in self._awaiting_rejoin:
+                self._awaiting_rejoin.discard(name)
+                if not self._awaiting_rejoin:
+                    self._finish_rejoin_wait()
         else:
             if len(self._seats) >= self.limits.max_seats:
                 raise Refusal(messages.refuse_full(self.limits.max_seats))
@@ -392,6 +414,7 @@ class Engine:
         closes: list[str] | None = None,
         tasks: list[dict[str, Any]] | None = None,
         task_updates: list[dict[str, Any]] | None = None,
+        restart: str | None = None,
     ) -> int:
         """Records the token holder's one contribution for this turn and passes the token on.
 
@@ -410,6 +433,9 @@ class Engine:
                 see `tasks.TaskBook.check`. An update with `heads_down` on a task this agent
                 holds takes the agent out of the rotation; see `heartbeat`. `None` or empty
                 changes none.
+            restart: `propose` to propose restarting the hub, with the text saying why;
+                `accept` or `object` to answer the open proposal, an objection with the text
+                saying why. See `restart_vote`. `None` or empty votes on nothing.
 
         Returns:
             The sequence number the post was stored under.
@@ -417,13 +443,15 @@ class Engine:
         Side effects:
             Ends the turn: queued human messages are recorded after the post, round-end rules
             are applied, and the token is granted to the next seat or the session pauses or
-            ends.
+            ends. A restart vote is recorded as a hub entry straight after the post; the
+            accept that completes a proposal pauses the session and sets `restart_agreed`.
 
         Raises:
             Refusal: The key is unknown, the caller does not hold the token, the kind is
                 unknown, the text is empty for a message, the text exceeds the size limit,
-                an ask is empty, too long or one too many, a name to strike is unknown, or a
-                task change breaks a ledger rule.
+                an ask is empty, too long or one too many, a name to strike is unknown, a
+                task change breaks a ledger rule, or a restart vote breaks a rule in
+                `_check_restart`.
                 A second post in one turn is refused as not holding the token, because the
                 first post already passed it on. Nothing is recorded.
         """
@@ -450,6 +478,7 @@ class Engine:
         except tasks_mod.TaskError as exc:
             raise Refusal(f"{exc} Nothing was posted.") from exc
         heads_down = self._heads_down_requests(seat.name, task_updates or [], updates)
+        vote = self._check_restart(seat.name, restart, text)
         entry = self._append(
             seat.name,
             Kind(kind),
@@ -472,6 +501,8 @@ class Engine:
             self._tally.passed.add(seat.name)
         if done:
             self._tally.done.add(seat.name)
+        if vote:
+            self._record_restart_vote(seat.name, vote, entry)
         self._boundary()
         return entry.seq
 
@@ -736,6 +767,8 @@ class Engine:
         In Unix-epoch seconds, or `None` when nothing is due.
         """
         due = [lease.until for lease in self._leases.values()]
+        if self._rejoin_deadline is not None:
+            due.append(self._rejoin_deadline)
         if self._deadline is not None:
             due.append(self._deadline)
         return min(due) if due else None
@@ -756,6 +789,8 @@ class Engine:
                     messages.ev_lease_expired(name, lease.task),
                     {"type": "lease_expired", "name": name, "task": lease.task},
                 )
+        if self._rejoin_deadline is not None and now >= self._rejoin_deadline:
+            self._finish_rejoin_wait()
         if (
             self._deadline is None
             or self._clock() < self._deadline
@@ -820,6 +855,7 @@ class Engine:
             limits=self.limits.as_dict(),
             asks=[a.to_json() for a in self._asks.listing()],
             tasks=[self.task_json(t) for t in self._tasks.listing()],
+            restart=self.restart_proposal(),
         )
 
     def task_json(self, task: tasks_mod.Task) -> dict[str, Any]:
@@ -883,6 +919,8 @@ class Engine:
         engine = cls(limits, sink, clock, log, _restoring=True)
         engine._entries = list(entries)
         ended = False
+        # The agreement behind the restart this restore follows, if the agents agreed to it.
+        agreed: dict[str, Any] | None = None
         for entry in entries:
             engine._asks.apply(entry)
             engine._tasks.apply(entry)
@@ -914,6 +952,10 @@ class Engine:
                 engine._first = ev["name"]
             elif kind == "end":
                 ended = True
+            elif kind == rv.EV_AGREED:
+                agreed = ev
+            elif kind == "reopen":
+                agreed = None
         # The transcript does not record what each agent was sent, so assume an agent had seen
         # everything up to its own latest post or join; a rejoin then resends only what follows.
         for entry in entries:
@@ -969,6 +1011,8 @@ class Engine:
         engine._state = State.PAUSED
         engine._pause_reason = messages.reason_reopened()
         engine._system(messages.ev_reopened(), {"type": "reopen"})
+        if agreed is not None:
+            engine._await_rejoin(agreed)
         return engine
 
     # ----- Tasks and heads-down work ---------------------------------------------------------
@@ -1136,6 +1180,182 @@ class Engine:
 
     # ----- Requests to the human ------------------------------------------------------------
 
+    # ----- Restart by agreement ---------------------------------------------------------------
+
+    def restart_proposal(self) -> dict[str, Any] | None:
+        """Returns the open restart proposal as JSON-ready data, or `None` if there is none."""
+        if self._proposal is None:
+            return None
+        return {
+            "by": self._proposal.by,
+            "seq": self._proposal.seq,
+            "reason": self._proposal.reason,
+            "accepted": sorted(self._proposal.accepted),
+            "waiting": self._restart_waiting(),
+        }
+
+    def cancel_restart(self, by: str) -> None:
+        """Withdraws the open restart proposal at the human's request.
+
+        Raises:
+            Refusal: No restart is proposed.
+        """
+        if self._proposal is None:
+            raise Refusal(messages.refuse_no_restart_open())
+        self._proposal = None
+        why = "the human cancelled it"
+        self._system(
+            messages.ev_restart_cancelled(by, why),
+            {"type": rv.EV_CANCELLED, "by": by, "reason": why},
+        )
+
+    def _check_restart(self, name: str, raw: str | None, text: str) -> str | None:
+        """Validates a post's restart vote before anything is recorded.
+
+        Returns:
+            The vote to record, or `None` when the post carries none.
+
+        Raises:
+            Refusal: The value is unknown; a proposal is made while one is open or a merge
+                is running; an answer is given with no proposal open or by the proposer;
+                or a proposal or objection has no text saying why.
+        """
+        if not raw:
+            return None
+        vote = str(raw).strip().lower()
+        if vote not in rv.CHOICES:
+            raise Refusal(messages.refuse_bad_restart(str(raw)))
+        if vote in (rv.PROPOSE, rv.OBJECT) and not text.strip():
+            raise Refusal(messages.refuse_restart_reason())
+        if vote == rv.PROPOSE:
+            if self._proposal is not None:
+                raise Refusal(
+                    messages.refuse_restart_open(self._proposal.by, self._proposal.seq)
+                )
+            if self.merge_running():
+                raise Refusal(messages.refuse_restart_merging())
+            return vote
+        if self._proposal is None:
+            raise Refusal(messages.refuse_no_restart_open())
+        if self._proposal.by == name:
+            raise Refusal(messages.refuse_restart_own())
+        return vote
+
+    def _record_restart_vote(self, name: str, vote: str, post: Entry) -> None:
+        """Applies a checked restart vote and records it as a hub entry after its post."""
+        if vote == rv.PROPOSE:
+            self._proposal = rv.Proposal(post.seq, name, post.text.strip())
+            self._system(
+                messages.ev_restart_proposed(name, self._restart_waiting()),
+                {"type": rv.EV_PROPOSED, "by": name, "seq": post.seq},
+            )
+        elif vote == rv.OBJECT:
+            self._proposal = None
+            self._system(
+                messages.ev_restart_cancelled(name, post.text.strip()),
+                {"type": rv.EV_CANCELLED, "by": name, "reason": post.text.strip()},
+            )
+        elif self._proposal is not None and name not in self._proposal.accepted:
+            self._proposal.accepted.add(name)
+            self._system(
+                messages.ev_restart_accepted(name, self._restart_waiting()),
+                {"type": rv.EV_ACCEPTED, "by": name},
+            )
+
+    def _restart_waiting(self) -> list[str]:
+        """Returns the seats whose accept the open proposal still needs, in turn order.
+
+        Recomputed on every call, so a seat that leaves or goes heads down stops being
+        waited for (transcript of 2026-12-03, entry 366).
+        """
+        if self._proposal is None:
+            return []
+        leaving = {s.name for s in self._seats if s.leaving}
+        return [
+            n
+            for n in self._rotation()
+            if n not in self._leases
+            and n not in leaving
+            and n != self._proposal.by
+            and n not in self._proposal.accepted
+        ]
+
+    def _fire_restart(self) -> None:
+        """Pauses the session for an agreed restart and records what the restarted hub needs.
+
+        The record names the seats to wait for and the heads-down leases to carry over; see
+        `_await_rejoin`. Sets `restart_agreed` for the server to act on.
+        """
+        assert self._proposal is not None
+        proposal, self._proposal = self._proposal, None
+        self._holder = None
+        self._deadline = None
+        self._remove_leavers()
+        expect = [n for n in self._rotation() if n not in self._leases]
+        leases = {
+            n: {"task": lease.task, "started": lease.started, "until": lease.until}
+            for n, lease in self._leases.items()
+        }
+        self._enter_pause(messages.reason_restart_agreed())
+        self._system(
+            messages.ev_restart_agreed(expect),
+            {
+                "type": rv.EV_AGREED,
+                "proposal": proposal.seq,
+                "expect": expect,
+                "leases": leases,
+            },
+        )
+        self.restart_agreed = True
+
+    def _await_rejoin(self, agreed: dict[str, Any]) -> None:
+        """Sets a restored session to resume by itself once the agreeing seats rejoin.
+
+        Heads-down leases recorded with the agreement are restored if still running, so
+        agents working in the background keep their leave from the rotation.
+        """
+        now = self._clock()
+        for name, lease in (agreed.get("leases") or {}).items():
+            if self._seat_by_name(name) is not None and lease["until"] > now:
+                self._leases[name] = _Lease(
+                    lease["task"], lease["started"], lease["until"]
+                )
+        self._pause_reason = messages.reason_awaiting_rejoin()
+        self._awaiting_rejoin = {
+            n for n in agreed.get("expect") or [] if self._seat_by_name(n) is not None
+        }
+        self._rejoin_deadline = now + self.limits.restart_grace_s
+        if not self._awaiting_rejoin:
+            self._finish_rejoin_wait()
+
+    def _finish_rejoin_wait(self) -> None:
+        """Ends the wait for seats to rejoin after an agreed restart, and resumes.
+
+        Seats still missing are removed. Resumes only if the session is still paused for
+        this wait; a human who resumed or paused it meanwhile has the last word.
+        """
+        missing = sorted(self._awaiting_rejoin)
+        self._awaiting_rejoin = set()
+        self._rejoin_deadline = None
+        if (
+            self._state is not State.PAUSED
+            or self._pause_reason != messages.reason_awaiting_rejoin()
+        ):
+            return
+        for name in missing:
+            seat = self._seat_by_name(name)
+            if seat is not None:
+                seat.leaving = True
+        if missing:
+            self._system(
+                messages.ev_rejoin_grace_over(missing),
+                {"type": "rejoin_grace_over", "missing": missing},
+            )
+        try:
+            self.resume()
+        except Refusal:
+            self._touch()
+
     def asks(self, include_closed: bool = False) -> list[asks_mod.Ask]:
         """Returns the requests agents have made of the human, in the order they were opened.
 
@@ -1234,6 +1454,10 @@ class Engine:
         ended_turn = self._holder
         # 1. Human messages typed during the turn land after it, before the next speaker.
         self._flush_human_queue()
+        # An agreed restart happens here, between turns, so no seat is part way through one.
+        if self._proposal is not None and not self._restart_waiting():
+            self._fire_restart()
+            return
         # 2. Choose the next speaker in this round, passing over seats that are leaving.
         rotation = self._rotation()
         leaving = {s.name for s in self._seats if s.leaving}
