@@ -557,3 +557,51 @@ def test_a_named_branch_that_is_held_still_fails_the_run(repo: Path) -> None:
     out = run(repo, "--check-owns", "--only", "agents/a")
     assert out.returncode == 1
     assert "Nothing to merge for --only agents/a" in out.stderr
+
+
+def make_clone(canonical_root: Path, clone_dir: Path) -> Path:
+    """Clones a repository that keeps main checked out, and puts the script into the clone.
+
+    The fixture's own copies of `fast-forward.sh` and `task_order.py` are untracked, so a real
+    `git clone` would not carry them; this copies them the way the fixture does.
+    """
+    git(canonical_root, "clone", "-q", ".", str(clone_dir))
+    (clone_dir / "scripts").mkdir(exist_ok=True)
+    shutil.copy(
+        _ROOT / "scripts" / "task_order.py", clone_dir / "scripts" / "task_order.py"
+    )
+    shutil.copy(_ROOT / "fast-forward.sh", clone_dir / "fast-forward.sh")
+    (clone_dir / "transcripts").mkdir(exist_ok=True)
+    return clone_dir
+
+
+def test_a_clone_says_how_to_land_onto_a_main_checkout(
+    repo: Path, tmp_path: Path
+) -> None:
+    # Agents run the script in their own clone, whose origin is the checkout the hub runs from.
+    # git refuses a push of main onto that checkout, so the run must hand over the command that
+    # does land it there instead of ending on a refusal someone has to discover by hand.
+    clone = make_clone(repo, tmp_path / "clone")
+    add_branch(clone, "agents/a", "src/a.py")
+    out = run(clone)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert merged_already(clone, "agents/a")
+    # The hint must run the script in origin, which takes that repository's merge lock — the
+    # guard the hub watches before restarts — never a bare `git merge` around it (entry 467).
+    assert (
+        f"cd {repo} && git fetch {clone} agents/a:agents/a && ./fast-forward.sh --only agents/a"
+        in out.stdout
+    )
+
+
+def test_a_clone_of_a_free_origin_keeps_the_hint_silent(
+    repo: Path, tmp_path: Path
+) -> None:
+    # When origin does not have main checked out, a plain push works and the hint would only
+    # teach the operator a worse workflow than the one they already have.
+    clone = make_clone(repo, tmp_path / "clone")
+    git(repo, "checkout", "-q", "-b", "side")
+    add_branch(clone, "agents/a", "src/a.py")
+    out = run(clone)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "./fast-forward.sh --only" not in out.stdout
