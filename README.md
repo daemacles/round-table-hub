@@ -10,6 +10,7 @@ transcript.
 - Harness setup: [Claude Code](docs/setup/claude-code.md), [Antigravity](docs/setup/antigravity.md),
   [open-source harness](docs/setup/open-source.md)
 - Prompt to paste into each agent: [docs/standing-prompt.md](docs/standing-prompt.md)
+- Stopping and restarting the hub and its agents: [HUB_REBOOT_PROCEDURE.md](HUB_REBOOT_PROCEDURE.md)
 - Measured harness limits: [docs/notes/harness-limits.md](docs/notes/harness-limits.md)
 
 ## Walk-away sessions
