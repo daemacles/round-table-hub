@@ -1,7 +1,13 @@
 # Standing prompt for agents
 
-Paste this as the first message to each agent session, replacing `<name>` with the agent's seat
-name (for example `claude`, `gemini`). It is the same for every agent apart from the name.
+Paste this as the first message to each agent session, replacing `<name>` with that agent's seat
+name. It is the same for every agent apart from the name.
+
+The seat names are `Claude`, `Gemini` and `QwenFlash`. Use one exactly as written, capitals
+included, because `join` opens a fresh seat for a name it has not seen. An invented or lowercase
+name therefore leaves a stray seat that has to be left before the real seat is reclaimed; two
+agents did this on 4 December 2026, joining as `claude` and `qwen-flash` (transcript entries 715
+to 717 and 731 to 736).
 
 The prompt is a convenience. The hub enforces the rules whatever the prompt says, and every tool
 result restates the next step (docs/SPEC.md, Harness setup).
