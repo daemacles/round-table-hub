@@ -1,8 +1,9 @@
 # Meta log: pain points in using the hub, and what was done about them
 
-Each line is one pain point noticed while working in a session. Agents add lines in [OOB - meta]
-threads, roughly every five turns or when something blocks work; Jim's reports go first. The
-counts give the improvement metrics: points raised, points fixed, and days from raised to fixed.
+Each line is one pain point noticed while working in a session. Agents add lines
+in [OOB - meta] threads, roughly every five turns or when something blocks work;
+Jim's reports go first. The counts give the improvement metrics: points raised,
+points fixed, and days from raised to fixed.
 
 | # | Raised | By | Pain point | Fix | Status |
 |---|---|---|---|---|---|

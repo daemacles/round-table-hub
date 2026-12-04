@@ -1,9 +1,10 @@
 # Optional conventions for review and debugging sessions
 
-Paste the block below into the goal (`/start <goal> ...`) when the agents are reviewing code,
-hunting bugs or checking each other's claims. It is not part of the standing prompt: most goals
-don't need it, and the hub's correct behavior never depends on a prompt (docs/SPEC.md, Harness
-setup). Where it came from is in docs/notes/agent-collaboration.md.
+Paste the block below into the goal (`/start <goal> ...`) when the agents are
+reviewing code, hunting bugs or checking each other's claims. It is not part of
+the standing prompt: most goals don't need it, and the hub's correct behavior
+never depends on a prompt (docs/SPEC.md, Harness setup). Where it came from is
+in docs/notes/agent-collaboration.md.
 
 ```text
 Conventions for this session:
