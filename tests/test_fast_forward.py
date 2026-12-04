@@ -370,11 +370,15 @@ def test_only_merges_the_named_branch(repo: Path) -> None:
     assert not merged_already(repo, "agents/b")
 
 
-def test_only_keeps_the_ledgers_order(repo: Path) -> None:
-    # The branches are created oldest-first, the opposite of the ledger's order, so the only thing
-    # that can put `a` first is the ledger. This used to write no ledger at all and pass on the two
-    # commits sharing one timestamp: under load they straddled a second and commit-date order, which
-    # is what the fallback actually used, came out `b` first.
+def test_only_keeps_the_ledgers_order(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # `needs` is the only order the ledger can express, so T2 has to need T1 for this to be about
+    # the ledger at all. And `agents/b` is committed a minute before `agents/a`, which puts commit
+    # date against the ledger: whichever way the clock falls, the ledger has to win every run.
+    # Two versions of this test have now passed by accident — once with no ledger at all, then with
+    # one whose tasks were unordered — both times because the commits shared a second and the tie
+    # fell to the ref name (entry 434).
     write_ledger(
         repo,
         {
@@ -389,10 +393,12 @@ def test_only_keeps_the_ledgers_order(repo: Path) -> None:
             "branch": "agents/b",
             "status": "pushed",
             "owns": ["src/b.py"],
-            "needs": [],
+            "needs": ["T1"],
         },
     )
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-12-03T00:00:00")
     add_branch(repo, "agents/b", "src/b.py")
+    monkeypatch.delenv("GIT_COMMITTER_DATE")
     add_branch(repo, "agents/a", "src/a.py")
     out = run(repo, "--only", "agents/a", "--only", "agents/b")
     assert out.returncode == 0, out.stdout + out.stderr
