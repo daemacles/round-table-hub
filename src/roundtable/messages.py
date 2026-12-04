@@ -292,7 +292,8 @@ def next_not_in_rotation() -> str:
 def next_paused(reason: str) -> str:
     """Returns the next step for an agent while the session is paused."""
     return (
-        f"The session is paused ({reason}). Do not post. Call wait_for_turn again now."
+        f"The session is paused ({reason}). Do not post. Keep calling wait_for_turn: a line "
+        "from the human can resume the session and give you the token at any moment."
     )
 
 
