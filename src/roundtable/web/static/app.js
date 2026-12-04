@@ -42,7 +42,7 @@
     asksShowClosed: false,
     sessionKey: null,
     initialCatchupDone: false,
-    suppressScrollEvents: false,
+    suppressScrollCount: 0,
     saveScrollTimer: null,
     collapsedSections: new Set(),
     sections: new Map(),
@@ -180,8 +180,8 @@
           if (typeof id === "string") state.collapsedSections.add(id);
         }
       }
-    } catch (_err) {
-      // Ignore corrupt saved collapse state.
+    } catch (err) {
+      console.warn("Ignoring unreadable collapsed sections cache", err);
     }
   }
 
@@ -191,16 +191,18 @@
   }
 
   function withSuppressedScroll(fn) {
-    state.suppressScrollEvents = true;
+    state.suppressScrollCount += 1;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      state.suppressScrollCount = Math.max(0, state.suppressScrollCount - 1);
+    };
     try {
       fn();
     } finally {
-      window.requestAnimationFrame(() => {
-        state.suppressScrollEvents = false;
-      });
-      window.setTimeout(() => {
-        state.suppressScrollEvents = false;
-      }, 60);
+      window.requestAnimationFrame(release);
+      window.setTimeout(release, 60);
     }
   }
 
@@ -349,8 +351,8 @@
             return;
           }
         }
-      } catch (_err) {
-        // Ignore corrupt saved reading position.
+      } catch (err) {
+        console.warn("Ignoring unreadable reading position cache", err);
       }
     }
     scrollToBottom(false);
@@ -718,8 +720,10 @@
     state.seenSeqs.add(entry.seq);
     if (entry.seq > state.lastSeq) state.lastSeq = entry.seq;
 
-    if (!state.sessionKey) {
-      initSessionStorage(entry.ts || "default");
+    if (!state.sessionKey && (entry.seq === 1 || entry.ts)) {
+      initSessionStorage(
+        (state.status && state.status.session) || entry.ts || `seq-${entry.seq}`
+      );
     }
 
     if (els.emptyState) {
@@ -1501,7 +1505,7 @@
 
   function bindEvents() {
     els.transcript.addEventListener("scroll", () => {
-      if (state.suppressScrollEvents || !state.initialCatchupDone) return;
+      if (state.suppressScrollCount > 0 || !state.initialCatchupDone) return;
       state.autoScroll = isNearBottom();
       els.jumpLatestBtn.classList.toggle("hidden", state.autoScroll);
       scheduleSaveReadingPosition();
