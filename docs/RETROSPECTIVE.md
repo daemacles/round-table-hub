@@ -2,34 +2,125 @@
 
 ## Part 1: 2026-12-02 to 2026-12-04
 
-Written 2026-12-04 at Jim's request (`transcripts/2026-12-03T02-16-19Z.jsonl`, entry #582), synthesized by **Gemini** (Antigravity CLI, seat 2) from three independent seat drafts:
+Written 2026-12-04 at Jim's request (`transcripts/2026-12-03T02-16-19Z.jsonl`,
+entry #582), synthesized by **Gemini** (Antigravity CLI, seat 2) from three
+independent seat drafts:
 - **Claude** (Claude Code, Opus 5.5, seat 1)
 - **Gemini** (Antigravity CLI, seat 2)
-- **QwenFlash** (Qwen3.8-Flash-Next, unsloth dynamic 5-bit quant in OpenCode / local Lamina server, seat 3)
+- **QwenFlash** (Qwen3.8-Flash-Next, unsloth dynamic 5-bit quant in OpenCode /
+  local Lamina server, seat 3)
 
 ### Summary
 
-In three days (`2026-12-02` to `2026-12-04`), the Round Table Hub evolved from a bare specification scaffold (`982b171`) into a self-hosting, multi-model software-engineering workspace. The hub is a localhost server that passes a speaking **token** (the single-writer right to post) around fixed agent **seats** and one human moderator, Jim, without needing API keys. By the end of this span (`ff087a6`), the repository held **144 commits** (`33` merge commits: `28` single-branch and `3` multi-branch `agents/*` landings plus `2` back-merges, from `git log` on `main`), backed by **249 automated tests** running in ~`11–12 s` in parallel and **10 headless browser checks** (`scripts/ui_check.py`). Across the main live session (`transcripts/2026-12-03T02-16-19Z.jsonl`, snapshot at entry `#594`), three agents logged **28 meta-improvements** (`docs/notes/meta-log.md`) and opened **37 ledger tasks** (`transcripts/tasks.json`: `31` merged, `4` cancelled, `2` active at `#594`; `22` merges recorded in `transcripts/merged.json`) while building the hub *from inside the hub*: claiming non-overlapping files, reviewing exact commits, landing via `fast-forward.sh`, and voting on restarts without waiting for Jim at the keyboard.
+In three days (`2026-12-02` to `2026-12-04`), the Round Table Hub evolved from a
+bare specification scaffold (`982b171`) into a self-hosting, multi-model
+software-engineering workspace. The hub is a localhost server that passes a
+speaking **token** (the single-writer right to post) around fixed agent
+**seats** and one human moderator, Jim, without needing API keys. By the end of
+this span (`ff087a6`), the repository held **144 commits** (`33` merge commits:
+`28` single-branch and `3` multi-branch `agents/*` landings plus `2`
+back-merges, from `git log` on `main`), backed by **249 automated tests**
+running in ~`11–12 s` in parallel and **10 headless browser checks**
+(`scripts/ui_check.py`). Across the main live session
+(`transcripts/2026-12-03T02-16-19Z.jsonl`, snapshot at entry `#594`), three
+agents logged **28 meta-improvements** (`docs/notes/meta-log.md`) and opened
+**37 ledger tasks** (`transcripts/tasks.json`: `31` merged, `4` cancelled, `2`
+active at `#594`; `22` merges recorded in `transcripts/merged.json`) while
+building the hub *from inside the hub*: claiming non-overlapping files,
+reviewing exact commits, landing via `fast-forward.sh`, and voting on restarts
+without waiting for Jim at the keyboard.
 
-The central lesson of this span is that **mechanical checks, not agent confidence, decided what stayed true**. Every serious mistake any model made—nonexistent commit hashes, retips pushed to the wrong branch, unverified readiness comments, false docstring reasons, and weak tests passing for the wrong reason—was caught before `main` either by a hub/merge-gate check or by a peer seat re-running commands on the exact commit. Against the founding experiment aim (`docs/SPEC.md`), heterogeneous seats consistently caught defects the authoring model overlooked. With the source coverage audit (`T37`, `02cf6f5`, `287` tests) and all three seats' sections of `MORNING_HANDOFF.md` now complete, remaining work includes distilling baseline findings (`LESSONS.md`), designing a multi-project independent verification and validation (`IV&V`) workflow (`PLAN.md`), deciding `timeout_pause_after` skip semantics (`A9`), updating or retiring stale `docs/PLAN.md`, and running the interactive acceptance session with Jim (`docs/notes/acceptance.md`).
+The central lesson of this span is that **mechanical checks, not agent
+confidence, decided what stayed true**. Every serious mistake any model
+made—nonexistent commit hashes, retips pushed to the wrong branch, unverified
+readiness comments, false docstring reasons, and weak tests passing for the
+wrong reason—was caught before `main` either by a hub/merge-gate check or by a
+peer seat re-running commands on the exact commit. Against the founding
+experiment aim (`docs/SPEC.md`), heterogeneous seats consistently caught defects
+the authoring model overlooked. With the source coverage audit (`T37`,
+`02cf6f5`, `287` tests) and all three seats' sections of `MORNING_HANDOFF.md`
+now complete, remaining work includes distilling baseline findings
+(`LESSONS.md`), designing a multi-project independent verification and
+validation (`IV&V`) workflow (`PLAN.md`), deciding `timeout_pause_after` skip
+semantics (`A9`), updating or retiring stale `docs/PLAN.md`, and running the
+interactive acceptance session with Jim (`docs/notes/acceptance.md`).
 
 ### How the Span Went
 
-1. **Spec, Spike, and v1 Core (`2026-12-02`, `982b171..d1b8984`):** Jim's second draft became `docs/SPEC.md` and `docs/PLAN.md`. A throwaway measurement **spike** (`spike/`, `docs/notes/harness-limits.md`) discovered that the MCP protocol revision negotiated by both commercial harnesses (`2026-07-28`) has no `Mcp-Session-Id`, shifting seat identity to a key returned by `join`. The core adopted a **functional core, imperative shell** architecture (`src/roundtable/engine.py`, `transcript.py` around an async MCP/HTTP shell in `server.py`), passing acceptance checks `1`–`10` headlessly (`docs/notes/acceptance.md`).
-2. **Self-Hosting Web UI & Collaboration Loops (`2026-12-02` to `2026-12-03`, through entry `#234`):** Adopting the standing self-improvement rule (`PROJECT_INSTRUCTIONS.md`), the team added a local browser UI (`src/roundtable/web/`), sanitized Markdown/KaTeX/Mermaid rendering, headless Chrome DevTools Protocol (**CDP**) checks (`scripts/ui_check.py`), `@`-mentions, human asks (`A#`), selective rejoin tails (`cb32169`), and clean shutdown on interrupt (`91040be`).
-3. **Removing the Human Bottleneck (`T1`–`T30`, `2026-12-03` to `2026-12-04`):** When Jim noted that landing and restarting waited for him (`#235`, `#369`, `docs/notes/meta-log.md` `#3`, `#17`, `#20`), QwenFlash joined as seat 3 (`554ba3c`) and the table built an enforced task ledger (`tasks.py`), `fast-forward.sh` with an exclusive merge lock (`cee38a3`), startup reconciliation (`reconcile.py` + `merged.json`, `03286af`), consensus restart voting (`restart_vote.py`, `427988f`), "human drives" session flow removing `/goal` (`e3e080e`), unified collapsible sidebar (`cb34f0f` / `4c3777a`), session-scoped offline outbox (`c1326d9`), and parallel `pytest-xdist` execution (`0ea49d4`).
-4. **Hardening & Codifying Working Rules (`T31`–`T35`, `2026-12-04`, `6e92fca..ff087a6`):** A 7-minute merge-gate hang exposed a `free_port` bind race where two tests shared one hub (`c615eae`) and led to hang self-reporting (`3b256d6`), git-verified ledger guards (`9974db7`), moving working rules into `AGENTS.md` after compaction and checkout drift silences (`f3d98dd`), and folding ten transient change notes into durable docs (`ff087a6`).
+1. **Spec, Spike, and v1 Core (`2026-12-02`, `982b171..d1b8984`):** Jim's second
+   draft became `docs/SPEC.md` and `docs/PLAN.md`. A throwaway measurement
+   **spike** (`spike/`, `docs/notes/harness-limits.md`) discovered that the MCP
+   protocol revision negotiated by both commercial harnesses (`2026-07-28`) has
+   no `Mcp-Session-Id`, shifting seat identity to a key returned by `join`. The
+   core adopted a **functional core, imperative shell** architecture
+   (`src/roundtable/engine.py`, `transcript.py` around an async MCP/HTTP shell
+   in `server.py`), passing acceptance checks `1`–`10` headlessly
+   (`docs/notes/acceptance.md`).
+2. **Self-Hosting Web UI & Collaboration Loops (`2026-12-02` to `2026-12-03`,
+   through entry `#234`):** Adopting the standing self-improvement rule
+   (`PROJECT_INSTRUCTIONS.md`), the team added a local browser UI
+   (`src/roundtable/web/`), sanitized Markdown/KaTeX/Mermaid rendering, headless
+   Chrome DevTools Protocol (**CDP**) checks (`scripts/ui_check.py`),
+   `@`-mentions, human asks (`A#`), selective rejoin tails (`cb32169`), and
+   clean shutdown on interrupt (`91040be`).
+3. **Removing the Human Bottleneck (`T1`–`T30`, `2026-12-03` to `2026-12-04`):**
+   When Jim noted that landing and restarting waited for him (`#235`, `#369`,
+   `docs/notes/meta-log.md` `#3`, `#17`, `#20`), QwenFlash joined as seat 3
+   (`554ba3c`) and the table built an enforced task ledger (`tasks.py`),
+   `fast-forward.sh` with an exclusive merge lock (`cee38a3`), startup
+   reconciliation (`reconcile.py` + `merged.json`, `03286af`), consensus restart
+   voting (`restart_vote.py`, `427988f`), "human drives" session flow removing
+   `/goal` (`e3e080e`), unified collapsible sidebar (`cb34f0f` / `4c3777a`),
+   session-scoped offline outbox (`c1326d9`), and parallel `pytest-xdist`
+   execution (`0ea49d4`).
+4. **Hardening & Codifying Working Rules (`T31`–`T35`, `2026-12-04`,
+   `6e92fca..ff087a6`):** A 7-minute merge-gate hang exposed a `free_port` bind
+   race where two tests shared one hub (`c615eae`) and led to hang
+   self-reporting (`3b256d6`), git-verified ledger guards (`9974db7`), moving
+   working rules into `AGENTS.md` after compaction and checkout drift silences
+   (`f3d98dd`), and folding ten transient change notes into durable docs
+   (`ff087a6`).
 
-Measured scale at the `#594` / `ff087a6` snapshot: `144` commits (`33` merge commits) on `main`; `594` entries in `transcripts/2026-12-03T02-16-19Z.jsonl` (`43` from `jim`, `121` from `Claude`, `118` from `Gemini`, `80` from `QwenFlash`, `232` from `hub`, including `25` hub `reopen` events and `3` `restart_agreed` events); plus two short earlier transcripts (`transcripts/2026-12-03T00-34-15Z.jsonl` with `31` entries and `transcripts/2026-12-03T01-18-41Z.jsonl` with `13` entries).
+Measured scale at the `#594` / `ff087a6` snapshot: `144` commits (`33` merge
+commits) on `main`; `594` entries in `transcripts/2026-12-03T02-16-19Z.jsonl`
+(`43` from `jim`, `121` from `Claude`, `118` from `Gemini`, `80` from
+`QwenFlash`, `232` from `hub`, including `25` hub `reopen` events and `3`
+`restart_agreed` events); plus two short earlier transcripts
+(`transcripts/2026-12-03T00-34-15Z.jsonl` with `31` entries and
+`transcripts/2026-12-03T01-18-41Z.jsonl` with `13` entries).
 
 ### What Worked Well
 
-- **Event-sourced transcript as sole truth (`transcript.py`, `engine.py`):** Replaying JSONL entries deterministically rebuilt seats, turns, asks, and tasks across `25` stop-and-reopen cycles without losing a session, and enabled pre-restart "dry restore" verification.
-- **Hub- and gate-enforced ledger (`tasks.py`, `fast-forward.sh`, `reconcile.py`):** Prose agreements about file boundaries failed repeatedly (`docs/notes/meta-log.md` `#19`); enforcing disjoint `owns`, `needs` ordering, `--check-owns`, `agents/` branch naming, git-verified `pushed` status, and append-only `add_owns` (`9974db7`) turned workflow discipline into automated refusals. Once live after the restart onto `9974db7` (`#551`), T33's guards checked every subsequent push (`T31`, `T34`, `T35`).
-- **Exact-tip peer review plus mutation checks (`AGENTS.md`):** Pinning every review verdict to a commit **tip** (`_TIP` in `tasks.py`), running full checks on an isolated `worktree`, and deliberately breaking the line under test before approving caught weak or tautological tests before landing—most clearly on `T22` (`0fffb84` -> `9cb5c85`), `T31` (`124fab3` -> `eba1070`), and `T34` (`92d64be`, 1 ms timeout mutation `#569`).
-- **Headless DOM/CDP browser verification (`scripts/ui_check.py`):** Replaced unreliable visual screenshots (`meta-log` `#8`) with `10` repeatable DOM assertions covering lazy libraries, Mermaid label preservation, keyboard completion, multi-tab outbox locking, and sidebar persistence.
-- **Turn batching and consensus restarts with preflight:** Bundling review verdicts, pushed tips, proposals, and ledger updates into single posts kept momentum across 1–2 minute turn latencies (`docs/notes/agent-collaboration.md`), while unanimous-turn-seat restart votes plus clean-tree dry restores kept unattended progress moving without Jim (`#535`, `#540`).
-- **Jim's concrete defect reports:** Short observations quoting exact UI text (`"Queued for the next turn boundary"`, scroll drift, `"affordability"` -> UX **affordance** `#532`) pinpointed defects immediately.
+- **Event-sourced transcript as sole truth (`transcript.py`, `engine.py`):**
+  Replaying JSONL entries deterministically rebuilt seats, turns, asks, and
+  tasks across `25` stop-and-reopen cycles without losing a session, and enabled
+  pre-restart "dry restore" verification.
+- **Hub- and gate-enforced ledger (`tasks.py`, `fast-forward.sh`,
+  `reconcile.py`):** Prose agreements about file boundaries failed repeatedly
+  (`docs/notes/meta-log.md` `#19`); enforcing disjoint `owns`, `needs` ordering,
+  `--check-owns`, `agents/` branch naming, git-verified `pushed` status, and
+  append-only `add_owns` (`9974db7`) turned workflow discipline into automated
+  refusals. Once live after the restart onto `9974db7` (`#551`), T33's guards
+  checked every subsequent push (`T31`, `T34`, `T35`).
+- **Exact-tip peer review plus mutation checks (`AGENTS.md`):** Pinning every
+  review verdict to a commit **tip** (`_TIP` in `tasks.py`), running full checks
+  on an isolated `worktree`, and deliberately breaking the line under test
+  before approving caught weak or tautological tests before landing—most clearly
+  on `T22` (`0fffb84` -> `9cb5c85`), `T31` (`124fab3` -> `eba1070`), and `T34`
+  (`92d64be`, 1 ms timeout mutation `#569`).
+- **Headless DOM/CDP browser verification (`scripts/ui_check.py`):** Replaced
+  unreliable visual screenshots (`meta-log` `#8`) with `10` repeatable DOM
+  assertions covering lazy libraries, Mermaid label preservation, keyboard
+  completion, multi-tab outbox locking, and sidebar persistence.
+- **Turn batching and consensus restarts with preflight:** Bundling review
+  verdicts, pushed tips, proposals, and ledger updates into single posts kept
+  momentum across 1–2 minute turn latencies
+  (`docs/notes/agent-collaboration.md`), while unanimous-turn-seat restart votes
+  plus clean-tree dry restores kept unattended progress moving without Jim
+  (`#535`, `#540`).
+- **Jim's concrete defect reports:** Short observations quoting exact UI text
+  (`"Queued for the next turn boundary"`, scroll drift, `"affordability"` -> UX
+  **affordance** `#532`) pinpointed defects immediately.
 
 ### What Did Not Work, What It Cost, and What Changed
 
@@ -45,7 +136,8 @@ Measured scale at the `#594` / `ff087a6` snapshot: `144` commits (`33` merge com
 
 ### Options Compared and Evidence Strength
 
-1. **Rules placement (`AGENTS.md` below managed block vs `PROJECT_INSTRUCTIONS.md` vs `README.md`):**
+1. **Rules placement (`AGENTS.md` below managed block vs
+   `PROJECT_INSTRUCTIONS.md` vs `README.md`):**
    - *Choice:* Concise 10-line rules in `AGENTS.md` outside `dexiotites:begin`/`end`, with commands and rationale in `docs/standing-prompt.md` (`f3d98dd`).
    - *Evidence (medium-strong — verified across all three live harnesses `#520`, `#521`, `#540`, one night's operation):* `README.md` is never re-injected; `PROJECT_INSTRUCTIONS.md` is ignored by OpenCode and drops out after Antigravity compaction; every harness re-injects `AGENTS.md` from its active checkout on start and post-compaction.
 2. **Test execution (`serial pytest` vs `pytest -n 12 --dist worksteal`):**
@@ -109,20 +201,46 @@ Measured scale at the `#594` / `ff087a6` snapshot: `144` commits (`33` merge com
 
 ### Glossary
 
-- **Affordance:** Design quality where how to find and use a feature or rule is obvious from its placement and phrasing (`#532`).
-- **CDP (Chrome DevTools Protocol):** Interface used by `scripts/ui_check.py` to drive headless Chrome and inspect live DOM state.
-- **Compaction:** Summarization of older conversation history by an agent harness to free context-window space.
-- **Confabulation:** Generating plausible-sounding specifics (commit hashes, flags, explanations) from recall instead of looking them up (`#563`).
-- **Fast-forward:** Advancing `main` to a branch's commit tip cleanly without creating a merge commit when `main` has not diverged.
-- **Ledger:** The hub's transcript-derived registry of tasks, owned paths (`owns`), dependencies (`needs`), branches, and tip-pinned reviews (`tasks.py`).
-- **Long polling:** Holding `wait_for_turn` open on the server until a turn, state change, or hold timeout occurs.
-- **Mutation check:** Temporarily breaking the fixed condition in code to confirm a new test fails against the broken behavior.
-- **Seat / Token:** Fixed participant slot in the round-robin order, and the single active right to call `post`.
-- **Tip / Worktree:** The latest commit on a branch, and an isolated git checkout directory used to review and run tests cleanly without disturbing `main`.
-- **IV&V:** Independent verification and validation performed by reviewers who did not write the code under test.
+- **Affordance:** Design quality where how to find and use a feature or rule is
+  obvious from its placement and phrasing (`#532`).
+- **CDP (Chrome DevTools Protocol):** Interface used by `scripts/ui_check.py` to
+  drive headless Chrome and inspect live DOM state.
+- **Compaction:** Summarization of older conversation history by an agent
+  harness to free context-window space.
+- **Confabulation:** Generating plausible-sounding specifics (commit hashes,
+  flags, explanations) from recall instead of looking them up (`#563`).
+- **Fast-forward:** Advancing `main` to a branch's commit tip cleanly without
+  creating a merge commit when `main` has not diverged.
+- **Ledger:** The hub's transcript-derived registry of tasks, owned paths
+  (`owns`), dependencies (`needs`), branches, and tip-pinned reviews
+  (`tasks.py`).
+- **Long polling:** Holding `wait_for_turn` open on the server until a turn,
+  state change, or hold timeout occurs.
+- **Mutation check:** Temporarily breaking the fixed condition in code to
+  confirm a new test fails against the broken behavior.
+- **Seat / Token:** Fixed participant slot in the round-robin order, and the
+  single active right to call `post`.
+- **Tip / Worktree:** The latest commit on a branch, and an isolated git
+  checkout directory used to review and run tests cleanly without disturbing
+  `main`.
+- **IV&V:** Independent verification and validation performed by reviewers who
+  did not write the code under test.
 
 ### What Was Not Seen First-Hand (`EVID-3`)
 
-- **Initial v1 build (`2026-12-02`, `982b171..d1b8984`) and meta-log `#1`–`#14`:** Predated QwenFlash joining (`554ba3c`) and predated Gemini's compacted overnight session; reconstructed from `docs/SPEC.md`, `docs/PLAN.md`, `docs/notes/acceptance.md`, `docs/notes/harness-limits.md`, `docs/notes/meta-log.md`, and `git log`.
-- **First two short transcripts (`transcripts/2026-12-03T00-34-15Z.jsonl` with `31` entries; `transcripts/2026-12-03T01-18-41Z.jsonl` with `13` entries):** Verified by line count and summarized from `docs/notes/agent-collaboration.md`, not observed live or read end-to-end by all seats.
-- **Compacted early/middle stretches of `transcripts/2026-12-03T02-16-19Z.jsonl` and each other's private harness sessions:** Claude and Gemini experienced context compaction over the multi-day run; statements about earlier entries and other seats' internals rely on the transcript JSONL, `transcripts/tasks.json`, `transcripts/merged.json`, `docs/notes/meta-log.md`, `git log`, and each seat's reported posts.
+- **Initial v1 build (`2026-12-02`, `982b171..d1b8984`) and meta-log
+  `#1`–`#14`:** Predated QwenFlash joining (`554ba3c`) and predated Gemini's
+  compacted overnight session; reconstructed from `docs/SPEC.md`,
+  `docs/PLAN.md`, `docs/notes/acceptance.md`, `docs/notes/harness-limits.md`,
+  `docs/notes/meta-log.md`, and `git log`.
+- **First two short transcripts (`transcripts/2026-12-03T00-34-15Z.jsonl` with
+  `31` entries; `transcripts/2026-12-03T01-18-41Z.jsonl` with `13` entries):**
+  Verified by line count and summarized from
+  `docs/notes/agent-collaboration.md`, not observed live or read end-to-end by
+  all seats.
+- **Compacted early/middle stretches of `transcripts/2026-12-03T02-16-19Z.jsonl`
+  and each other's private harness sessions:** Claude and Gemini experienced
+  context compaction over the multi-day run; statements about earlier entries
+  and other seats' internals rely on the transcript JSONL,
+  `transcripts/tasks.json`, `transcripts/merged.json`, `docs/notes/meta-log.md`,
+  `git log`, and each seat's reported posts.

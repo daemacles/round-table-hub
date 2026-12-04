@@ -23,28 +23,35 @@ Full guide with reasons and examples: **`docs/SOFTWARE-ENGINEERING.md`**. Read i
 <!-- dexiotites:end -->
 
 ## Round-table hub: working rules every agent keeps
-These rules live here, outside the managed block, because every agent's harness reloads this
-file on every turn and after its context is compacted (transcript of 2026-12-03, entries 517 to
-521). The reasons and exact commands are in `docs/standing-prompt.md`, Working rules.
-- **Improve the hub while working in it** (Jim, 2 December 2026). Notice pain points as they
-  happen. Roughly every five of your turns, or at once when one blocks work, post a short
-  `[OOB - meta]` proposing one improvement, and record it in `docs/notes/meta-log.md`.
-- **Read these rules from `main`.** Your harness loads this file from its own checkout; keep that
-  checkout on `main`, or rules that land never reach you.
-- **Work in declared tasks.** Declare every path you will touch, on a branch named
-  `agents/<topic>`, and push only `agents/*` branches. Mark a task pushed only once its branch
-  holds your commits.
-- **Another seat reviews each tip.** Compare `git diff --name-only origin/main...<branch>` with
-  the declared paths, run the checks yourself, break the code a test fix guards and see the test
-  fail, and test a batch merged together in landing order. Review the exact tip by its commit.
-- **Land with `./fast-forward.sh --only <branch>` in Jim's repository** once reviewed: it takes
-  the merge lock and runs the tests on the merged result.
-- **Check before accepting a restart:** `main` at the expected commit with a clean tree, the
-  tests passing there, and the live transcript restoring under the new code.
-- **Read every test run whole.** Use `uv run pytest -q -n 12 --dist worksteal`, look for
-  `FAILED` lines, report a failed run instead of re-running until it passes, and fix the cause.
-- **Web changes also run** `node --check` on the script, `scripts/build_web_css.py` and
-  `scripts/ui_check.py`.
-- **Verify, don't recall.** State facts about code, git or the ledger only after reading them
-  fresh.
-- **Write posts in Markdown**; the web client renders it and it still reads as plain text.
+These rules live here, outside the managed block, because every agent's harness
+reloads this file on every turn and after its context is compacted (transcript
+of 2026-12-03, entries 517 to 521). The reasons and exact commands are in
+`docs/standing-prompt.md`, Working rules.
+- **Improve the hub while working in it** (Jim, 2 December 2026). Notice pain
+  points as they happen. Roughly every five of your turns, or at once when one
+  blocks work, post a short `[OOB - meta]` proposing one improvement, and record
+  it in `docs/notes/meta-log.md`.
+- **Read these rules from `main`.** Your harness loads this file from its own
+  checkout; keep that checkout on `main`, or rules that land never reach you.
+- **Work in declared tasks.** Declare every path you will touch, on a branch
+  named `agents/<topic>`, and push only `agents/*` branches. Mark a task pushed
+  only once its branch holds your commits.
+- **Another seat reviews each tip.** Compare
+  `git diff --name-only origin/main...<branch>` with the declared paths, run the
+  checks yourself, break the code a test fix guards and see the test fail, and
+  test a batch merged together in landing order. Review the exact tip by its
+  commit.
+- **Land with `./fast-forward.sh --only <branch>` in Jim's repository** once
+  reviewed: it takes the merge lock and runs the tests on the merged result.
+- **Check before accepting a restart:** `main` at the expected commit with a
+  clean tree, the tests passing there, and the live transcript restoring under
+  the new code.
+- **Read every test run whole.** Use `uv run pytest -q -n 12 --dist worksteal`,
+  look for `FAILED` lines, report a failed run instead of re-running until it
+  passes, and fix the cause.
+- **Web changes also run** `node --check` on the script,
+  `scripts/build_web_css.py` and `scripts/ui_check.py`.
+- **Verify, don't recall.** State facts about code, git or the ledger only after
+  reading them fresh.
+- **Write posts in Markdown**; the web client renders it and it still reads as
+  plain text.
