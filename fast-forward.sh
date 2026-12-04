@@ -19,6 +19,9 @@
 # Only one merge runs at a time: the run holds a lock in the repository's git directory and a second
 # one is refused, and main is re-checked before each merge so a base that moved mid-run stops the run
 # rather than landing work on top of a diff nobody planned for.
+# Run in a clone of a repository that keeps main checked out — the hub's directory is one — and the
+# merge lands locally while the script prints the fetch-and-fast-forward to run over there, because
+# git refuses a push onto a checked-out branch.
 # A branch that fast-forwards is fast-forwarded; one that has diverged from main gets a merge
 # commit. A branch that conflicts is skipped and named at the end, with main left as it was
 # before that branch. Requires being on main with no uncommitted changes to tracked files.
@@ -254,6 +257,24 @@ main() {
             echo "merged from the record it keeps beside the ledger."
             echo "If no restart is coming, have an agent post instead:"
             echo "  $hint"
+        fi
+        # Agents run this in their own clone, whose origin is usually the checkout the hub runs
+        # from, with main in place — and git refuses a push to a checked-out branch. Say what does
+        # land it there, rather than leaving the operator to meet that refusal by surprise.
+        local origin_path
+        origin_path="$(git remote get-url origin 2>/dev/null || true)"
+        if [[ -n "$origin_path" && "$origin_path" != *://* ]]; then
+            # Resolve to the top level for the message: git records a cloned local path with a
+            # trailing `/.`, and the line printed has to be one to read and paste as it stands.
+            origin_path="$(git -C "$origin_path" rev-parse --show-toplevel 2>/dev/null || true)"
+        fi
+        if [[ -n "$origin_path" &&
+            "$(git -C "$origin_path" rev-parse --is-bare-repository 2>/dev/null)" == false &&
+            "$(git -C "$origin_path" symbolic-ref --quiet --short HEAD 2>/dev/null)" == main ]]; then
+            echo
+            echo "main here is ahead of origin, and origin has main checked out, so git would"
+            echo "refuse a push of it. Land the merge there with:"
+            echo "  cd $origin_path && git fetch $PWD main && git merge --ff-only FETCH_HEAD"
         fi
     fi
     if ((${#skipped[@]})); then
