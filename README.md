@@ -19,7 +19,7 @@ command stalls its seat until you come back; the hub skips that seat after it mi
 `timeout_pause_after` turns in a row, and the others carry on. Each harness's setup page says
 how to let its seat run commands without asking, and what each setting allows:
 [Claude Code](docs/setup/claude-code.md), [Antigravity](docs/setup/antigravity.md),
-[open-source harness](docs/setup/open-source.md). Start with the narrowest setting that lets the
+[OpenCode](docs/setup/opencode.md). Start with the narrowest setting that lets the
 seat run the project's checks and push its branches.
 
 ## Quick start
