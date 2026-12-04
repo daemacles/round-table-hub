@@ -6,6 +6,7 @@ seconds. Mock agents talk to it through the MCP SDK's own client; the mock human
 plain HTTP routes, as the real human client does.
 """
 
+import asyncio
 import json
 import os
 import re
@@ -181,8 +182,12 @@ def _start_hub_once(
         "off",
         *extra,
     ]
+    # PYTHONFAULTHANDLER lets `kill -SIGABRT <pid>` on a wedged hub print its thread stacks
+    # into the captured .err file; the hub is a separate process, so pytest's own
+    # faulthandler_timeout in the gate cannot reach it (docs/changes/e2e-hang-guard.md).
+    env = {**os.environ, "PYTHONFAULTHANDLER": "1"}
     proc = subprocess.Popen(
-        args, stdout=out_path.open("wb"), stderr=err_path.open("wb"), env={**os.environ}
+        args, stdout=out_path.open("wb"), stderr=err_path.open("wb"), env=env
     )
     hub = HubProcess(proc, port, tdir, out_path, err_path, args)
     deadline = time.monotonic() + 10
@@ -292,8 +297,18 @@ class Agent:
         await self.client.__aexit__(*exc)
 
     async def call(self, tool: str, **args: object) -> tuple[bool, str]:
-        """Calls a tool and returns whether it succeeded and its text."""
-        result = await self.client.call_tool(tool, args)
+        """Calls a tool and returns whether it succeeded and its text.
+
+        A 30 s ceiling bounds every call: legitimate waits hold at most the hub's
+        `--wait-hold-s`, so exceeding it means the hub stopped answering, and a loud
+        TimeoutError beats the silent re-wait loop that ate one merge gate (a hang on
+        2026-12-04; docs/changes/e2e-hang-guard.md).
+        """
+        try:
+            async with asyncio.timeout(30):
+                result = await self.client.call_tool(tool, args)
+        except TimeoutError as exc:
+            raise TimeoutError(f"{self.name}: {tool} did not answer within 30 s") from exc
         return (not result.is_error), result.content[0].text
 
     async def join(self, description: str = "mock agent") -> str:
