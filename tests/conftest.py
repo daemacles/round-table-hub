@@ -155,6 +155,15 @@ def _start_hub_once(
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise RuntimeError(f"hub exited: {err_path.read_text()}")
+        # Two tests that pick the same port in the bind race used to accept whichever hub
+        # answered `/status`: the loser's agents joined the winner's session, and the loser
+        # hung on a pause the winner's seat timeouts caused (a merge gate ate seven minutes
+        # on 2026-12-04 with four seats in a two-seat test). Only our own process proves the
+        # port, and it proves it by printing the listening line after a successful bind —
+        # the console flushes every line, so reading the captured stdout is current.
+        if f"listening: agents register http://127.0.0.1:{port}/mcp" not in out_path.read_text():
+            time.sleep(0.1)
+            continue
         try:
             httpx.get(f"{hub.base}/status", timeout=1)
             return hub

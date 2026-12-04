@@ -6,7 +6,9 @@ tool errors, console output, and a clean stop on interrupt. Real time is used, w
 few seconds, so the suite takes around half a minute.
 """
 
+import http.server
 import signal
+import threading
 import time
 from pathlib import Path
 
@@ -15,6 +17,36 @@ import pytest
 from conftest import Agent, HubProcess, start_hub, stop_hub
 
 pytestmark = pytest.mark.anyio
+
+
+class _ForeignHub(http.server.BaseHTTPRequestHandler):
+    """Answers every GET with 200, standing in for a hub this test does not own."""
+
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"{}")
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+def test_start_hub_refuses_a_foreign_hub_on_the_port(tmp_path: Path) -> None:
+    """A server answering `/status` on the chosen port must not count as a started hub.
+
+    Two parallel tests that pick the same port in the bind race used to accept whichever
+    hub answered: the loser joined the winner's session and hung on the winner's pause.
+    The readiness loop now requires this process's own listening line, so a foreign
+    responder ends in a failure, not a hijacked hub.
+    """
+    server = http.server.HTTPServer(("127.0.0.1", 0), _ForeignHub)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with pytest.raises(RuntimeError):
+            start_hub(tmp_path, port=server.server_address[1])
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 async def test_1_join_roster_in_seat_order(hub: HubProcess) -> None:
@@ -53,6 +85,13 @@ async def test_3_two_agents_alternate_five_rounds(hub: HubProcess) -> None:
                 if text.startswith("status: your_turn"):
                     ok, reply = await agent.post(f"{agent.name} speaks")
                     assert ok, reply
+                    continue
+                # Anything but a turn or a hold means the session left the happy path — a
+                # timeout pause, a foreign seat, a stopping hub. Spinning on it is how one
+                # merge gate hung for seven minutes (2026-12-04); fail loudly instead.
+                assert text.startswith("status: waiting"), (
+                    f"{agent.name} stuck on: {text.splitlines()[0]}"
+                )
 
         async with anyio.create_task_group() as tg:
             tg.start_soon(run, a)
