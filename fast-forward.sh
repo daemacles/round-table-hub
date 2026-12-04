@@ -14,6 +14,9 @@
 #                                the hub's task ledger to order merges by (see scripts/task_order.py)
 #
 # Branches under agents/wip/ are never merged, so an agent can share unfinished work there.
+# Only one merge runs at a time: the run holds a lock in the repository's git directory and a second
+# one is refused, and main is re-checked before each merge so a base that moved mid-run stops the run
+# rather than landing work on top of a diff nobody planned for.
 # A branch that fast-forwards is fast-forwarded; one that has diverged from main gets a merge
 # commit. A branch that conflicts is skipped and named at the end, with main left as it was
 # before that branch. Requires being on main with no uncommitted changes to tracked files.
@@ -69,6 +72,29 @@ main() {
         return 1
     fi
 
+    # Two agents, or an agent and the operator, must not merge into main at the same time. The lock is
+    # held on a file descriptor for the life of the process, so a crash releases it as surely as a
+    # clean exit. A dry run takes no lock: reading the plan while someone else merges is how you find
+    # out what they are doing. Where `flock` does not exist the run continues without it rather than
+    # failing: the base check below still catches interleaving, just later. The lock sits in the
+    # common git directory rather than `--git-path`, because a linked worktree would otherwise take a
+    # lock of its own and two worktrees would merge at once (transcript entry 370).
+    if ((!dry_run)) && command -v flock >/dev/null; then
+        local lock
+        lock="$(git rev-parse --git-common-dir)/merge.lock"
+        if ! ( : >"$lock" ) 2>/dev/null; then
+            echo "Cannot create the merge lock $lock." >&2
+            return 1
+        fi
+        exec 9>"$lock"
+        if ! flock -n 9; then
+            echo "Another merge is running ($lock); try again once it finishes." >&2
+            return 75
+        fi
+    elif ((!dry_run)); then
+        echo "Note: no flock on this system; merging without the merge lock" >&2
+    fi
+
     # Oldest tip first, so branches merge in the order the work was done unless the ledger says so.
     # Each row is `<branch>\t<committer-date>`; the date is the tie-break the ledger leaves open.
     local -a rows=()
@@ -121,9 +147,27 @@ main() {
 
     local start merged=() skipped=()
     start="$(git rev-parse --short HEAD)"
+    # Planning reads the repository, and another agent or a hand merge can move main while it does.
+    # Merging into a base that has already moved would merge the wrong diff and report success, so the
+    # base is re-checked before every merge and the run stops instead of guessing. `--prune` and the
+    # ledger note below are skipped on purpose: an unfinished run should not tidy up after itself.
+    local expect
+    expect="$(git rev-parse main)"
+    if [[ -n "${FAST_FORWARD_AFTER_PLAN:-}" ]]; then
+        # Test seam: run this between planning and merging, to move main the way a rival would.
+        ${FAST_FORWARD_AFTER_PLAN}
+    fi
     for b in "${order[@]+"${order[@]}"}"; do
+        local now
+        now="$(git rev-parse main)"
+        if [[ "$now" != "$expect" ]]; then
+            echo "main moved from ${expect:0:7} to ${now:0:7} while merging; stopping." >&2
+            echo "Nothing was merged onto the new base. Re-run to plan against it." >&2
+            return 1
+        fi
         if git merge --ff --no-edit "$b" >/dev/null 2>&1; then
             merged+=("$b")
+            expect="$(git rev-parse main)"
         else
             git merge --abort 2>/dev/null || true
             skipped+=("$b")
