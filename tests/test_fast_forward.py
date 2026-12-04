@@ -264,7 +264,9 @@ def test_a_second_merge_is_refused_while_one_is_running(repo: Path) -> None:
     # Agents can run the script themselves now, so the run that gets there second must say so rather
     # than merge against a base the first one has already moved.
     add_branch(repo, "agents/a", "src/a.py")
-    lock = (repo / git(repo, "rev-parse", "--git-path", "merge.lock").strip()).resolve()
+    lock = (
+        repo / git(repo, "rev-parse", "--git-common-dir").strip() / "merge.lock"
+    ).resolve()
     if not shutil.which("flock"):
         pytest.skip("no flock on this system")
     holder = subprocess.Popen(
@@ -289,7 +291,9 @@ def test_a_second_merge_is_refused_while_one_is_running(repo: Path) -> None:
 def test_a_dry_run_is_allowed_while_another_merge_holds_the_lock(repo: Path) -> None:
     # Reading the plan while someone else merges is how you find out what they are doing.
     add_branch(repo, "agents/a", "src/a.py")
-    lock = (repo / git(repo, "rev-parse", "--git-path", "merge.lock").strip()).resolve()
+    lock = (
+        repo / git(repo, "rev-parse", "--git-common-dir").strip() / "merge.lock"
+    ).resolve()
     if not shutil.which("flock"):
         pytest.skip("no flock on this system")
     holder = subprocess.Popen(

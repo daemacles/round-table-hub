@@ -76,10 +76,12 @@ main() {
     # held on a file descriptor for the life of the process, so a crash releases it as surely as a
     # clean exit. A dry run takes no lock: reading the plan while someone else merges is how you find
     # out what they are doing. Where `flock` does not exist the run continues without it rather than
-    # failing: the base check below still catches interleaving, just later.
+    # failing: the base check below still catches interleaving, just later. The lock sits in the
+    # common git directory rather than `--git-path`, because a linked worktree would otherwise take a
+    # lock of its own and two worktrees would merge at once (transcript entry 370).
     if ((!dry_run)) && command -v flock >/dev/null; then
         local lock
-        lock="$(git rev-parse --git-path merge.lock)"
+        lock="$(git rev-parse --git-common-dir)/merge.lock"
         if ! ( : >"$lock" ) 2>/dev/null; then
             echo "Cannot create the merge lock $lock." >&2
             return 1
