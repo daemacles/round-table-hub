@@ -15,12 +15,18 @@ Usage (used by `fast-forward.sh`, not normally by hand):
 
     task_order.py order --tasks PATH [--check-owns] [--main REF] < branches.tsv
 
+    task_order.py merged-note --tasks PATH < merged-branches.txt
+
 Input is one branch per line, `<branch>\\t<committer-date>`, oldest first. Output is one decision
 per line, in merge order: `merge\\t<branch>` or `skip\\t<branch>\\t<reason>`. A missing or unreadable
 `tasks.json` degrades to commit-date order with a `note` line, never to a failure.
+
+`merged-note` takes the branches that just landed and prints the `task_updates=[...]` an agent
+should post so the ledger stops calling them unmerged; nothing at all when there is nothing to say.
 """
 
 import argparse
+import contextlib
 import json
 import subprocess
 import sys
@@ -36,6 +42,9 @@ BUSY_STATUSES = frozenset({"open", "claimed", "cancelled"})
 # Already on main. Usually the branch is gone from the outstanding list by then; if it is not, a
 # task marked merged is not merged a second time.
 MERGED_STATUSES = frozenset({"merged"})
+# Statuses the hub accepts a `merged` update for. It refuses to merge a task that was never claimed
+# or pushed, and merged and cancelled are final, so naming one of those would be refused.
+MARKABLE_STATUSES = frozenset({"open", "claimed", "pushed"})
 
 
 def normalize(path: str) -> str:
@@ -400,10 +409,41 @@ def _needs(task: dict) -> list[str]:
     return [str(n) for n in needs] if isinstance(needs, list) else [str(needs)]
 
 
+def merged_note(branches: list[str], by_id: dict[str, dict] | None) -> str:
+    """Returns the update an agent should post so the ledger catches up with main, or `""`.
+
+    The hub never runs git, so a task still reads `pushed` after its branch is on main, and a task
+    waiting on it stays blocked in the ledger until someone says otherwise. `fast-forward.sh` is the
+    only thing in the picture that knows the merge happened, so it prints what to post and the human
+    hands it to whoever holds the token (transcript of 2026-12-03, entry 321).
+
+    Args:
+        branches: Branch names merged this run, in merge order.
+        by_id: The task ledger, or `None` when there is none.
+
+    Returns:
+        A `task_updates=[...]` line naming each landed task still short of `merged`, or empty when
+        there is no ledger, no landed branch belongs to a task, or all of them already read merged.
+    """
+    if not by_id:
+        return ""
+    by_branch = _group_by_branch(by_id)
+    ids: list[str] = []
+    for branch in branches:
+        for task in by_branch.get(branch, []):
+            task_id = str(task.get("id"))
+            if task.get("status") in MARKABLE_STATUSES and task_id not in ids:
+                ids.append(task_id)
+    if not ids:
+        return ""
+    entries = ", ".join(json.dumps({"id": i, "status": "merged"}) for i in ids)
+    return f"task_updates=[{entries}]"
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Reads branch rows on stdin and prints one decision per line."""
+    """Reads branch rows on stdin and prints either merge decisions or the post-merge update."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[1])
-    parser.add_argument("command", choices=["order"])
+    parser.add_argument("command", choices=["order", "merged-note"])
     parser.add_argument("--tasks", type=Path, default=Path("transcripts/tasks.json"))
     parser.add_argument("--check-owns", action="store_true")
     parser.add_argument("--main", dest="main_ref", default="main")
@@ -417,6 +457,15 @@ def main(argv: list[str] | None = None) -> int:
         for line in sys.stdin.read().split("\n")
         if line.strip()
     ]
+    if args.command == "merged-note":
+        # The script captures stdout and echoes it back as the post to make, so anything that is not
+        # that post goes to stderr: a ledger note printed here would read as an instruction.
+        with contextlib.redirect_stdout(sys.stderr):
+            tasks = load_tasks(args.tasks)
+        hint = merged_note([branch for branch, _ in rows], tasks)
+        if hint:
+            print(hint)
+        return 0
     for branch, reason in order(
         rows, load_tasks(args.tasks), args.check_owns, args.main_ref, args.repo
     ):

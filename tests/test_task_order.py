@@ -304,6 +304,45 @@ def test_no_ledger_does_not_call_every_branch_untracked(
     assert "not in the ledger" not in capsys.readouterr().out
 
 
+# ----- Post-merge ledger note --------------------------------------------------------------------
+
+
+def test_merged_branches_become_the_update_to_post() -> None:
+    # The hub never runs git, so the merge is invisible there until an agent posts. The branches
+    # that landed are the whole input, and they come out in the order they were merged.
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/a", "status": "pushed", "needs": []},
+        {"id": "T2", "branch": "agents/b", "status": "pushed", "needs": []},
+    )
+    assert task_order.merged_note(["agents/b", "agents/a"], tasks) == (
+        'task_updates=[{"id": "T2", "status": "merged"}, {"id": "T1", "status": "merged"}]'
+    )
+
+
+def test_the_note_skips_what_it_cannot_say() -> None:
+    # Already merged reads final, cancelled cannot be merged at all, a task with no branch did not
+    # land, and a branch the ledger does not know has no task to name. None belong in the post.
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/a", "status": "merged", "needs": []},
+        {"id": "T2", "branch": "agents/b", "status": "cancelled", "needs": []},
+        {"id": "T3", "status": "open", "needs": []},
+    )
+    assert task_order.merged_note(["agents/a", "agents/b", "agents/stray"], tasks) == ""
+
+
+def test_no_ledger_asks_for_no_update() -> None:
+    assert task_order.merged_note(["agents/a"], None) == ""
+
+
+def test_a_shared_branch_names_every_task_riding_on_it() -> None:
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/a", "status": "pushed", "needs": []},
+        {"id": "T2", "branch": "agents/a", "status": "claimed", "needs": []},
+    )
+    line = task_order.merged_note(["agents/a"], tasks)
+    assert '"T1"' in line and '"T2"' in line
+
+
 # ----- Ownership -------------------------------------------------------------------------------
 
 
