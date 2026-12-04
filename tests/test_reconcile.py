@@ -118,7 +118,9 @@ def test_merge_record_covers_pruned_branches(tmp_path: Path) -> None:
     engine, _stored, _clock = pushed_ledger()
     record = tmp_path / "merged.json"
     record.write_text('{"merged": ["T1", "T9"]}')
-    merged, warnings = reconcile_merged(engine, fake_git({"b1": 128, "b2": 128}), record)
+    merged, warnings = reconcile_merged(
+        engine, fake_git({"b1": 128, "b2": 128}), record
+    )
     assert merged == ["T1"]
     assert len(warnings) == 1 and "b2 (T2)" in warnings[0]
 
@@ -143,3 +145,45 @@ def test_stale_record_loses_to_git_when_the_branch_still_exists(tmp_path: Path) 
     assert len(warnings) == 2 and all("has commits main lacks" in w for w in warnings)
     merged, _ = reconcile_merged(engine, fake_git({"b1": 128, "b2": 0}), record)
     assert merged == ["T1", "T2"]
+
+
+def test_the_record_shapes_both_id_only_and_id_with_commit(tmp_path: Path) -> None:
+    # A record written before the commit was recorded keeps working beside one written after, so
+    # the upgrade needs no migration of the file on disk (entry 391).
+    engine, _stored, _clock = pushed_ledger()
+    record = tmp_path / "merged.json"
+    record.write_text('{"merged": ["T1", {"id": "T2", "sha": "sha-b2"}]}')
+    merged, warnings = reconcile_merged(
+        engine, fake_git({"b1": 128, "b2": 128, "sha-b2": 0}), record
+    )
+    assert merged == ["T1", "T2"] and warnings == []
+
+
+def test_a_recorded_commit_that_is_not_on_main_marks_nothing(tmp_path: Path) -> None:
+    # The pruned branch is the one case the record is believed, and the commit is what turns that
+    # from trust into a check: a record naming a commit main lacks describes a merge that is not
+    # there, so the task stays pushed and the warning says so.
+    engine, _stored, _clock = pushed_ledger()
+    record = tmp_path / "merged.json"
+    record.write_text('{"merged": [{"id": "T1", "sha": "sha-gone"}]}')
+    merged, warnings = reconcile_merged(
+        engine, fake_git({"b1": 128, "b2": 1, "sha-gone": 1}), record
+    )
+    assert merged == []
+    assert len(warnings) == 1 and "sha-gone" in warnings[0]
+
+
+def test_a_record_entry_of_neither_shape_warns_instead_of_becoming_a_name(
+    tmp_path: Path,
+) -> None:
+    # The old reader stringified anything it did not understand, so an object entry turned into a
+    # name matching no task and the task silently stopped being marked merged. A guess here would
+    # be worse than a dropped entry, so it is dropped and said out loud.
+    engine, _stored, _clock = pushed_ledger()
+    record = tmp_path / "merged.json"
+    record.write_text('{"merged": [{"task": "T1"}, "T2"]}')
+    merged, warnings = reconcile_merged(
+        engine, fake_git({"b1": 128, "b2": 128}), record
+    )
+    assert merged == ["T2"]
+    assert any("neither a task name" in w for w in warnings)

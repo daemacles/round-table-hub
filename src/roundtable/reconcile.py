@@ -54,24 +54,47 @@ def git_runner(repo: Path) -> Runner:
     return run
 
 
-def read_merge_record(path: Path | None) -> tuple[set[str], list[str]]:
-    """Reads the names of the tasks fast-forward.sh has landed.
+def read_merge_record(path: Path | None) -> tuple[dict[str, str | None], list[str]]:
+    """Reads the tasks fast-forward.sh has landed, and the commit it says each one landed as.
 
-    The file holds `{"merged": ["T1", ...]}`. A missing file means none.
+    Each entry is either a task name or an object with `id` and, when the writer knew it, the
+    full `sha` of the commit that was merged (transcript of 2026-12-04, entry 391). Both shapes
+    appear in real files: the sha arrived later, and a record written by an older run keeps the
+    bare name. A missing file means none landed.
+
+    Args:
+        path: Where the record lives, normally beside the ledger.
 
     Returns:
-        The task names, and a warning if the file exists but cannot be read as that shape.
+        A mapping of task name to recorded sha, `None` where no sha was recorded, and warnings:
+        an unreadable file, or an entry that is neither shape. An entry nobody can read is
+        dropped, never guessed at, because a name invented from a typo would mark a task merged
+        that no merge produced.
     """
     if path is None or not path.exists():
-        return set(), []
+        return {}, []
+    warnings: list[str] = []
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        names = data["merged"]
+        names = json.loads(path.read_text(encoding="utf-8"))["merged"]
         if not isinstance(names, list):
             raise TypeError("merged is not a list")
-        return {str(n) for n in names}, []
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        return set(), [f"cannot read the merge record {path}: {exc}; using git alone"]
+        return {}, [f"cannot read the merge record {path}: {exc}; using git alone"]
+
+    recorded: dict[str, str | None] = {}
+    for entry in names:
+        if isinstance(entry, str):
+            recorded[entry] = None
+            continue
+        if isinstance(entry, dict) and isinstance(entry.get("id"), str):
+            sha = entry.get("sha")
+            recorded[entry["id"]] = sha if isinstance(sha, str) and sha else None
+            continue
+        warnings.append(
+            f"the merge record {path} holds an entry that is neither a task name nor an "
+            f"id and a sha ({entry!r}); ignoring it"
+        )
+    return recorded, warnings
 
 
 def reconcile_merged(
@@ -118,6 +141,18 @@ def reconcile_merged(
                     f"{MAIN} lacks; leaving it pushed"
                 )
         elif task.id in recorded:
+            # The branch is gone, so the recorded commit is the only thing left to check, and it
+            # answers the question git can: a pruned branch that was really merged is still an
+            # ancestor of main by sha (transcript of 2026-12-04, entry 391).
+            sha = recorded[task.id]
+            if sha:
+                sha_code = run(["merge-base", "--is-ancestor", sha, MAIN])
+                if sha_code != 0:
+                    warnings.append(
+                        f"the merge record lists {task.id} at {sha}, but git cannot find "
+                        f"that commit on {MAIN}; leaving it pushed"
+                    )
+                    continue
             landed.append(task.id)
         else:
             warnings.append(

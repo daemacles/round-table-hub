@@ -542,16 +542,42 @@ def test_the_record_sits_beside_the_ledger() -> None:
 
 def test_the_record_starts_with_this_runs_merges(tmp_path: Path) -> None:
     record = tmp_path / "merged.json"
-    assert task_order.write_merge_record(record, ["T1", "T4"]) is None
+    assert task_order.write_merge_record(record, [("T1", None), ("T4", None)]) is None
     assert json.loads(record.read_text())["merged"] == ["T1", "T4"]
+
+
+def test_the_record_names_the_commit_each_task_landed_as(tmp_path: Path) -> None:
+    # An id asks the hub to trust the file; a commit lets it ask git, which is the only check left
+    # once `--prune` has deleted the branch (entry 391).
+    record = tmp_path / "merged.json"
+    assert task_order.write_merge_record(record, [("T1", "abc123")]) is None
+    assert json.loads(record.read_text())["merged"] == [{"id": "T1", "sha": "abc123"}]
+
+
+def test_an_id_recorded_without_a_commit_gains_one(tmp_path: Path) -> None:
+    # A run by an older script left the bare name; a later run that can name the commit fills it
+    # in rather than leaving the record half-explained forever.
+    record = tmp_path / "merged.json"
+    task_order.write_merge_record(record, [("T1", None)])
+    task_order.write_merge_record(record, [("T1", "abc123")])
+    assert json.loads(record.read_text())["merged"] == [{"id": "T1", "sha": "abc123"}]
+
+
+def test_a_commit_already_recorded_is_not_rewritten(tmp_path: Path) -> None:
+    # The first run is the one that saw the merge, so a later run naming a different commit for the
+    # same id means the record was overtaken, and silently overwriting it would hide that.
+    record = tmp_path / "merged.json"
+    task_order.write_merge_record(record, [("T1", "abc123")])
+    task_order.write_merge_record(record, [("T1", "def456")])
+    assert json.loads(record.read_text())["merged"] == [{"id": "T1", "sha": "abc123"}]
 
 
 def test_the_record_adds_and_never_removes(tmp_path: Path) -> None:
     # The hub applies the record to `pushed` tasks alone, so an id that has since been merged marks
     # nothing; dropping an id would lose the proof a prune already deleted the branch for.
     record = tmp_path / "merged.json"
-    task_order.write_merge_record(record, ["T1"])
-    task_order.write_merge_record(record, ["T2", "T1"])
+    task_order.write_merge_record(record, [("T1", None)])
+    task_order.write_merge_record(record, [("T2", None), ("T1", None)])
     assert json.loads(record.read_text())["merged"] == ["T1", "T2"]
 
 
@@ -560,7 +586,7 @@ def test_an_unreadable_record_is_replaced_and_said_so(tmp_path: Path) -> None:
     # damage than it is worth keeping: replace it, but tell the operator.
     record = tmp_path / "merged.json"
     record.write_text("{not json")
-    warning = task_order.write_merge_record(record, ["T1"])
+    warning = task_order.write_merge_record(record, [("T1", None)])
     assert warning is not None and "could not be read" in warning
     assert json.loads(record.read_text())["merged"] == ["T1"]
 
