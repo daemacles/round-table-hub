@@ -89,7 +89,8 @@ def test_a_long_inline_code_span_is_passed():
 
 
 def test_a_long_link_is_passed():
-    text = "read [Claude Code docs](https://code.claude.com/docs/en/messaging) for more"
+    """A link is unbreakable even when every word in it would fit on its own line."""
+    text = "read [the Claude Code cross session messaging guide](https://example.invalid/docs) now"
     assert find(text) == []
 
 
