@@ -35,6 +35,11 @@
     mermaidPromise: null,
     mermaidCounter: 0,
     mermaidPending: 0,
+    asksOpen: [],
+    asksAll: [],
+    asksOpenSig: "",
+    asksDrawerOpen: false,
+    asksShowClosed: false,
   };
 
   const els = {
@@ -49,6 +54,15 @@
     pauseReasonText: document.getElementById("pause-reason-text"),
     toggleSettingsBtn: document.getElementById("toggle-settings-btn"),
     settingsPanel: document.getElementById("settings-panel"),
+    toggleAsksBtn: document.getElementById("toggle-asks-btn"),
+    asksBadge: document.getElementById("asks-badge"),
+    asksDrawer: document.getElementById("asks-drawer"),
+    closeAsksBtn: document.getElementById("close-asks-btn"),
+    asksOpenCount: document.getElementById("asks-open-count"),
+    asksShowClosed: document.getElementById("asks-show-closed"),
+    asksOpenList: document.getElementById("asks-open-list"),
+    asksClosedSection: document.getElementById("asks-closed-section"),
+    asksClosedList: document.getElementById("asks-closed-list"),
     transcript: document.getElementById("transcript"),
     emptyState: document.getElementById("empty-state"),
     jumpLatestBtn: document.getElementById("jump-latest-btn"),
@@ -534,6 +548,11 @@
         row.appendChild(passText);
       }
       if (timeText) row.appendChild(el("span", "ml-auto font-mono text-[11px] text-slate-600", timeText));
+      const askMeta = buildAskMetaStrip(entry);
+      if (askMeta) {
+        askMeta.classList.add("w-full", "mt-0.5");
+        row.appendChild(askMeta);
+      }
       els.transcript.appendChild(row);
     } else {
       const isHuman = entry.speaker === humanName();
@@ -556,6 +575,11 @@
       const body = renderMessageBody(entry.text, isHuman, shouldScroll, entry.mentions);
       card.appendChild(head);
       card.appendChild(body);
+      const askMeta = buildAskMetaStrip(entry);
+      if (askMeta) {
+        askMeta.classList.add("mt-2", "pt-1.5", "border-t", "border-slate-800/80");
+        card.appendChild(askMeta);
+      }
       els.transcript.appendChild(card);
     }
 
@@ -564,6 +588,32 @@
     } else {
       els.jumpLatestBtn.classList.remove("hidden");
     }
+  }
+
+  function buildAskMetaStrip(entry) {
+    const asks = Array.isArray(entry.asks) ? entry.asks : [];
+    const closes = Array.isArray(entry.closes) ? entry.closes : [];
+    if (!asks.length && !closes.length) return null;
+    const strip = el("div", "flex flex-wrap items-center gap-2 text-[11px] text-slate-400");
+    if (asks.length) {
+      strip.appendChild(
+        el(
+          "span",
+          "px-1.5 py-0.5 rounded bg-amber-950/70 border border-amber-700/70 text-amber-200 font-medium",
+          `asks: ${asks.join(" · ")}`
+        )
+      );
+    }
+    if (closes.length) {
+      strip.appendChild(
+        el(
+          "span",
+          "px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-800/70 text-emerald-300 font-mono",
+          `strikes: ${closes.join(", ")}`
+        )
+      );
+    }
+    return strip;
   }
 
   function showReply(ok, text, sourceLine) {
@@ -575,7 +625,7 @@
     if (sourceLine) {
       row.appendChild(el("span", "text-slate-500 shrink-0", sourceLine));
     }
-    row.appendChild(el("span", "break-words", `» ${text}`));
+    row.appendChild(el("span", "break-words whitespace-pre-wrap", `» ${text}`));
     els.repliesBar.appendChild(row);
     while (els.repliesBar.children.length > 8) {
       els.repliesBar.removeChild(els.repliesBar.firstChild);
@@ -631,7 +681,137 @@
     els.btnRestart.disabled = !state.connected;
 
     renderRoster(s);
+    syncAsksFromStatus(s);
     syncLimits(s.limits || {});
+  }
+
+  function createAskListItem(ask, isClosed, isEnded) {
+    const li = el(
+      "li",
+      isClosed
+        ? "rounded-md border border-slate-800/80 bg-slate-950/40 px-2.5 py-2 opacity-75"
+        : "rounded-md border border-slate-800 bg-slate-950/70 px-2.5 py-2"
+    );
+    li.dataset.askId = ask.id;
+    li.dataset.askStatus = isClosed ? "closed" : "open";
+
+    const row = el("label", "flex items-start gap-2 cursor-pointer");
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = isClosed;
+    checkbox.disabled = isEnded;
+    checkbox.title = isClosed ? `Reopen ${ask.id}` : `Mark ${ask.id} done`;
+    checkbox.className = "mt-0.5 rounded border-slate-600 bg-slate-950 text-indigo-500 cursor-pointer shrink-0";
+    checkbox.addEventListener("change", async () => {
+      checkbox.disabled = true;
+      const cmd = isClosed ? `/reopen ${ask.id}` : `/done ${ask.id}`;
+      await sendLine(cmd);
+      if (state.asksShowClosed) {
+        await fetchAllAsks();
+      }
+    });
+
+    const content = el("div", "min-w-0 flex-1 space-y-1");
+    const head = el("div", "flex items-baseline gap-1.5 flex-wrap");
+    head.appendChild(
+      el(
+        "span",
+        isClosed
+          ? "px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-400 text-[10px] font-mono font-semibold shrink-0"
+          : "px-1.5 py-0.5 rounded bg-amber-950/80 border border-amber-700/70 text-amber-200 text-[10px] font-mono font-semibold shrink-0",
+        ask.id
+      )
+    );
+    head.appendChild(
+      el(
+        "span",
+        isClosed ? "break-words line-through text-slate-400" : "break-words text-slate-100",
+        ask.text
+      )
+    );
+
+    const metaParts = [`by ${ask.by}`, `#${ask.seq}`];
+    if (isClosed && ask.closed_by) {
+      metaParts.push(`done by ${ask.closed_by}`);
+      const closedTime = formatTime(ask.closed_at);
+      if (closedTime) metaParts.push(closedTime);
+    } else {
+      const openTime = formatTime(ask.created_at);
+      if (openTime) metaParts.push(openTime);
+    }
+    content.appendChild(head);
+    content.appendChild(el("div", "text-[11px] font-mono text-slate-500", metaParts.join(" · ")));
+
+    row.appendChild(checkbox);
+    row.appendChild(content);
+    li.appendChild(row);
+    return li;
+  }
+
+  function renderAsksDrawer() {
+    const isEnded = Boolean(state.status && state.status.state === "ended");
+    els.asksOpenList.replaceChildren();
+    if (!state.asksOpen.length) {
+      els.asksOpenList.appendChild(el("li", "text-slate-500 italic", "No open asks."));
+    } else {
+      for (const ask of state.asksOpen) {
+        els.asksOpenList.appendChild(createAskListItem(ask, false, isEnded));
+      }
+    }
+
+    if (!state.asksShowClosed) {
+      els.asksClosedSection.classList.add("hidden");
+      return;
+    }
+
+    els.asksClosedSection.classList.remove("hidden");
+    els.asksClosedList.replaceChildren();
+    const closedAsks = state.asksAll.filter((a) => a.status !== "open");
+    if (!closedAsks.length) {
+      els.asksClosedList.appendChild(el("li", "text-slate-500 italic", "No completed asks yet."));
+      return;
+    }
+    for (const ask of closedAsks) {
+      els.asksClosedList.appendChild(createAskListItem(ask, true, isEnded));
+    }
+  }
+
+  async function fetchAllAsks() {
+    try {
+      const resp = await fetch("/human/asks?all=1");
+      if (!resp.ok) return;
+      const data = await resp.json();
+      state.asksAll = Array.isArray(data.asks) ? data.asks : [];
+      renderAsksDrawer();
+    } catch (_err) {
+      // Follow loop reports disconnects.
+    }
+  }
+
+  function syncAsksFromStatus(s) {
+    const openAsks = Array.isArray(s.asks) ? s.asks : [];
+    const sig = openAsks.map((a) => `${a.id}:${a.status}:${a.text}`).join("|");
+    state.asksOpen = openAsks;
+    els.asksBadge.textContent = String(openAsks.length);
+    els.asksBadge.classList.toggle("hidden", openAsks.length === 0);
+    els.asksOpenCount.textContent = `${openAsks.length} open`;
+    renderAsksDrawer();
+    if (sig !== state.asksOpenSig) {
+      state.asksOpenSig = sig;
+      if (state.asksDrawerOpen && state.asksShowClosed) {
+        fetchAllAsks();
+      }
+    }
+  }
+
+  function setAsksDrawerOpen(open) {
+    state.asksDrawerOpen = Boolean(open);
+    els.asksDrawer.classList.toggle("hidden", !state.asksDrawerOpen);
+    els.toggleAsksBtn.setAttribute("aria-expanded", String(state.asksDrawerOpen));
+    renderAsksDrawer();
+    if (state.asksDrawerOpen && state.asksShowClosed) {
+      fetchAllAsks();
+    }
   }
 
   function renderRoster(s) {
@@ -1037,8 +1217,18 @@
           continue;
         }
         if (data.status) renderStatus(data.status);
+        let sawAskEvent = false;
         for (const entry of data.entries || []) {
           appendEntry(entry);
+          if (
+            entry.event &&
+            (entry.event.type === "ask_closed" || entry.event.type === "ask_reopened")
+          ) {
+            sawAskEvent = true;
+          }
+        }
+        if (sawAskEvent && state.asksDrawerOpen && state.asksShowClosed) {
+          await fetchAllAsks();
         }
         document.documentElement.dataset.rtReady = "true";
       } catch (_err) {
@@ -1062,6 +1252,23 @@
     els.toggleSettingsBtn.addEventListener("click", () => {
       const hidden = els.settingsPanel.classList.toggle("hidden");
       els.toggleSettingsBtn.setAttribute("aria-expanded", hidden ? "false" : "true");
+    });
+
+    els.toggleAsksBtn.addEventListener("click", () => {
+      setAsksDrawerOpen(!state.asksDrawerOpen);
+    });
+
+    els.closeAsksBtn.addEventListener("click", () => {
+      setAsksDrawerOpen(false);
+    });
+
+    els.asksShowClosed.addEventListener("change", () => {
+      state.asksShowClosed = els.asksShowClosed.checked;
+      if (state.asksShowClosed) {
+        fetchAllAsks();
+      } else {
+        renderAsksDrawer();
+      }
     });
 
     els.lineInput.addEventListener("input", () => {

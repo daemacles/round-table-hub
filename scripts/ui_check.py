@@ -23,6 +23,8 @@ from typing import Any
 
 import httpx
 import websockets
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
 
 VENDOR_ASSETS = (
     "/ui/static/vendor/marked.min.js",
@@ -421,6 +423,89 @@ async def run_cdp_assertions(
         assert menu_keys["hiddenOnExactMention"] is True, menu_keys
         assert menu_keys["submitsOnExactMentionEnter"] == 3, menu_keys
         print(f"PASS menu Enter/Esc completion behavior: {menu_keys}")
+
+        async with (
+            streamable_http_client(f"{base}/mcp") as (r1, w1),
+            ClientSession(r1, w1) as agent_a,
+            streamable_http_client(f"{base}/mcp") as (r2, w2),
+            ClientSession(r2, w2) as agent_b,
+        ):
+            await agent_a.initialize()
+            await agent_b.initialize()
+            join_a = await agent_a.call_tool("join", {"name": "a", "description": "a"})
+            join_b = await agent_b.call_tool("join", {"name": "b", "description": "b"})
+            key_a = join_a.content[0].text.split("Your key is ")[1].split()[0]
+            key_b = join_b.content[0].text.split("Your key is ")[1].split()[0]
+
+            started = (
+                await client.post(f"{base}/human/line", json={"line": "/start asks ui test"})
+            ).json()
+            assert started["ok"], started
+
+            status = (await client.get(f"{base}/status")).json()
+            holder = status["holder"]
+            first_agent, first_key = (
+                (agent_a, key_a) if holder == "a" else (agent_b, key_b)
+            )
+            await first_agent.call_tool("wait_for_turn", {"key": first_key})
+            await first_agent.call_tool(
+                "post",
+                {
+                    "key": first_key,
+                    "text": "checking asks drawer",
+                    "asks": ["Verify drawer <img src=x onerror=window.__askXss=1>"],
+                },
+            )
+
+        await cdp.wait_until(
+            "document.getElementById('asks-badge')?.textContent === '1' && "
+            "!document.getElementById('asks-badge')?.classList.contains('hidden')"
+        )
+        opened_drawer = await cdp.eval(
+            """(() => {
+              document.getElementById('toggle-asks-btn').click();
+              const drawerVisible = !document.getElementById('asks-drawer').classList.contains('hidden');
+              const row = document.querySelector('#asks-open-list [data-ask-id="A1"]');
+              const text = row ? row.textContent : '';
+              document.getElementById('asks-show-closed').click();
+              return {
+                drawerVisible,
+                hasRow: Boolean(row),
+                text,
+                askXss: Boolean(window.__askXss),
+              };
+            })()"""
+        )
+        assert opened_drawer["drawerVisible"] is True, opened_drawer
+        assert opened_drawer["hasRow"] is True, opened_drawer
+        assert "<img src=x onerror=window.__askXss=1>" in opened_drawer["text"], opened_drawer
+        assert opened_drawer["askXss"] is False, opened_drawer
+
+        await cdp.eval(
+            "document.querySelector('#asks-open-list [data-ask-id=\"A1\"] input[type=\"checkbox\"]').click()"
+        )
+        await cdp.wait_until(
+            "document.getElementById('asks-badge')?.classList.contains('hidden') && "
+            "Boolean(document.querySelector('#asks-closed-list [data-ask-id=\"A1\"] .line-through'))"
+        )
+
+        await cdp.eval(
+            "document.querySelector('#asks-closed-list [data-ask-id=\"A1\"] input[type=\"checkbox\"]').click()"
+        )
+        await cdp.wait_until(
+            "!document.getElementById('asks-badge')?.classList.contains('hidden') && "
+            "document.getElementById('asks-badge')?.textContent === '1' && "
+            "Boolean(document.querySelector('#asks-open-list [data-ask-id=\"A1\"]'))"
+        )
+
+        closed_drawer = await cdp.eval(
+            """(() => {
+              document.getElementById('close-asks-btn').click();
+              return document.getElementById('asks-drawer').classList.contains('hidden');
+            })()"""
+        )
+        assert closed_drawer is True, closed_drawer
+        print("PASS asks drawer, badge, /done, /reopen, and XSS check")
 
         if screenshot_path is not None:
             shot = await cdp.call("Page.captureScreenshot", {"format": "png"})
