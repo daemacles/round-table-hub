@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from roundtable import messages
 from roundtable.asks import normalize_id
-from roundtable.engine import Engine, Refusal
+from roundtable.engine import HUMAN, Engine, Refusal
 from roundtable.limits import DEFAULTS, LIMIT_INFO
 
 
@@ -64,8 +64,9 @@ COMMANDS: tuple[Command, ...] = (
     Command("/end", "/end", "End the session for good"),
     Command(
         "/restart",
-        "/restart",
-        "Restart the hub on the code now on disk, keeping the session",
+        "/restart [cancel]",
+        "Restart the hub on the code now on disk, keeping the session; with cancel, "
+        "withdraw a restart the agents proposed",
     ),
 )
 
@@ -153,6 +154,9 @@ def handle_line(engine: Engine, line: str) -> Reply:
             case "/end":
                 engine.end()
                 return Reply(True, "Session ended.")
+            case "/restart" if rest.lower() == "cancel":
+                engine.cancel_restart(HUMAN)
+                return Reply(True, "Cancelled the agents' restart proposal.")
             case "/restart":
                 return Reply(
                     True,

@@ -32,6 +32,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from roundtable import messages
+from roundtable import restart_vote as rv
 from roundtable.console import Console
 from roundtable.engine import Engine, Refusal, TurnStatus
 from roundtable.human_commands import handle_line
@@ -73,8 +74,12 @@ TOOL_POST = (
     "to-do list until struck. Strike asks the human has done with closes, such as ['A3']. "
     "Split work into tasks with tasks=[{title, owns: [repository paths, folders ending in /], "
     "needs: [task names]}], and change them with task_updates=[{id, claim, release, "
-    "heads_down, status: pushed|merged|cancelled, branch}]. A claim is refused while a needed "
-    "task is unmerged or another active task owns an overlapping path."
+    "heads_down, status: pushed|merged|cancelled, branch, review: approve|changes, tip}]; "
+    "review another agent's pushed work with the commit name of the tip you reviewed. A claim "
+    "is refused while a needed task is unmerged or another active task owns an overlapping "
+    "path. To restart the hub after landing work on main, post restart='propose' saying why; "
+    "the other seats answer on their turns with restart='accept' or restart='object' and a "
+    "reason, and the hub restarts once all of them accept."
 )
 TOOL_READ = (
     "Reread the transcript, for example to catch up after joining or after your context was "
@@ -128,6 +133,10 @@ class Hub:
         self._open_waits = 0
         self._server: uvicorn.Server | None = None
         self.engine = engine
+        # Restart proposals wait for fast-forward.sh's merge lock in the folder the hub runs
+        # from, which is the repository it serves.
+        lock = rv.merge_lock_path(Path.cwd())
+        engine.merge_running = lambda: rv.merge_running(lock)
         self.console = console
         self.port = port
         self._changed = asyncio.Event()
@@ -146,11 +155,24 @@ class Hub:
         """Wakes every waiting call so it rechecks the session. Call after any engine change.
 
         Side effects:
-            Rewrites the tasks file if the task list changed.
+            Rewrites the tasks file if the task list changed. Starts the restart the agents
+            agreed to, once, after this call's waiters have been woken.
         """
         self._write_tasks_file()
         self._changed.set()
         self._changed = asyncio.Event()
+        if self.engine.restart_agreed and not self._stopping:
+            try:
+                asyncio.get_running_loop().call_soon(self._restart_by_agreement)
+            except RuntimeError:
+                self._restart_by_agreement()
+
+    def _restart_by_agreement(self) -> None:
+        """Restarts the hub because the agents agreed; see `restart_vote`."""
+        if self._stopping:
+            return
+        self.console.info("restart agreed by the agents")
+        self.request_restart()
 
     def _write_tasks_file(self) -> None:
         """Replaces the tasks file with the current task list, if it has changed.
@@ -231,6 +253,7 @@ class Hub:
             closes: list[str] | None = None,
             tasks: list[dict[str, Any]] | None = None,
             task_updates: list[dict[str, Any]] | None = None,
+            restart: Literal["propose", "accept", "object"] | None = None,
         ) -> str:
             seq = self._call(
                 self.engine.post,
@@ -242,6 +265,7 @@ class Hub:
                 closes,
                 tasks,
                 task_updates,
+                restart,
             )
             return messages.next_after_post(seq)
 
@@ -366,6 +390,15 @@ class Hub:
                 else messages.next_not_in_rotation()
             )
         hint = messages.mentioned_hint(entries, ctx["name"])
+        proposal = self.engine.restart_proposal()
+        if (
+            status is TurnStatus.YOUR_TURN
+            and proposal
+            and ctx["name"] in proposal["waiting"]
+        ):
+            hint += messages.render_restart_proposal(
+                proposal["by"], proposal["seq"], proposal["reason"]
+            )
         # Only the token holder can strike or add asks and tasks, so only its turn carries
         # the lists.
         asks = (
@@ -465,6 +498,7 @@ class Hub:
             "limits": s.limits,
             "asks": s.asks,
             "tasks": s.tasks,
+            "restart": s.restart,
         }
 
     # ----- Lifecycle -------------------------------------------------------------------------
