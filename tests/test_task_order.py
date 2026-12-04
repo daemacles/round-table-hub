@@ -6,6 +6,7 @@ this file never runs git.
 """
 
 import importlib.util
+import io
 import json
 import subprocess
 import sys
@@ -562,3 +563,42 @@ def test_an_unreadable_record_is_replaced_and_said_so(tmp_path: Path) -> None:
     warning = task_order.write_merge_record(record, ["T1"])
     assert warning is not None and "could not be read" in warning
     assert json.loads(record.read_text())["merged"] == ["T1"]
+
+
+def test_the_record_command_writes_a_file_and_says_nothing_on_stdout(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # `order` speaks on stdout and the script reads it, so a second subcommand that also spoke there
+    # would have its notes read as instructions. Everything it has to say goes to stderr (entry 352).
+    tasks = tmp_path / "tasks.json"
+    tasks.write_text(
+        json.dumps(
+            {
+                "tasks": [
+                    {"id": "T1", "branch": "agents/a", "status": "pushed", "needs": []}
+                ]
+            }
+        )
+    )
+    record = tmp_path / "merged.json"
+    monkeypatch.setattr(sys, "stdin", io.StringIO("agents/a\n"))
+    assert (
+        task_order.main(["record", "--tasks", str(tasks), "--record", str(record)]) == 0
+    )
+    assert json.loads(record.read_text())["merged"] == ["T1"]
+    assert capsys.readouterr().out == ""
+
+
+def test_a_missing_ledger_leaves_the_record_command_silent_on_stdout(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = tmp_path / "merged.json"
+    monkeypatch.setattr(sys, "stdin", io.StringIO("agents/a\n"))
+    assert (
+        task_order.main(
+            ["record", "--tasks", str(tmp_path / "nope.json"), "--record", str(record)]
+        )
+        == 0
+    )
+    assert not record.exists()
+    assert capsys.readouterr().out == ""

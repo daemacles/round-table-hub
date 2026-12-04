@@ -232,6 +232,9 @@ def test_no_ledger_writes_no_record(repo: Path) -> None:
     out = run(repo)
     assert out.returncode == 0, out.stdout + out.stderr
     assert read_record(repo) is None
+    # The script reads the tab-separated lines `order` prints; a record note escaping on stdout
+    # would reach the operator as if it were a decision.
+    assert "note\t" not in out.stdout
 
 
 def test_the_restart_is_offered_before_the_paste(repo: Path) -> None:

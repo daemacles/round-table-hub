@@ -597,16 +597,17 @@ def main(argv: list[str] | None = None) -> int:
             print(hint)
         return 0
     if args.command == "record":
-        # Nothing on stdout: the script lets this stream reach the terminal, and an empty record is
-        # not worth a line. Failures are the operator's business, so they go out as notes.
-        branches = [branch for branch, _ in rows]
-        ids = landed_ids(branches, load_tasks(args.tasks))
-        destination = args.record or record_path(args.tasks)
-        if not ids and not destination.exists():
-            return 0
-        warning = write_merge_record(destination, ids)
-        if warning:
-            with contextlib.redirect_stdout(sys.stderr):
+        # Nothing on stdout: this subcommand's output is a file, so every note it makes belongs on
+        # stderr, including the ledger reader's own. An empty record is not worth a line.
+        with contextlib.redirect_stdout(sys.stderr):
+            ids = landed_ids([branch for branch, _ in rows], load_tasks(args.tasks))
+            destination = args.record or record_path(args.tasks)
+            warning = (
+                None
+                if not ids and not destination.exists()
+                else (write_merge_record(destination, ids))
+            )
+            if warning:
                 note(warning)
         return 0
     for branch, reason in order(
