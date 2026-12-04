@@ -424,3 +424,51 @@ def test_failed_tests_write_no_record_and_keep_the_branch(repo: Path) -> None:
     assert "No merge record was written" in out.stderr
     assert read_record(repo) is None
     assert "agents/a" in git(repo, "branch", "--format=%(refname:short)")
+
+
+def test_only_succeeds_although_an_unrelated_branch_is_held(repo: Path) -> None:
+    # Someone else's work in flight is not this run's failure. It is still reported, because the
+    # operator wants to know what is waiting, but it does not decide the exit code (entry 380).
+    add_branch(repo, "agents/a", "src/a.py")
+    add_branch(repo, "agents/b", "src/b.py")
+    write_ledger(
+        repo,
+        {
+            "id": "T1",
+            "branch": "agents/a",
+            "status": "pushed",
+            "owns": ["src/a.py"],
+            "needs": [],
+        },
+        {
+            "id": "T2",
+            "branch": "agents/b",
+            "status": "claimed",
+            "claimed_by": "Other",
+            "owns": ["src/b.py"],
+            "needs": [],
+        },
+    )
+    out = run(repo, "--check-owns", "--only", "agents/a")
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert merged_already(repo, "agents/a")
+    assert not merged_already(repo, "agents/b")
+    assert "Held back by the task ledger: agents/b" in out.stdout
+
+
+def test_a_named_branch_that_is_held_still_fails_the_run(repo: Path) -> None:
+    add_branch(repo, "agents/a", "src/a.py")
+    write_ledger(
+        repo,
+        {
+            "id": "T1",
+            "branch": "agents/a",
+            "status": "claimed",
+            "claimed_by": "Other",
+            "owns": ["src/a.py"],
+            "needs": [],
+        },
+    )
+    out = run(repo, "--check-owns", "--only", "agents/a")
+    assert out.returncode == 1
+    assert "Nothing to merge for --only agents/a" in out.stderr

@@ -128,7 +128,7 @@ main() {
                 --repo "$PWD" "${order_args[@]+"${order_args[@]}"}"
     )
 
-    local -a order=() held=()
+    local -a order=() held=() held_report=()
     local line kind name reason
     for line in "${plan[@]}"; do
         IFS=$'\t' read -r kind name reason <<<"$line"
@@ -139,6 +139,8 @@ main() {
             *) echo "Note: $line" ;;
         esac
     done
+
+    held_report=("${held[@]+"${held[@]}"}")
 
     # An agent that runs the merge must not decide for the whole table: `--only` lands the named
     # branches and leaves the rest for their own reviews. The order the ledger chose is kept.
@@ -161,6 +163,16 @@ main() {
             fi
         done
         order=("${chosen[@]+"${chosen[@]}"}")
+        # A branch this run was not asked to touch cannot make the run a failure. It is still reported,
+        # so the operator sees what else is waiting, but only a named branch decides the exit code.
+        local -a blocking=()
+        local h
+        for h in "${held[@]+"${held[@]}"}"; do
+            for want in "${only[@]}"; do
+                [[ "$h" == "$want" ]] && blocking+=("$h")
+            done
+        done
+        held=("${blocking[@]+"${blocking[@]}"}")
     fi
 
     echo "Outstanding branches, in merge order:"
@@ -168,7 +180,7 @@ main() {
     for b in "${order[@]+"${order[@]}"}"; do
         echo "  $b  $(git log -1 --format='%h %s' "$b")"
     done
-    if ((${#held[@]})); then
+    if ((${#held_report[@]})); then
         echo "Held back by the task ledger:"
         for line in "${plan[@]}"; do
             IFS=$'\t' read -r kind name reason <<<"$line"
@@ -233,8 +245,8 @@ main() {
     if ((${#skipped[@]})); then
         echo "Skipped because of conflicts, merge by hand: ${skipped[*]}"
     fi
-    if ((${#held[@]})); then
-        echo "Held back by the task ledger: ${held[*]}"
+    if ((${#held_report[@]})); then
+        echo "Held back by the task ledger: ${held_report[*]}"
     fi
 
     if ((run_tests)) && ((${#merged[@]})); then

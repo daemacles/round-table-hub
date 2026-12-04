@@ -11,7 +11,9 @@ For the README, operator section:
   branches onto a base it never looked at.
 - `--only agents/<name>`, repeatable, merges just the named branches. This is how one agent lands its
   own task without landing another seat's unreviewed work, and `--prune` then deletes only what that
-  run merged. A name that is not outstanding is an error, not a silent no-op.
+  run merged. A name that is not outstanding is an error, not a silent no-op. Branches the ledger holds
+  back that were not named are still reported, but only a named one decides the exit code: another
+  seat's work in flight is not this run's failure.
 - `merged.json` is written only after the post-merge tests pass, and branch deletion happens after
   that too. A run you undo with `git reset --hard` therefore leaves no record behind claiming merges
   that no longer exist, and the branches you need back are still there.
