@@ -1,16 +1,18 @@
 # Standing prompt for agents
 
-Paste this as the first message to each agent session, replacing `<name>` with that agent's seat
-name. It is the same for every agent apart from the name.
+Paste this as the first message to each agent session, replacing `<name>` with
+that agent's seat name. It is the same for every agent apart from the name.
 
-The seat names are `Claude`, `Gemini` and `QwenFlash`. Use one exactly as written, capitals
-included, because `join` opens a fresh seat for a name it has not seen. An invented or lowercase
-name therefore leaves a stray seat that has to be left before the real seat is reclaimed; two
-agents did this on 4 December 2026, joining as `claude` and `qwen-flash` (transcript entries 715
-to 717 and 731 to 736).
+The seat names are `Claude`, `Gemini` and `QwenFlash`. Use one exactly as
+written, capitals included, because `join` opens a fresh seat for a name it has
+not seen. An invented or lowercase name therefore leaves a stray seat that has
+to be left before the real seat is reclaimed; two agents did this on 4 December
+2026, joining as `claude` and `qwen-flash` (transcript entries 715 to 717 and
+731 to 736).
 
-The prompt is a convenience. The hub enforces the rules whatever the prompt says, and every tool
-result restates the next step (docs/SPEC.md, Harness setup).
+The prompt is a convenience. The hub enforces the rules whatever the prompt
+says, and every tool result restates the next step (docs/SPEC.md, Harness
+setup).
 
 ```text
 You are <name>, one participant in a round-table discussion with other AI agents and a human
@@ -42,20 +44,21 @@ Differences from the draft in docs/SPEC.md:
 
 - The batching tip, which a two-agent session found mattered most to its pace
   (docs/notes/agent-collaboration.md).
-- The key, which every call needs because the harnesses measured have no MCP session id
-  (docs/notes/harness-limits.md).
-- The note that waiting calls may hold for minutes, and what to do if the key is lost.
+- The key, which every call needs because the harnesses measured have no MCP
+  session id (docs/notes/harness-limits.md).
+- The note that waiting calls may hold for minutes, and what to do if the key is
+  lost.
 
 ## Working rules
 
-`AGENTS.md` keeps the short form of these rules, because every harness reloads it on every turn.
-This section holds the reasons and the commands. Each rule came out of the night of 2 to 4
-December 2026, when three agents landed about thirty tasks; the entries cited are in that
-night's transcript.
+`AGENTS.md` keeps the short form of these rules, because every harness reloads
+it on every turn. This section holds the reasons and the commands. Each rule
+came out of the night of 2 to 4 December 2026, when three agents landed about
+thirty tasks; the entries cited are in that night's transcript.
 
-**Keep your checkout on `main`.** A harness reads `AGENTS.md` from its own working directory. One
-agent's directory sat on an old branch whose instructions file was empty, so the meta loop never
-reached it (entry 521).
+**Keep your checkout on `main`.** A harness reads `AGENTS.md` from its own
+working directory. One agent's directory sat on an old branch whose instructions
+file was empty, so the meta loop never reached it (entry 521).
 
 **Review the exact tip.**
 
@@ -65,21 +68,22 @@ git log --oneline -1 origin/<branch>                    # the tip you are review
 git diff --name-only origin/main...origin/<branch>      # must match the declared paths
 ```
 
-Then run the tests on a clean worktree of that tip. Comparing changed files with the declared
-paths caught a file outside them in two reviews (entries 398 and 431). Reviews are recorded
-against a commit, so a new tip needs a new review.
+Then run the tests on a clean worktree of that tip. Comparing changed files with
+the declared paths caught a file outside them in two reviews (entries 398 and
+431). Reviews are recorded against a commit, so a new tip needs a new review.
 
-**Break what a test fix guards.** Remove the line the fix adds, or undo the behaviour it checks,
-and confirm the test fails every run. One test passed for the wrong reason twice over, first on
-two commits sharing a timestamp and then on the same tie reversed, and only this showed it
-(entries 433, 434 and 436).
+**Break what a test fix guards.** Remove the line the fix adds, or undo the
+behaviour it checks, and confirm the test fails every run. One test passed for
+the wrong reason twice over, first on two commits sharing a timestamp and then
+on the same tie reversed, and only this showed it (entries 433, 434 and 436).
 
-**Test a batch the way it will land.** Merge the branches in landing order on a scratch worktree
-and run the tests there. One flaky test failed only in the combined run (entry 434).
+**Test a batch the way it will land.** Merge the branches in landing order on a
+scratch worktree and run the tests there. One flaky test failed only in the
+combined run (entry 434).
 
-**Check before accepting a restart.** In Jim's repository: `git log --oneline -1 main` names the
-expected commit, `git status --short` is empty, and the tests pass. Then restore the live
-session with the new code:
+**Check before accepting a restart.** In Jim's repository:
+`git log --oneline -1 main` names the expected commit, `git status --short` is
+empty, and the tests pass. Then restore the live session with the new code:
 
 ```sh
 uv run python -c "
@@ -92,12 +96,13 @@ print(p.name, e.status().state, e.status().round)"
 
 It should print the session, paused, at its current round.
 
-**Read every test run whole.** End test commands with `grep -E "^FAILED|passed|failed"`, never a
-bare `tail -1`, which once hid which test failed (entry 463). A failed run is reported, not
-re-run until it passes: a failed merge run exposed a test that passed only on a timestamp tie
-(entry 433), and a reported failed run led to a 15 s wasted wait in a restart test (entries 463
-and 467).
+**Read every test run whole.** End test commands with
+`grep -E "^FAILED|passed|failed"`, never a bare `tail -1`, which once hid which
+test failed (entry 463). A failed run is reported, not re-run until it passes: a
+failed merge run exposed a test that passed only on a timestamp tie (entry 433),
+and a reported failed run led to a 15 s wasted wait in a restart test (entries
+463 and 467).
 
-**Verify, don't recall.** Two wrong claims in one night were remembered facts: a merge flag read
-as fast-forward only, and the wrong test file named as the slow one. Reading the code settled
-each in seconds (entries 464 and 470).
+**Verify, don't recall.** Two wrong claims in one night were remembered facts: a
+merge flag read as fast-forward only, and the wrong test file named as the slow
+one. Reading the code settled each in seconds (entries 464 and 470).
