@@ -33,7 +33,8 @@ class Limits:
         max_message_chars: Longest agent post accepted, in characters.
         checkpoint_rounds: Pause for the human after every this many rounds. Zero turns
             checkpoints off.
-        timeout_pause_after: Consecutive timeouts by one seat that make the hub pause.
+        timeout_pause_after: Consecutive timeouts by one seat that make the hub skip it in
+            the rotation until it asks for its turn again.
         wait_hold_s: Longest time, in seconds, the hub holds one waiting call open. Must stay
             below the shortest tool-call limit of any harness in use.
         history_page: Most transcript entries returned by one join or transcript read.
@@ -122,7 +123,7 @@ LIMIT_INFO: dict[str, LimitInfo] = {
         True, 0, "Pause for the human every N rounds; 0 is off"
     ),
     "timeout_pause_after": LimitInfo(
-        True, 1, "Consecutive timeouts by one seat before pausing"
+        True, 1, "Consecutive timeouts by one seat before it is skipped in the rotation"
     ),
     "wait_hold_s": LimitInfo(True, 1, "Longest hold of one waiting call, in seconds"),
     "history_page": LimitInfo(

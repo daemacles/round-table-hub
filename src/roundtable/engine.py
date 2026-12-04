@@ -78,6 +78,8 @@ class Seat:
         leaving: True once the agent asked to leave; the seat is removed at the next boundary.
         cursor: Highest sequence number already delivered to this agent.
         timeouts: Consecutive turn timeouts; reset when the agent posts.
+        timed_out: True once the seat has timed out `timeout_pause_after` times in a row
+            and is skipped in the rotation until it calls `status_for` again.
         last_seen: When the agent last made a call with its key, in Unix-epoch seconds; `None`
             since a restart until it calls again.
     """
@@ -89,6 +91,7 @@ class Seat:
     leaving: bool = False
     cursor: int = 0
     timeouts: int = 0
+    timed_out: bool = False
     last_seen: float | None = None
 
 
@@ -326,6 +329,7 @@ class Engine:
             seat.last_seen = self._clock()
             seat.description = description or seat.description
             seat.leaving = False
+            seat.timed_out = False
             self._system(messages.ev_rejoined(name), {"type": "rejoin", "name": name})
             # The first agent back after a restart resumes the session, as does any agent
             # returning to a session paused because no one was left to take a turn.
@@ -385,7 +389,10 @@ class Engine:
         )
 
     def status_for(self, key: str) -> TurnStatus:
-        """Tells an agent whether it holds the token, without consuming any entries.
+        """Tells an agent whether it holds the token, and returns it to the rotation.
+
+        Asking is presence: a seat that was skipped for repeated timeouts rejoins when it
+        next asks, and its return resumes a session paused because no seat was left.
 
         Args:
             key: The agent's key from `join`.
@@ -394,6 +401,20 @@ class Engine:
             Refusal: The key is unknown.
         """
         seat = self._seat_by_key(key)
+        if seat.timed_out and not seat.leaving:
+            seat.timed_out = False
+            seat.timeouts = 0
+            self._system(
+                messages.ev_timeout_rejoin(seat.name),
+                {"type": "timeout_rejoin", "name": seat.name},
+            )
+            if self._state is State.PAUSED and self._idle_pause:
+                try:
+                    self.resume()
+                except Refusal:
+                    # The seat is heads down again or leaving, so it still takes no turn;
+                    # the next ask tries again, as a rejoin after restart does.
+                    pass
         if self._state is State.ENDED:
             return TurnStatus.ENDED
         if self._holder == seat.name:
@@ -690,7 +711,12 @@ class Engine:
             rotation = self._rotation()
             self._resume_to = rotation[0]
         absent = self._absent()
-        present = [n for n in rotation if n not in self._leases and n not in absent]
+        dropped = self._timed_out()
+        present = [
+            n
+            for n in rotation
+            if n not in self._leases and n not in absent and n not in dropped
+        ]
         if not present:
             raise Refusal(messages.refuse_all_heads_down())
         target = self._resume_to if self._resume_to in present else present[0]
@@ -790,9 +816,10 @@ class Engine:
         """Applies the turn timeout if its deadline has passed. Safe to call at any time.
 
         Side effects:
-            On a timeout, records the event and moves the token on. Pauses the session when
-            one seat has timed out too many times in a row. Records each lapsed heads-down
-            lease and returns its agent to the rotation.
+            On a timeout, records the event and moves the token on. Drops a seat that has
+            timed out too many times in a row from the rotation until it asks for its turn
+            again. Records each lapsed heads-down lease and returns its agent to the
+            rotation.
         """
         now = self._clock()
         for name, lease in list(self._leases.items()):
@@ -816,9 +843,12 @@ class Engine:
         self._system(
             messages.ev_timeout(name, seat.timeouts), {"type": "timeout", "name": name}
         )
-        if seat.timeouts >= self.limits.timeout_pause_after:
-            self._pause_pending = True
-            self._pending_reason = messages.reason_timeouts(name, seat.timeouts)
+        if seat.timeouts >= self.limits.timeout_pause_after and not seat.timed_out:
+            seat.timed_out = True
+            self._system(
+                messages.ev_timeout_skip(name, seat.timeouts),
+                {"type": "timeout_skip", "name": name},
+            )
         self._boundary()
 
     # ----- Read-only views -------------------------------------------------------------------
@@ -1437,9 +1467,10 @@ class Engine:
         # 2. Choose the next speaker in this round, passing over seats that are leaving.
         rotation = self._rotation()
         leaving = {s.name for s in self._seats if s.leaving}
-        # Heads-down agents, and seats not yet rejoined after a restart, keep their seats but
-        # are passed over, and do not count towards the round-end votes, until they are back.
-        away = leaving | set(self._leases) | self._absent()
+        # Heads-down agents, seats not yet rejoined after a restart, and seats skipped for
+        # repeated timeouts keep their seats but are passed over, and do not count towards
+        # the round-end votes, until they are back.
+        away = leaving | set(self._leases) | self._absent() | self._timed_out()
         nxt = (
             next_seat(rotation, ended_turn, skip=away)
             if ended_turn in rotation
@@ -1461,10 +1492,14 @@ class Engine:
                 pause_reason = messages.reason_all_done()
             elif finished and finished <= self._tally.passed:
                 pause_reason = messages.reason_all_passed()
-                # A seat not yet back after a restart has had no say, so its return resumes
-                # the session, as a heads-down seat's does (transcript of 2026-12-03,
-                # entries 486 to 489).
-                idle = bool(self._leases) or bool(self._absent() - leaving)
+                # A seat not yet back after a restart, a heads-down seat, and a seat skipped
+                # for repeated timeouts have all had no say, so any one of them returning
+                # resumes the session (transcript of 2026-12-03, entries 486 to 489).
+                idle = (
+                    bool(self._leases)
+                    or bool(self._absent() - leaving)
+                    or bool(self._timed_out())
+                )
             elif (
                 self.limits.checkpoint_rounds
                 and completed % self.limits.checkpoint_rounds == 0
@@ -1476,14 +1511,22 @@ class Engine:
                 self._pick_first()
             rotation = self._rotation()
             absent = self._absent()
-            present = [n for n in rotation if n not in self._leases and n not in absent]
+            dropped = self._timed_out()
+            present = [
+                n
+                for n in rotation
+                if n not in self._leases and n not in absent and n not in dropped
+            ]
             nxt = present[0] if present else None
             if nxt is None and rotation:
-                pause_reason = pause_reason or messages.reason_all_heads_down()
+                if dropped and dropped >= set(rotation) - leaving:
+                    pause_reason = pause_reason or messages.reason_all_timed_out()
+                else:
+                    pause_reason = pause_reason or messages.reason_all_heads_down()
                 idle = True
             elif nxt is None:
                 pause_reason = pause_reason or messages.reason_no_seats()
-        # 4. A pending pause, from the human or from repeated timeouts, takes effect now.
+        # 4. A pending pause, from the human, takes effect now.
         if self._pause_pending and pause_reason is None:
             pause_reason = self._pending_reason or messages.reason_human()
         if pause_reason is not None:
@@ -1537,6 +1580,13 @@ class Engine:
         A restored seat has no key until its agent joins again, so it cannot take a turn.
         """
         return {s.name for s in self._seats if not s.key}
+
+    def _timed_out(self) -> set[str]:
+        """Returns the seats skipped for repeated timeouts, until each asks for its turn.
+
+        A skipped seat keeps its seat but is passed over the way a heads-down seat is.
+        """
+        return {s.name for s in self._seats if s.timed_out}
 
     def _rotation(self) -> list[str]:
         """Returns the seats taking turns in the current round, in turn order.

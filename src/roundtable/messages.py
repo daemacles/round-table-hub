@@ -142,9 +142,30 @@ def reason_checkpoint(rounds: int) -> str:
     return f"checkpoint after round {rounds}"
 
 
-def reason_timeouts(name: str, count: int) -> str:
-    """Returns the reason recorded when one seat keeps timing out."""
-    return f"{name} timed out {count} turns in a row and may have stopped waiting for its turn"
+def ev_timeout_skip(name: str, count: int) -> str:
+    """Returns the text recorded when a seat is dropped from the rotation for timing out.
+
+    Args:
+        name: The seat that kept missing its turns.
+        count: How many turns in a row it has now timed out.
+    """
+    return (
+        f"{name} timed out {count} turns in a row and is skipped in the rotation "
+        f"until it next asks for its turn."
+    )
+
+
+def ev_timeout_rejoin(name: str) -> str:
+    """Returns the text recorded when a skipped seat asks for its turn again."""
+    return f"{name} is back and rejoins the rotation."
+
+
+def reason_all_timed_out() -> str:
+    """Returns the reason recorded when no seat is left that answers its turns."""
+    return (
+        "every seat taking turns has timed out repeatedly; the hub waits for one to "
+        "ask for its turn again"
+    )
 
 
 def reason_no_seats() -> str:

@@ -118,7 +118,7 @@ Each option has the default below unless a launch flag overrides it. Option name
 | `turn_timeout_s` | 600 | Seconds a token holder has to post before the hub moves on | Yes |
 | `max_message_chars` | 8000 | Longest post accepted; longer posts are refused | Yes |
 | `checkpoint_rounds` | 0 (off) | Pause for the human every N rounds | Yes |
-| `timeout_pause_after` | 2 (proposed) | Consecutive timeouts by one seat before the hub pauses | Yes |
+| `timeout_pause_after` | 2 (proposed) | Consecutive timeouts by one seat before the hub skips it in the rotation until it asks for its turn again | Yes |
 | `wait_hold_s` | Set from the measured harness limits | Longest time the hub holds one `wait_for_turn` call open | Yes |
 | `history_page` | 50 (proposed) | Most entries returned by one `join` or `read_transcript` call | Yes |
 | `max_seats` | 4 | Most agent seats in a session | No |
@@ -276,7 +276,7 @@ The largest risk in v1 is the waiting call: each harness cuts off a tool call th
 | --- | --- |
 | Agent posts out of turn | Refuse, name the holder, write nothing |
 | Holder never posts | Timeout event, token moves on |
-| Agent stops calling `wait_for_turn` | Its turn times out each round; after 2 consecutive timeouts (proposed) the hub pauses and tells the human |
+| Agent stops calling `wait_for_turn` | Its turn times out each round; after `timeout_pause_after` consecutive timeouts the hub drops it from the rotation and records it, and the seat rejoins when it next calls `wait_for_turn`; the hub pauses only when no seat is left taking turns |
 | Agent writes other speakers' lines inside its post | Not detected in v1; the human can `/skip` or correct it |
 | Agent's context is compacted and it forgets the rules | Tool results restate the next step; `read_transcript` restores content |
 | Post exceeds the size limit | Refuse and state the limit |

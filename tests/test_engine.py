@@ -305,16 +305,17 @@ def test_silent_holder_times_out_and_token_moves_on() -> None:
     assert engine.status_for(b) is TurnStatus.YOUR_TURN
 
 
-def test_repeated_timeouts_pause_the_session() -> None:
-    engine, _, clock, (_a, b) = seated(2, turn_timeout_s=10, timeout_pause_after=2)
+def test_repeated_timeouts_drop_the_seat_not_the_session() -> None:
+    engine, stored, clock, (_a, b) = seated(2, turn_timeout_s=10, timeout_pause_after=2)
     engine.start("goal")
     clock.advance(10)
     engine.tick()
     engine.post(b, "b speaks")
     clock.advance(10)
     engine.tick()
-    assert engine.state is State.PAUSED
-    assert "a timed out 2 turns" in engine.status().pause_reason
+    assert engine.state is State.RUNNING
+    assert engine.status_for(b) is TurnStatus.YOUR_TURN
+    assert [e.event["name"] for e in events(stored, "timeout_skip")] == ["a"]
 
 
 def test_posting_resets_the_timeout_count() -> None:
