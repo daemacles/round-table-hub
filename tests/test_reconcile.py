@@ -4,7 +4,9 @@ Without it, a merge made while the hub was stopped leaves the task pushed and ev
 needs it blocked (transcript of 2026-12-03, entries 321 and 322). The invariants: only pushed
 tasks whose branch is on main change; a branch git cannot answer about is left alone with a
 warning; the change is one hub entry that survives a restore; and a real repository gives the
-same answers as the fake one.
+same answers as the fake one. The merge record is believed only when the branch is gone:
+when git can see the branch, git decides, so a record left by an undone merge or overtaken
+by a newer push marks nothing (entries 379 and 380).
 """
 
 import subprocess
@@ -116,7 +118,7 @@ def test_merge_record_covers_pruned_branches(tmp_path: Path) -> None:
     engine, _stored, _clock = pushed_ledger()
     record = tmp_path / "merged.json"
     record.write_text('{"merged": ["T1", "T9"]}')
-    merged, warnings = reconcile_merged(engine, fake_git({"b2": 128}), record)
+    merged, warnings = reconcile_merged(engine, fake_git({"b1": 128, "b2": 128}), record)
     assert merged == ["T1"]
     assert len(warnings) == 1 and "b2 (T2)" in warnings[0]
 
@@ -128,3 +130,16 @@ def test_unreadable_record_falls_back_to_git(tmp_path: Path) -> None:
     merged, warnings = reconcile_merged(engine, fake_git({"b1": 0, "b2": 1}), record)
     assert merged == ["T1"]
     assert len(warnings) == 1 and "cannot read the merge record" in warnings[0]
+
+
+def test_stale_record_loses_to_git_when_the_branch_still_exists(tmp_path: Path) -> None:
+    # The live case of entry 379: the record names T1 and T2, but the merge was undone for
+    # T1 and T2 gained a newer tip; only a pruned branch lets the record decide.
+    engine, _stored, _clock = pushed_ledger()
+    record = tmp_path / "merged.json"
+    record.write_text('{"merged": ["T1", "T2"]}')
+    merged, warnings = reconcile_merged(engine, fake_git({"b1": 1, "b2": 1}), record)
+    assert merged == []
+    assert len(warnings) == 2 and all("has commits main lacks" in w for w in warnings)
+    merged, _ = reconcile_merged(engine, fake_git({"b1": 128, "b2": 0}), record)
+    assert merged == ["T1", "T2"]
