@@ -6,15 +6,93 @@ tool errors, console output, and a clean stop on interrupt. Real time is used, w
 few seconds, so the suite takes around half a minute.
 """
 
+import http.server
 import signal
+import threading
 import time
 from pathlib import Path
 
 import anyio
 import pytest
-from conftest import Agent, HubProcess, start_hub, stop_hub
+from conftest import (
+    Agent,
+    HubProcess,
+    _answers_as_ours,
+    _own_session,
+    start_hub,
+    stop_hub,
+)
 
 pytestmark = pytest.mark.anyio
+
+
+class _ForeignHub(http.server.BaseHTTPRequestHandler):
+    """Answers `/status` as a hub this test does not own, so identity must reject it."""
+
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.send_header("content-type", "application/json")
+        self.end_headers()
+        self.wfile.write(b'{"session": "foreign"}')
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+def test_own_session_identifies_the_hub_by_its_transcript(tmp_path: Path) -> None:
+    """`_own_session` answers from the newest transcript, or None until it can.
+
+    The e2e regression above cannot reach the session-mismatch branch on its own —
+    a foreign port claim kills our hub before the readiness loop can be fooled —
+    so the identity reader is pinned directly: the newest file wins because a
+    resumed hub appends to it, and missing, empty or torn files mean 'not yet'.
+    """
+    tdir = tmp_path / "transcripts"
+    tdir.mkdir()
+    assert _own_session(tdir) is None
+    (tdir / "2026-12-04T07-00-00Z.jsonl").write_text('{"seq":1,"ts":"first"}\n')
+    assert _own_session(tdir) == "first"
+    (tdir / "2026-12-04T08-00-00Z.jsonl").write_text('{"seq":1,"ts":"newest"}\n')
+    assert _own_session(tdir) == "newest"
+    (tdir / "2026-12-04T08-00-00Z.jsonl").write_text("")
+    assert _own_session(tdir) is None
+    (tdir / "2026-12-04T08-00-00Z.jsonl").write_text('{"seq":1,"ts":"torn')
+    assert _own_session(tdir) is None
+
+
+def test_answers_as_ours_accepts_only_our_session(tmp_path: Path) -> None:
+    """Every branch of the identity decision is pinned: accept ours, refuse the rest.
+
+    The e2e race cannot reach this branch (a foreign port claim kills our hub
+    first), so each input class is asserted directly.
+    """
+    tdir = tmp_path / "transcripts"
+    tdir.mkdir()
+    (tdir / "2026-12-04T07-00-00Z.jsonl").write_text('{"seq":1,"ts":"ours"}\n')
+    assert _answers_as_ours({"session": "ours"}, tdir) is True
+    assert _answers_as_ours({"session": "foreign"}, tdir) is False
+    assert _answers_as_ours({}, tdir) is False
+    assert _answers_as_ours({"session": None}, tdir) is False
+    assert _answers_as_ours([], tdir) is False
+    assert _answers_as_ours({"session": "ours"}, tmp_path / "missing") is False
+
+
+def test_start_hub_refuses_a_foreign_hub_on_the_port(tmp_path: Path) -> None:
+    """A server answering `/status` on the chosen port must not count as a started hub.
+
+    Two parallel tests that pick the same port in the bind race used to accept whichever
+    hub answered: the loser joined the winner's session and hung on the winner's pause.
+    The readiness loop now matches `/status`'s session id against our own transcript's
+    first entry, so a foreign hub ends in a failure, not a hijacked hub.
+    """
+    server = http.server.HTTPServer(("127.0.0.1", 0), _ForeignHub)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with pytest.raises(RuntimeError):
+            start_hub(tmp_path, port=server.server_address[1])
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 async def test_1_join_roster_in_seat_order(hub: HubProcess) -> None:
@@ -53,6 +131,13 @@ async def test_3_two_agents_alternate_five_rounds(hub: HubProcess) -> None:
                 if text.startswith("status: your_turn"):
                     ok, reply = await agent.post(f"{agent.name} speaks")
                     assert ok, reply
+                    continue
+                # Anything but a turn or a hold means the session left the happy path — a
+                # timeout pause, a foreign seat, a stopping hub. Spinning on it is how one
+                # merge gate hung for seven minutes (2026-12-04); fail loudly instead.
+                assert text.startswith("status: waiting"), (
+                    f"{agent.name} stuck on: {text.splitlines()[0]}"
+                )
 
         async with anyio.create_task_group() as tg:
             tg.start_soon(run, a)
