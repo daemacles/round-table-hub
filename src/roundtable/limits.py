@@ -30,9 +30,6 @@ class Limits:
             latest heartbeat.
         lease_max_s: Longest a heads-down lease may be renewed, in seconds from its start,
             before the agent must post again.
-        restart_grace_s: After a restart the agents agreed to, how long the hub waits, in
-            seconds, for the seats that were taking turns to rejoin before it resumes
-            without the missing ones.
         max_message_chars: Longest agent post accepted, in characters.
         checkpoint_rounds: Pause for the human after every this many rounds. Zero turns
             checkpoints off.
@@ -50,9 +47,6 @@ class Limits:
     turn_timeout_s: int = 600
     lease_s: int = 1200
     lease_max_s: int = 7200
-    # Seats wait about a minute before rejoining and may be mid tool call or compaction
-    # (transcript of 2026-12-03, entry 366).
-    restart_grace_s: int = 90
     max_message_chars: int = 8000
     checkpoint_rounds: int = 0
     timeout_pause_after: int = 2
@@ -120,9 +114,6 @@ LIMIT_INFO: dict[str, LimitInfo] = {
     ),
     "lease_max_s": LimitInfo(
         True, 1, "Longest a heads-down lease may be renewed, in seconds"
-    ),
-    "restart_grace_s": LimitInfo(
-        True, 1, "Seconds to wait for seats to rejoin after an agreed restart"
     ),
     "max_message_chars": LimitInfo(
         True, 1, "Longest agent post accepted, in characters"

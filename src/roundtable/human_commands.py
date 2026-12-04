@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from roundtable import messages
 from roundtable.asks import normalize_id
-from roundtable.engine import HUMAN, Engine, Refusal
+from roundtable.engine import HUMAN, Engine, Refusal, State
 from roundtable.limits import DEFAULTS, LIMIT_INFO
 
 
@@ -47,11 +47,19 @@ class Command:
 
 # Listed in the order the help line names them; `handle_line` does the parsing.
 COMMANDS: tuple[Command, ...] = (
-    Command("/start", "/start <goal>", "Start the session with a goal"),
+    Command(
+        "/start",
+        "/start [opening]",
+        "Start the session, showing the opening line to the agents; any plain message also "
+        "starts it once two agents have joined",
+    ),
     Command("/pause", "/pause", "Pause at the next turn boundary"),
-    Command("/resume", "/resume", "Resume a paused session"),
+    Command(
+        "/resume",
+        "/resume",
+        "Resume a paused session; any plain message also resumes it",
+    ),
     Command("/skip", "/skip", "End the current turn and pass the token on"),
-    Command("/goal", "/goal <text>", "Replace the session goal"),
     Command("/who", "/who", "Show the roster and who holds the token"),
     Command("/set", "/set <name> <value>", "Change a limit"),
     Command("/get", "/get [name]", "Show one limit, or all of them"),
@@ -95,13 +103,7 @@ def handle_line(engine: Engine, line: str) -> Reply:
     if not line:
         return Reply(False, COMMAND_HELP)
     if not line.startswith("/"):
-        try:
-            queued = engine.human_say(line)
-        except Refusal as exc:
-            return Reply(False, str(exc))
-        return Reply(
-            True, "Queued for the next turn boundary." if queued else "Sent.", queued
-        )
+        return say(engine, line)
     # Split on any whitespace, so a command typed in a multi-line box can put its argument on
     # the next line.
     command, *tail = line.split(None, 1)
@@ -117,9 +119,6 @@ def handle_line(engine: Engine, line: str) -> Reply:
                 return Reply(True, engine.resume())
             case "/skip":
                 return Reply(True, engine.skip())
-            case "/goal":
-                engine.set_goal(rest)
-                return Reply(True, "Goal changed.")
             case "/who":
                 return Reply(True, who_text(engine))
             case "/set":
@@ -169,6 +168,41 @@ def handle_line(engine: Engine, line: str) -> Reply:
                 return Reply(False, f"Unknown command {command}. {COMMAND_HELP}")
     except Refusal as exc:
         return Reply(False, str(exc))
+
+
+def say(engine: Engine, text: str) -> Reply:
+    """Delivers a human message and says what it did to the session.
+
+    A message during a turn names the holder it will follow, since "the next turn boundary"
+    read as the end of the round (transcript of 2026-12-03, entry 383).
+    """
+    before = engine.state
+    holder = engine.status().holder
+    try:
+        queued = engine.human_say(text)
+    except Refusal as exc:
+        return Reply(False, str(exc))
+    if queued:
+        return Reply(
+            True,
+            f"Queued: lands right after {holder}'s post, before the next turn.",
+            True,
+        )
+    after = engine.state
+    if before is State.LOBBY and after is State.RUNNING:
+        return Reply(True, "Sent; the session has started.")
+    if before is State.PAUSED and after is State.RUNNING:
+        return Reply(True, "Sent; the session has resumed.")
+    if after is State.LOBBY:
+        return Reply(
+            True,
+            "Sent. The session starts once two agents have joined and you write again.",
+        )
+    if after is State.PAUSED:
+        return Reply(
+            True, "Sent. No agent can take a turn yet; the first one back resumes."
+        )
+    return Reply(True, "Sent.")
 
 
 def done_text(engine: Engine, rest: str) -> Reply:

@@ -55,7 +55,7 @@ STOP_REPLY_GRACE_S = 2.0
 TOOL_JOIN = (
     "Join the round-table discussion. Call this once, first. Give a short unique name, such as "
     "your model or harness name, and a one-line description of yourself. Returns your key, "
-    "which you must pass to every other roundtable tool, plus the roster, goal, rules and recent "
+    "which you must pass to every other roundtable tool, plus the roster, rules and recent "
     "transcript. If you lose your key or the hub restarts, call join again with the same name: "
     "you keep your seat, and you are sent only the entries after the last ones you saw."
 )
@@ -68,7 +68,7 @@ TOOL_WAIT = (
 TOOL_POST = (
     "Post your contribution. Only allowed when wait_for_turn has said it is your turn, and only "
     "once per turn; posting ends your turn. Use kind 'pass' with empty text if you have nothing "
-    "to add. Set done=true if you believe the goal is met. Write only your own words, never "
+    "to add. Set done=true if you believe the work is finished. Write only your own words, never "
     "lines for other participants. Put anything the human must do in asks, one short "
     "imperative each, unless it is already in the open asks list; they stay on the human's "
     "to-do list until struck. Strike asks the human has done with closes, such as ['A3']. "
@@ -376,11 +376,10 @@ class Hub:
             f"  {n}. {name}: {desc}"
             for n, (name, desc) in enumerate(result.roster, start=1)
         )
-        goal = result.goal or "not set yet; the human sets it when starting the session"
         return (
             f"You are '{result.roster[result.seat - 1][0]}', seat {result.seat}.\n"
             f"Your key is {result.key}\nPass it as the key argument to every other roundtable tool.\n\n"
-            f"Session state: {status.state}, round {status.round}.\nGoal: {goal}\n\nRoster in seat order:\n{roster}\n\n"
+            f"Session state: {status.state}, round {status.round}.\n\nRoster in seat order:\n{roster}\n\n"
             f"{messages.RULES}\n\nTranscript from entry {result.entries[0].seq if result.entries else '-'}:\n\n"
             f"{messages.render_entries(result.entries)}\n\n{messages.render_open_asks(self.engine.asks())}"
             f"Next: {messages.next_after_join(result.more_from, result.skipped)}"
@@ -432,7 +431,7 @@ class Hub:
             if status is TurnStatus.YOUR_TURN
             else ""
         )
-        return f"{head}\nGoal: {ctx['goal'] or 'not set yet'}\n\nNew entries:\n\n{messages.render_entries(entries)}\n\n{hint}{asks}Next: {nxt}"
+        return f"{head}\n\nNew entries:\n\n{messages.render_entries(entries)}\n\n{hint}{asks}Next: {nxt}"
 
     # ----- Human routes ----------------------------------------------------------------------
 

@@ -92,7 +92,7 @@ class Client:
         print_formatted_text(HTML(f"<{style}>» {html.escape(text)}</{style}>"))
 
     def toolbar(self) -> HTML:
-        """Returns the status bar: session state, round, token holder, queue and goal."""
+        """Returns the status bar: session state, round, token holder and queue."""
         if not self.connected:
             return HTML(f"<b>hub unreachable at {html.escape(self.base)}; retrying</b>")
         s = self.status
@@ -107,8 +107,6 @@ class Client:
             parts.append(html.escape(s["pause_reason"]))
         if s.get("queued"):
             parts.append(f"{s['queued']} message(s) queued")
-        goal = s.get("goal") or "no goal yet; /start <goal>"
-        parts.append(f"goal: {html.escape(goal[:80])}")
         return HTML(" | ".join(parts))
 
     # ----- Hub traffic -----------------------------------------------------------------------
