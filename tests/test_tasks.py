@@ -336,3 +336,26 @@ async def test_tasks_reach_agents_routes_and_the_snapshot(hub: HubProcess) -> No
         snapshot = json.loads((hub.transcript_dir / "tasks.json").read_text())
         assert snapshot["tasks"][0]["id"] == "T1"
         assert snapshot["tasks"][0]["status"] == "claimed"
+
+
+def test_one_unfinished_task_per_branch() -> None:
+    # fast-forward.sh judges a branch by one task's paths and state, so two unfinished tasks
+    # may not share a branch; a finished task's branch is free again.
+    engine, _stored, _clock, (a, b, c) = started()
+    engine.post(
+        a,
+        "x",
+        tasks=[{"title": "x", "owns": ["x"]}, {"title": "y", "owns": ["y"]}],
+        task_updates=[{"id": "T1", "claim": True, "branch": "agents/x"}],
+    )
+    with pytest.raises(Refusal, match="already carries T1"):
+        engine.post(
+            b, "y", task_updates=[{"id": "T2", "claim": True, "branch": "agents/x"}]
+        )
+    engine.post(b, "", kind="pass")
+    engine.post(c, "", kind="pass")
+    engine.post(a, "drop", task_updates=[{"id": "T1", "status": "cancelled"}])
+    engine.post(
+        b, "y", task_updates=[{"id": "T2", "claim": True, "branch": "agents/x"}]
+    )
+    assert engine.tasks()[0].branch == "agents/x"

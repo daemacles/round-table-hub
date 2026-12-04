@@ -293,12 +293,34 @@ class TaskBook:
             changed = True
         branch = update.get("branch")
         if branch and branch != target.branch:
+            if not trusted:
+                self._check_branch_free(task.id, branch)
             target.branch = branch
             changed = True
         if changed and not dry_run:
             target.updated_seq = seq
             self._tasks[task.id] = target
         return changed
+
+    def _check_branch_free(self, task_id: str, branch: str) -> None:
+        """Refuses to point a task at a branch another unfinished task already uses.
+
+        One unfinished task per branch lets fast-forward.sh judge each branch by exactly one
+        task's paths and state (transcript of 2026-12-03, entry 276). A finished task's branch
+        may be reused.
+
+        Raises:
+            TaskError: Another task that is not merged or cancelled names the branch.
+        """
+        for other in self._tasks.values():
+            if (
+                other.id != task_id
+                and other.branch == branch
+                and other.status not in (MERGED, CANCELLED)
+            ):
+                raise TaskError(
+                    f"Branch {branch} already carries {other.id}; use one branch per task."
+                )
 
     def _check_claim(self, task: Task, actor: str) -> None:
         """Refuses a claim that is not allowed now.
