@@ -49,7 +49,7 @@ main() {
     if ((!${#test_cmd[@]})); then
         # The tests run in parallel when their plugin is installed and one at a time when it is not:
         # this script waits on that run, and a plugin nobody asked to install must never be a reason
-        # a merge stops (docs/changes/parallel-tests.md).
+        # a merge stops (docs/notes/meta-log.md, item 24).
         if "${py[@]}" -c "import xdist" >/dev/null 2>&1; then
             # `worksteal` gives the long tests out first instead of finding at the end that one
             # worker still has most of a restart test left. The worker count is a ceiling, not a

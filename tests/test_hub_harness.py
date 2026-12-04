@@ -4,7 +4,7 @@
 beside starting a hub — retrying a port that was taken from under it — is worth a test of its own
 rather than being trusted to fail loudly. It fails quietly otherwise: a hub that dies at startup
 looks like a bug in whatever product code the unlucky test was exercising
-(`docs/changes/parallel-tests.md`).
+(`docs/notes/meta-log.md`, item 24).
 """
 
 from __future__ import annotations

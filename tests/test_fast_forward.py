@@ -479,7 +479,7 @@ def test_the_default_test_command_fails_a_repository_with_no_tests(
     # Every other test here hands the script a test command, so nothing asked what it does when
     # nobody does. A scratch repository has no suite, so the default command reports that it ran
     # nothing, and the run must treat that as a gate that did not pass rather than one that was
-    # quietly skipped (docs/changes/parallel-tests.md).
+    # quietly skipped (docs/notes/meta-log.md, item 24).
     add_branch(repo, "agents/a", "src/a.py")
     write_ledger(
         repo,

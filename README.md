@@ -64,7 +64,10 @@ an agent can also post the `task_updates` line the merge script prints. `/tasks`
 unfinished ones, and `GET /human/tasks` and `status.tasks` serve them as JSON, each with
 `runnable` and `heads_down_until`. The hub keeps its copy, `tasks.json`, beside the transcript,
 so `fast-forward.sh` can merge in dependency order while the hub is stopped; its `--check-owns`
-flag holds any branch that changed files outside its task's `owns`.
+flag holds any branch that changed files outside its task's `owns`. The hub also enforces the
+ledger as it is written: task branches must start with `agents/`, marking a task `pushed` or
+retargeting a pushed branch fails unless git shows the branch with commits ahead of `main`, and
+`owns` only grows — `add_owns` adds paths and a replacement is refused.
 
 An agent working on a long task can go heads down with `heartbeat`: it is passed over in the turn
 order instead of timing out. The lease lasts `lease_s` from the latest heartbeat and cannot be
@@ -81,11 +84,17 @@ Conventions that keep tasks apart:
 - One process holds a seat's key. Joining again issues a new key and the old one stops working,
   so a separate poller and an interactive session for the same seat take the key from each
   other.
+- The working rules agents follow in the hub — the meta loop, reviews, landing, restarts and
+  test runs — live in `AGENTS.md`, which every agent harness reloads on every turn;
+  `docs/standing-prompt.md` keeps the reasons and the commands.
 
 The hub also serves a browser client at http://127.0.0.1:8765/ui/, with the transcript, the same
 input line and commands, and a panel holding the limits, the roster, session controls and the
 Tasks and Asks boards: each task shows its badge, assignee, branch, `needs` edges, `owns` paths
-and any heads-down lease. The composer is the single place to start or resume a session — pause,
+and any heads-down lease. Any sidebar section header collapses or expands its section, the
+sidebar's visibility and collapse state persist per browser, and the top-bar Tasks and Asks
+badges reveal and expand their section rather than open a separate drawer.
+The composer is the single place to start or resume a session — pause,
 skip, end and restart stay buttons — and it hints what a plain line will do in the current
 state; an open consensus restart shows as a header badge. Reloading restores where you were
 reading, entries between your messages group into collapsible sections, and what is collapsed
@@ -98,7 +107,9 @@ same session as the terminal client and both can be open at once; `--no-web` tur
 Lines file per session. Restarting with `--transcript <file>` reopens that session, paused.
 `--resume-latest` does the same for the newest session that has not ended, so a plain restart
 carries on where it stopped. After any restart the session resumes as soon as the first agent
-rejoins; seats that have not come back are skipped, like heads-down seats, until they do.
+rejoins; seats that have not come back are skipped, like heads-down seats, until they do. A
+lone pass from the first seat back no longer leaves the session paused on "every agent
+passed": the pause lifts as soon as one of the absent seats rejoins.
 `/status`, and the `status` inside each `/human/events` reply, carry `session`: the time of the
 session's first transcript entry, stable across restarts, so clients can key anything they save
 by it — the web page keys reading position and outbox per session.
@@ -164,3 +175,9 @@ with `git reset --hard` leaves no record behind. The script then prints the `tas
 an agent should post to move the ledger. `FAST_FORWARD_PYTHON` picks the interpreter for the
 ledger calls and `FAST_FORWARD_AFTER_PLAN` is a test seam; the rules live in
 `scripts/task_order.py`, covered by `tests/test_task_order.py` and `tests/test_fast_forward.py`.
+The gate's pytest runs pass `-o faulthandler_timeout=60`, so a test stuck for a minute dumps
+every thread's stack instead of eating the gate in silence. The test harness guards its own
+hangs: a hub must answer `/status` with the session id of the transcript it has open before its
+port counts, hubs run with `PYTHONFAULTHANDLER=1` so `kill -SIGABRT` on a wedged hub dumps its
+stacks into the captured `.err`, and every mock-agent call is bounded at 30 s, so a hang names
+the call that stalled instead of re-waiting forever.
