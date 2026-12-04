@@ -21,12 +21,19 @@
 # When the hub's task ledger is present, it decides the order: a task lands after the tasks it
 # needs, and a task that is still open or in progress is held back rather than merged on the
 # strength of a push alone. Without the ledger, branches merge oldest tip first, as before.
+#
+# After a merge it prints the `task_updates=[...]` an agent should post, because the hub never runs
+# git: without that line the ledger keeps calling merged work `pushed`, and any task needing it
+# stays blocked there even though it is on main.
 
 set -euo pipefail
 
 main() {
     local dry_run=0 run_tests=1 prune=0 check_owns=0
     local tasks_file=transcripts/tasks.json
+    # How to run Python. Overridable so tests/test_fast_forward.py can run this script with the
+    # interpreter pytest is already using instead of reaching for uv.
+    local -a py=(${FAST_FORWARD_PYTHON:-uv run python})
     while (($#)); do
         case "$1" in
             -n | --dry-run) dry_run=1 ;;
@@ -79,7 +86,7 @@ main() {
     ((check_owns)) && order_args+=(--check-owns)
     mapfile -t plan < <(
         printf '%s\n' "${rows[@]}" |
-            uv run python scripts/task_order.py order --tasks "$tasks_file" --main main \
+            "${py[@]}" scripts/task_order.py order --tasks "$tasks_file" --main main \
                 --repo "$PWD" "${order_args[@]+"${order_args[@]}"}"
     )
 
@@ -126,6 +133,19 @@ main() {
     if ((${#merged[@]})); then
         echo "Merged: ${merged[*]}"
         echo "To undo every merge: git reset --hard $start"
+        # The hub cannot see git, so these tasks still read `pushed` there, and anything needing one
+        # stays blocked in the ledger. Say what to post, in the form an agent can pass straight back.
+        local hint
+        hint="$(
+            printf '%s\n' "${merged[@]}" |
+                "${py[@]}" scripts/task_order.py merged-note --tasks "$tasks_file" --repo "$PWD" \
+                    2>/dev/null || true
+        )"
+        if [[ -n "$hint" ]]; then
+            echo
+            echo "The ledger still calls these unmerged. Have an agent post:"
+            echo "  $hint"
+        fi
     fi
     if ((${#skipped[@]})); then
         echo "Skipped because of conflicts, merge by hand: ${skipped[*]}"
