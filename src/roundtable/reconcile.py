@@ -9,8 +9,11 @@ hub checks once at startup, from two sources (entries 324 and 325):
   holds after `--prune` deletes the merged branches;
 - git, for merges made by hand: a task whose branch is contained in main.
 
-A pushed task either source vouches for is recorded as merged. The hub only reads git and the
-record; it changes neither.
+Git outranks the record whenever it can answer: the record only ever grows, so it goes stale
+when a merge is undone or a newer push lands after the merge it describes (transcript of
+2026-12-03, entries 379 and 380). The record is believed only for a task whose branch git no
+longer knows, which is the pruned case it exists for. The hub only reads git and the record;
+it changes neither.
 """
 
 import json
@@ -74,7 +77,10 @@ def read_merge_record(path: Path | None) -> tuple[set[str], list[str]]:
 def reconcile_merged(
     engine: Engine, run: Runner, record: Path | None = None
 ) -> tuple[list[str], list[str]]:
-    """Marks pushed tasks merged when the merge record lists them or git shows them on main.
+    """Marks pushed tasks merged that have landed on main.
+
+    Git decides when it can see the task's branch; the merge record decides only when the
+    branch is gone.
 
     Args:
         engine: The session whose ledger to update.
@@ -83,9 +89,10 @@ def reconcile_merged(
             git is the only source.
 
     Returns:
-        The tasks marked merged, and warnings: an unreadable record, or a task neither source
-        vouches for whose branch git cannot answer about, such as one that was deleted. Those
-        tasks are left as they were.
+        The tasks marked merged, and warnings: an unreadable record; a task the record lists
+        whose branch has commits main lacks; or a task the record does not list whose branch
+        git cannot answer about, such as one that was deleted. Those tasks are left as they
+        were.
 
     Side effects:
         Records one hub entry if any task was marked merged.
@@ -95,16 +102,24 @@ def reconcile_merged(
     for task in engine.tasks():
         if task.status != PUSHED:
             continue
-        if task.id in recorded:
-            landed.append(task.id)
-            continue
         if not task.branch:
+            if task.id in recorded:
+                landed.append(task.id)
             continue
-        # Exit 0: on main. Exit 1: not yet. Anything else: git cannot say, so leave it alone.
+        # Exit 0: on main. Exit 1: not yet. Anything else: git cannot say, such as a pruned
+        # branch, and only then does the record decide.
         code = run(["merge-base", "--is-ancestor", task.branch, MAIN])
         if code == 0:
             landed.append(task.id)
-        elif code != 1:
+        elif code == 1:
+            if task.id in recorded:
+                warnings.append(
+                    f"the merge record lists {task.id}, but {task.branch} has commits "
+                    f"{MAIN} lacks; leaving it pushed"
+                )
+        elif task.id in recorded:
+            landed.append(task.id)
+        else:
             warnings.append(
                 f"cannot tell whether {task.branch} ({task.id}) is on {MAIN}, and the merge "
                 "record does not list it; leaving it pushed"
