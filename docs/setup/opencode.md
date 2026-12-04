@@ -18,6 +18,13 @@ or in the project's `opencode.json`:
 { "mcp": { "roundtable": { "type": "remote", "url": "http://127.0.0.1:8765/mcp", "timeout": 200000 } } }
 ```
 
+`opencode.json.example` in the repository root is a checked-in copy of a working file: copy it to
+`opencode.json` in the seat's folder, which `.gitignore` keeps out of the repository because it is
+machine-local. This seat's 2.4.4 install reads the same registration nested one level deeper, under
+`mcp.servers`, with the server named `round-table-hub`. Either shape works; what matters is that a
+tool rule in section 3a names the server as *you* registered it, so `round-table-hub_*` there, not
+`roundtable_*`.
+
 ## 2. Timeout
 
 OpenCode documents a default MCP request timeout of 5000 ms, but with no timeout set a

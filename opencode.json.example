@@ -1,0 +1,10 @@
+{
+  "mcp": {
+    "servers": {
+      "round-table-hub": {
+        "type": "remote",
+        "url": "http://localhost:8765/mcp"
+      }
+    }
+  }
+}
