@@ -27,10 +27,30 @@ import sys
 from collections.abc import Iterable
 from pathlib import Path
 
-# Task statuses whose branches are safe to land: work that is finished and pushed, or already in.
-READY_STATUSES = frozenset({"pushed", "merged"})
-# Task statuses that mean "not finished", so the branch must not land on main yet.
-BUSY_STATUSES = frozenset({"open", "in_progress"})
+# The task statuses the hub writes, spelled as `roundtable.tasks` spells them. An unrecognized
+# status holds the branch rather than merging it, so a rename on the far side shows up as a held
+# branch instead of work landing early.
+READY_STATUSES = frozenset({"pushed"})
+# Work not finished, or abandoned: the branch must not land on main.
+BUSY_STATUSES = frozenset({"open", "claimed", "cancelled"})
+# Already on main. Usually the branch is gone from the outstanding list by then; if it is not, a
+# task marked merged is not merged a second time.
+MERGED_STATUSES = frozenset({"merged"})
+
+
+def normalize(path: str) -> str:
+    """Returns a path in the form the ledger declares: no leading `./`, no doubled separators.
+
+    The engine normalizes the same way when it checks a claim, and a check that disagrees with the
+    engine about what a path means would hold or free branches at the wrong times.
+
+    Args:
+        path: A declared path or a path from `git diff --name-only`.
+    """
+    cleaned = path.strip().removeprefix("./")
+    while "//" in cleaned:
+        cleaned = cleaned.replace("//", "/")
+    return cleaned
 
 
 def note(message: str) -> None:
@@ -78,9 +98,10 @@ def is_covered(changed: str, owns: Iterable[str]) -> bool:
     Returns:
         True if `changed` equals an exact entry or starts with a directory entry.
     """
+    target = normalize(changed)
     return any(
-        changed == entry or (entry.endswith("/") and changed.startswith(entry))
-        for entry in owns
+        target == entry or (entry.endswith("/") and target.startswith(entry))
+        for entry in (normalize(o) for o in owns)
     )
 
 
@@ -146,10 +167,10 @@ def order(
             continue
         status = str(task.get("status", "open"))
         tid = str(task.get("id"))
-        if status in BUSY_STATUSES:
-            decisions.append((branch, f"{tid} is {status}; not finished"))
-        elif status == "cancelled":
-            decisions.append((branch, f"{tid} is cancelled"))
+        if status in MERGED_STATUSES:
+            decisions.append((branch, f"{tid} is already merged"))
+        elif status in BUSY_STATUSES:
+            decisions.append((branch, f"{tid} is {status}; not landing it"))
         elif status not in READY_STATUSES:
             decisions.append((branch, f"{tid} has unknown status {status!r}"))
         elif check_owns and task.get("owns"):
@@ -169,7 +190,65 @@ def order(
         else:
             eligible.append(branch)
 
+    # A task that needs another task which is not landing must wait too: the point of the ledger is
+    # that a child does not reach main before the work it builds on. Holding one can make its own
+    # dependents unsatisfiable, so this repeats until the set of landing branches stops shrinking.
+    while True:
+        landing = set(eligible)
+        held_by_need = _unsatisfied(eligible, by_branch, by_id, landing)
+        if not held_by_need:
+            break
+        for branch, reason in held_by_need:
+            eligible.remove(branch)
+            decisions.append((branch, reason))
+
     return decisions + topo(eligible, by_branch, by_id)
+
+
+def _unsatisfied(
+    eligible: list[str],
+    by_branch: dict[str, dict],
+    by_id: dict[str, dict] | None,
+    landing: set[str],
+) -> list[tuple[str, str]]:
+    """Returns the branches whose `needs` cannot be met by this run, each with its reason.
+
+    A need counts as met when it is not in the ledger at all (a typo must not freeze everything
+    behind it), when that task is already merged, or when its branch is landing in this run and
+    `topo` will put it first. Anything else — claimed, cancelled, or a push whose ref is gone —
+    holds the child, because landing work on top of a dependency that is not there is the exact
+    failure the ledger exists to prevent.
+
+    Args:
+        eligible: Branches currently slated to merge.
+        by_branch: Ledger entry per branch, possibly empty.
+        by_id: The whole ledger, keyed by task id.
+        landing: The branches in `eligible` as a set, for the membership test.
+
+    Returns:
+        `(branch, reason)` pairs for the branches that must wait.
+    """
+    held: list[tuple[str, str]] = []
+    for branch in eligible:
+        task = by_branch.get(branch)
+        if task is None:
+            continue
+        waiting_on = [
+            parent
+            for parent in _needs(task)
+            if parent in (by_id or {})
+            and str((by_id or {})[parent].get("status", "open")) not in MERGED_STATUSES
+            and (by_id or {})[parent].get("branch") not in landing
+        ]
+        if waiting_on:
+            tid = str(task.get("id"))
+            held.append(
+                (
+                    branch,
+                    f"{tid} needs {', '.join(waiting_on)}, which is not landing this run",
+                )
+            )
+    return held
 
 
 def topo(

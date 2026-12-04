@@ -104,14 +104,62 @@ def test_unfinished_and_cancelled_tasks_are_held_with_a_reason() -> None:
         {
             "id": "T1",
             "branch": "agents/half_done",
-            "status": "in_progress",
+            "status": "claimed",
             "needs": [],
         },
         {"id": "T2", "branch": "agents/dead", "status": "cancelled", "needs": []},
     )
     held = dict(decisions(["agents/half_done", "agents/dead"], tasks))
-    assert "in_progress" in held["agents/half_done"]
+    assert "claimed" in held["agents/half_done"]
     assert "cancelled" in held["agents/dead"]
+
+
+def test_already_merged_task_is_not_merged_a_second_time() -> None:
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/late", "status": "merged", "needs": []}
+    )
+    held = dict(decisions(["agents/late"], tasks))
+    assert "already merged" in held["agents/late"]
+
+
+def test_unrecognized_status_holds_the_branch() -> None:
+    # The hub writes these statuses. If it renames one, the safe failure is a held branch the
+    # operator sees, not work landing on main before it is ready.
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/new", "status": "in_review", "needs": []}
+    )
+    held = dict(decisions(["agents/new"], tasks))
+    assert "unknown status" in held["agents/new"]
+
+
+def test_child_waits_when_its_dependency_is_not_landing() -> None:
+    # T2 is pushed, but T1 is still claimed, so T2 would land on top of work that is not there.
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/base", "status": "claimed", "needs": []},
+        {"id": "T2", "branch": "agents/child", "status": "pushed", "needs": ["T1"]},
+    )
+    held = dict(decisions(["agents/base", "agents/child"], tasks))
+    assert "needs T1" in held["agents/child"]
+
+
+def test_a_hold_propagates_to_the_tasks_that_need_it() -> None:
+    # T3 needs T2, which needs the still-claimed T1, so all three must wait for T1.
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/base", "status": "claimed", "needs": []},
+        {"id": "T2", "branch": "agents/mid", "status": "pushed", "needs": ["T1"]},
+        {"id": "T3", "branch": "agents/leaf", "status": "pushed", "needs": ["T2"]},
+    )
+    held = dict(decisions(["agents/base", "agents/mid", "agents/leaf"], tasks))
+    assert "needs T1" in held["agents/mid"]
+    assert "needs T2" in held["agents/leaf"]
+
+
+def test_merged_dependency_does_not_hold_the_child() -> None:
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/gone", "status": "merged", "needs": []},
+        {"id": "T2", "branch": "agents/child", "status": "pushed", "needs": ["T1"]},
+    )
+    assert decisions(["agents/child"], tasks) == [("agents/child", None)]
 
 
 def test_unknown_need_does_not_block_or_crash() -> None:
