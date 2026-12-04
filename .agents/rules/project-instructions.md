@@ -1,3 +1,8 @@
+---
+trigger: always_on
+description: Before starting any task, read PROJECT_INSTRUCTIONS.md in the project root and follow it.
+---
+
 # Project instructions
 
 Before starting any task, read `PROJECT_INSTRUCTIONS.md` in the project root and follow it.

@@ -1,3 +1,8 @@
+---
+trigger: always_on
+description: Standing defaults for every reply when working with Jim - teach terms of art, show a plan before multi-step work, and end each reply to real work with a prompt feedback section.
+---
+
 # Working with Jim
 
 Teach me terms of art: where I describe a concept in lay terms, give the term an experienced practitioner would use, so I can sharpen future prompts and searches. Stay on the current topic unless I ask you to broaden.

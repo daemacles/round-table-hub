@@ -1,9 +1,11 @@
 {
   "source": "https://github.com/daemacles/dexiotites",
-  "commit": "b78fe0ffc24f05a87ef18a4dcb0b1711bfdf2ec2",
+  "commit": "8b6b46e427941a6d261bf5febcc4c6d9eef67ca7",
   "skills": [
     "annotate-code",
+    "distill-lessons",
     "distill-spec",
+    "fix-escaped-defect",
     "prompt-guide-update",
     "prompt-lint",
     "sync-skills-repo",
@@ -12,17 +14,21 @@
   "lint": true,
   "with_jim": true,
   "files": {
-    ".agents/rules/jim-defaults.md": "9a7516c3bd99f45b22069508e2945a73e5d92be5b1f70cd24fbc10fc422a65bb",
-    ".agents/rules/project-instructions.md": "a5df347650debf23e28967cead73439407f59a756bd657d9559e3489520be2f0",
+    ".agents/rules/jim-defaults.md": "278d64ce01fcd72c0bb858558d2768a10fe5c59a850525b682fd69f5efcce0e7",
+    ".agents/rules/project-instructions.md": "60050c7c06e82661d528ec4f576e6c7bc688ff3fb868036e493b4f1305bf9718",
     ".agents/skills/annotate-code/SKILL.md": "928be8e37ef80b50d0a64be6050be8118151dd7bbe93e49d4a92ed9825ae2673",
     ".agents/skills/annotate-code/scripts/comment_diff_check.py": "f77a62e1e434ecc2e02f96524ab94c8090e43e52f9bfd85b82ebbf9fdc368e7c",
     ".agents/skills/annotate-code/scripts/comment_load.py": "2c64c4aa69d2efcbc6db53ab55c5b44a463e9d22f84a5fed2c1f2bc7c2728e3e",
+    ".agents/skills/distill-lessons/SKILL.md": "9b7d9e2bee4b01dff6a6ffa9d490e8d8313ef0968bcb1517cf2e9662ad705ee9",
     ".agents/skills/distill-spec/SKILL.md": "6398f5cf907c854e3bb6c03a8b244900958740b43c33ea8d7c2db22856bb08fe",
+    ".agents/skills/fix-escaped-defect/SKILL.md": "380b101e253d27eb388cc7d06d671abb20abeb64256f817898a55cefb4ecd79a",
     ".agents/skills/prompt-guide-update/SKILL.md": "1b4dcfb0cd7046a9d2c995e6da06de929536c2fd9d24bafc8e5b34fe6cada7e7",
     ".agents/skills/prompt-lint/SKILL.md": "7feae06dc8a88ac894b745a44a650214d873a7e07bf6ad204486f8722a21183d",
     ".agents/skills/sync-skills-repo/SKILL.md": "26d07b8815c2aeb6a697d12a617384c2ef556b5b21acbe2ee4c1e3903d17c127",
     ".agents/skills/sync-skills-repo/scripts/sync_classify.py": "b86e320b6067f0aaad0cf7a7e13bd51455fb8621607aa0b45871bf9141af9422",
     ".agents/skills/write-retrospective/SKILL.md": "e6188820517d3c387deea0ea0c60eb9e4dd9802417c26973f800af19c05a0f63",
-    "docs/COMMENTING.md": "aba6098462b754ff7c5756b15c92671c5911c6910c9f32e7667f7dadc72d0c3a"
+    "docs/COMMENTING.md": "aba6098462b754ff7c5756b15c92671c5911c6910c9f32e7667f7dadc72d0c3a",
+    "docs/SOFTWARE-ENGINEERING.md": "8f840934c25e7f006cd82f1c1525332d8f93e35b926a73280411b8728191e2b1",
+    "scripts/check_portable_paths.py": "b731ff77eb10e38e160e888481244447f0ee0cb2b4773e42a96547aef76cf429"
   }
 }
