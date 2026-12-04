@@ -133,6 +133,31 @@ def test_diff_mode_of_a_clean_change_reports_nothing(tmp_path: Path):
     assert md_wrap.added_lines(base, "*.md", cwd=repo) == {}
 
 
+def test_diff_mode_numbers_a_multi_line_hunk_right(tmp_path: Path):
+    """A hunk that adds several lines must number every one of them.
+
+    Git prints the new line count only when a hunk adds more than one line, so a header parse
+    that assumes the short form reads the wrong number exactly when a change adds a paragraph.
+    """
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", ".")
+    body = "one\n" + "\n".join(f"line {i}" for i in range(2, 12)) + "\n"
+    (repo / "doc.md").write_text(body, encoding="utf-8")
+    git(repo, "add", "doc.md")
+    git(repo, "commit", "-qm", "base")
+    base = git(repo, "rev-parse", "HEAD").strip()
+    (repo / "doc.md").write_text(body + _LONG + "\nshort\n", encoding="utf-8")
+
+    added = md_wrap.added_lines(base, "*.md", cwd=repo)
+
+    assert sorted(added["doc.md"]) == [12, 13]
+    text = (repo / "doc.md").read_text(encoding="utf-8")
+    assert md_wrap.check_text(text, "doc.md", LIMIT, set(added["doc.md"])) == [
+        "doc.md:12: 59 cols over 40: " + _LONG[:60].rstrip()
+    ]
+
+
 def test_no_arguments_asks_for_a_scope(capsys):
     assert md_wrap.main([]) == 2
     assert "--diff BASE" in capsys.readouterr().err

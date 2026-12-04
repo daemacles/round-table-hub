@@ -41,6 +41,8 @@ from pathlib import Path
 
 MAX_DEFAULT = 100
 ALLOW_MARK = "md-wrap: allow"
+# A diff hunk header; group 1 is the first line number in the new version.
+_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 # Opens or closes a fenced code block: up to three spaces of indent, then three fence characters.
 _FENCE = re.compile(r"^ {0,3}(```|~~~)")
 # A table row, or the `|---|---|` rule under a header row.
@@ -157,13 +159,14 @@ def added_lines(base: str, pathspec: str, cwd: Path | None = None) -> dict[str, 
             path = raw[len("+++ b/"):]
             added.setdefault(path, {})
         elif raw.startswith("@@"):
-            end = raw.find(" +")
-            digits = raw[end + 2:].split(" ", 1)[0] if end != -1 else ""
-            new_line = int(digits.split(",")[0]) if digits.isdigit() else 0
+            hunk = _HUNK.match(raw)
+            new_line = int(hunk.group(1)) if hunk else 0
         elif raw.startswith("+") and not raw.startswith("+++"):
             if path is not None and new_line:
                 added[path][new_line] = raw[1:]
             new_line += 1
+        elif raw.startswith("\\"):
+            continue        # `\ No newline at end of file` says nothing about line numbers
         elif raw.startswith(" ") or not raw.startswith("-"):
             new_line += 1
     return added
