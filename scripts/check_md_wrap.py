@@ -1,0 +1,242 @@
+r"""Checks that markdown prose a change adds stays within a line-width limit.
+
+Long prose lines are hard to read in a terminal and in a side-by-side diff, and a diff that
+rewraps a whole paragraph hides the one sentence that changed. So the width is checked on the
+lines a change adds, not on every line of a file it touches: a change is never asked to rewrap
+prose it did not write (`docs/SOFTWARE-ENGINEERING.md` section 4). `--diff` is the mode the merge
+gate in `fast-forward.sh` uses; a named file is checked whole, which is what a rewrap task uses
+to find what is left over.
+
+A line counts as a finding when it is longer than the limit and could be shortened by breaking
+it at a space it already holds. Lines that cannot be broken to fit are passed, because no edit
+would satisfy the check: a long URL, a long path, or a table row. Code inside a fenced block,
+and text inside an HTML comment, are passed for the same reason as an unsplittable line —
+rewrapping them would change what they say. So is the block between `<!-- dexiotites:begin` and
+`<!-- dexiotites:end -->`, whose width another tool decides and rewrites.
+
+Two ways to accept a line that is correct as written:
+
+    - put `md-wrap: allow` on the line, in a comment;
+    - leave it unsplittable, which the rule above already passes.
+
+Usage:
+    python3 scripts/check_md_wrap.py --diff BASE [PATH ...]   the lines BASE..worktree adds
+    python3 scripts/check_md_wrap.py FILE [FILE ...]          whole files
+    python3 scripts/check_md_wrap.py --diff BASE --max 80     a different limit (default 100)
+
+`--diff` reads `PATH`, default every `*.md` file, against `BASE` with `git diff`, so a rename or
+a deleted file cannot confuse it. `BASE` may be any revision: a commit, a branch, or `HEAD` to
+check uncommitted work.
+
+Prints one line per finding. Exit codes: 0 no findings; 1 findings; 2 bad arguments or git
+failed. Requires Python 3.9 or newer, and git for `--diff`.
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+MAX_DEFAULT = 100
+ALLOW_MARK = "md-wrap: allow"
+# Opens or closes a fenced code block: up to three spaces of indent, then three fence characters.
+_FENCE = re.compile(r"^ {0,3}(```|~~~)")
+# A table row, or the `|---|---|` rule under a header row.
+_TABLE_ROW = re.compile(r"^ {0,3}\|")
+# Bound the block a dexiotites install rewrites, whose width is not this project's to set.
+_MANAGED_BEGIN = "<!-- dexiotites:begin"
+_MANAGED_END = "<!-- dexiotites:end"
+# A path pattern for the default `--diff` scope, in git's pathspec syntax.
+_MARKDOWN_PATH = "*.md"
+
+
+def wrap_possible(line: str, limit: int) -> bool:
+    """Reports whether the line's own spaces let it be wrapped to fit the limit.
+
+    Args:
+        line: One line of markdown, without its line ending. Leading spaces count towards the
+            width, because a wrapped continuation line keeps its indent.
+        limit: The longest allowed line, in characters.
+
+    Returns:
+        False when some single run of non-space characters is too long to fit on its own line,
+        so no rewrap of this line would pass. True otherwise, including for a line that already
+        fits.
+    """
+    indent = len(line) - len(line.lstrip(" "))
+    if indent >= limit:
+        return False
+    used = indent
+    for word in line.strip().split():
+        if len(word) > limit - indent:
+            return False
+        if used + len(word) > limit:
+            used = indent + len(word)
+        else:
+            used += len(word) + 1
+    return True
+
+
+def check_text(text: str, label: str, limit: int, only: set[int] | None = None) -> list[str]:
+    """Lists the over-long prose lines in one file's markdown.
+
+    Args:
+        text: The whole file, so that a fence or comment opened above the checked lines is known.
+        label: The file's path as it should appear in the messages.
+        limit: The longest allowed line, in characters.
+        only: Line numbers to report, counted from one. `None` reports every line, which is what
+            a whole-file check wants.
+
+    Returns:
+        One message per finding, in file order, each starting with `label` and the line number.
+        A line holding `ALLOW_MARK` yields nothing.
+    """
+    findings: list[str] = []
+    fenced = False
+    in_comment = False
+    managed = False
+    for number, line in enumerate(text.splitlines(), start=1):
+        stripped = line.rstrip()
+        if _FENCE.match(stripped):
+            fenced = not fenced
+            continue
+        if stripped.startswith(_MANAGED_BEGIN):
+            managed = True
+        elif stripped.startswith(_MANAGED_END):
+            managed = False
+        report = only is None or number in only
+        if fenced or managed or not stripped.strip():
+            continue
+        if in_comment or stripped.lstrip().startswith("<!--"):
+            in_comment = not stripped.lstrip().endswith("-->")
+            continue
+        if not report or _TABLE_ROW.match(stripped) or ALLOW_MARK in stripped:
+            continue
+        width = len(stripped)
+        if width > limit and wrap_possible(stripped, limit):
+            preview = stripped[:60].rstrip()
+            findings.append(f"{label}:{number}: {width} cols over {limit}: {preview}")
+    return findings
+
+
+def added_lines(base: str, pathspec: str, cwd: Path | None = None) -> dict[str, dict[int, str]]:
+    """Reads the lines a worktree adds against a revision.
+
+    Args:
+        base: The revision to compare against, as `git diff` accepts it.
+        pathspec: A git pathspec limiting the diff, such as `*.md`.
+        cwd: The repository to read, or `None` for the directory the script runs in.
+
+    Returns:
+        Per changed file, the added lines keyed by their number in the new version. Files that
+        only lost lines do not appear. Paths are relative to `cwd`.
+
+    Raises:
+        SystemExit: If git is missing or the revision does not exist, since neither can be
+            reported as a mere finding.
+    """
+    try:
+        done = subprocess.run(
+            ["git", "diff", "--no-ext-diff", "--no-color", "-U0", base, "--", pathspec],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        sys.exit("check_md_wrap: git not found, which --diff needs")
+    if done.returncode != 0:
+        sys.exit(f"check_md_wrap: git diff failed: {done.stderr.strip()}")
+    added: dict[str, dict[int, str]] = {}
+    path = None
+    new_line = 0
+    for raw in done.stdout.splitlines():
+        if raw.startswith("+++ b/"):
+            path = raw[len("+++ b/"):]
+            added.setdefault(path, {})
+        elif raw.startswith("@@"):
+            end = raw.find(" +")
+            digits = raw[end + 2:].split(" ", 1)[0] if end != -1 else ""
+            new_line = int(digits.split(",")[0]) if digits.isdigit() else 0
+        elif raw.startswith("+") and not raw.startswith("+++"):
+            if path is not None and new_line:
+                added[path][new_line] = raw[1:]
+            new_line += 1
+        elif raw.startswith(" ") or not raw.startswith("-"):
+            new_line += 1
+    return added
+
+
+def main(argv: list[str]) -> int:
+    """Checks the markdown named on the command line and reports the lines over the limit.
+
+    Args:
+        argv: The command-line arguments after the script name, as the file header describes.
+
+    Returns:
+        The process exit status described in the file header.
+    """
+    limit = MAX_DEFAULT
+    base = None
+    paths: list[str] = []
+    args = list(argv)
+    while args:
+        arg = args.pop(0)
+        if arg == "--diff":
+            if not args:
+                print("check_md_wrap: --diff needs a revision", file=sys.stderr)
+                return 2
+            base = args.pop(0)
+        elif arg == "--max":
+            if not args or not args[0].isdigit():
+                print("check_md_wrap: --max needs a number", file=sys.stderr)
+                return 2
+            limit = int(args.pop(0))
+        elif arg.startswith("-"):
+            print(f"check_md_wrap: unknown option {arg}", file=sys.stderr)
+            return 2
+        else:
+            paths.append(arg)
+    if base is None and not paths:
+        print("usage: check_md_wrap.py --diff BASE [PATH ...] | check_md_wrap.py FILE [...]",
+              file=sys.stderr)
+        print("check_md_wrap: name the files to check, or pass --diff BASE to check a change",
+              file=sys.stderr)
+        return 2
+
+    findings: list[str] = []
+    if base is not None:
+        scope = paths[0] if paths else _MARKDOWN_PATH
+        for path, lines in sorted(added_lines(base, scope).items()):
+            try:
+                text = Path(path).read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            findings += check_text(text, path, limit, set(lines))
+    else:
+        for path in sorted(paths):
+            try:
+                text = Path(path).read_text(encoding="utf-8")
+            except OSError:
+                print(f"check_md_wrap: cannot read {path}", file=sys.stderr)
+                return 2
+            except UnicodeDecodeError:
+                continue
+            findings += check_text(text, path, limit)
+
+    if findings:
+        print("\n".join(findings))
+        print(
+            f"{len(findings)} finding(s). Rewrap each line to {limit} columns or fewer. A line "
+            f"that cannot fit, such as a long URL or a table row, is already passed; one that is "
+            f"correct as written takes `{ALLOW_MARK}` on it."
+        )
+        return 1
+    print(f"markdown wrap: no lines over {limit} columns")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

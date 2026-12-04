@@ -7,6 +7,8 @@
 #   ./fast-forward.sh            merge all outstanding agents/* branches into main
 #   ./fast-forward.sh -n         list what would be merged and change nothing
 #   ./fast-forward.sh --no-test  skip the test run after merging
+#   ./fast-forward.sh --no-md-wrap
+#                                skip the markdown line-width check on the lines the run merged
 #   ./fast-forward.sh --prune    also delete agents/* branches main now contains, except wip
 #   ./fast-forward.sh --check-owns
 #                                also hold back a branch whose task changed files it did not claim
@@ -38,7 +40,7 @@
 set -euo pipefail
 
 main() {
-    local dry_run=0 run_tests=1 prune=0 check_owns=0
+    local dry_run=0 run_tests=1 prune=0 check_owns=0 run_md_wrap=1
     local tasks_file=transcripts/tasks.json
     local -a only=()
     # How to run Python. Overridable so tests/test_fast_forward.py can run this script with the
@@ -67,6 +69,7 @@ main() {
         case "$1" in
             -n | --dry-run) dry_run=1 ;;
             --no-test) run_tests=0 ;;
+            --no-md-wrap) run_md_wrap=0 ;;
             --prune) prune=1 ;;
             --check-owns) check_owns=1 ;;
             --only)
@@ -294,6 +297,21 @@ main() {
     fi
     if ((${#held_report[@]})); then
         echo "Held back by the task ledger: ${held_report[*]}"
+    fi
+
+    if ((run_md_wrap)) && ((${#merged[@]})); then
+        # Prose width is checked on the merged result, over only the lines this run added, so a
+        # branch is never asked to rewrap paragraphs it did not write
+        # (docs/SOFTWARE-ENGINEERING.md section 4). It runs before the tests because it costs
+        # milliseconds and a finding needs no test run to explain it (jims-grab-bag.md item 7).
+        echo
+        echo "Checking markdown line width on what this run merged..."
+        if ! "${py[@]}" scripts/check_md_wrap.py --diff "$start"; then
+            echo "Rewrap each line named above to the limit, or mark one that is correct as" \
+                "written with `md-wrap: allow`. To undo every merge: git reset --hard $start" >&2
+            echo "No merge record was written, so nothing needs undoing there." >&2
+            return 1
+        fi
     fi
 
     if ((run_tests)) && ((${#merged[@]})); then

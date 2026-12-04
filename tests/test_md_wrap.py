@@ -1,0 +1,151 @@
+"""Tests for `scripts/check_md_wrap.py`, the markdown line-width check of the merge gate.
+
+The rules are pure functions over a file's text, so most of this file writes no git history; the
+one exception is `--diff`, whose whole job is to tell an added line from a line the change merely
+left alone. The width limit is passed explicitly everywhere, so a test does not drift when the
+project's chosen limit changes.
+
+The script is a standalone program, not an installed module, so it is imported by path.
+"""
+
+import importlib.util
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _load_module():
+    """Imports `scripts/check_md_wrap.py` by path and returns the module."""
+    spec = importlib.util.spec_from_file_location(
+        "check_md_wrap", _ROOT / "scripts" / "check_md_wrap.py"
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["check_md_wrap"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+md_wrap = _load_module()
+
+LIMIT = 40
+_LONG = ("word " * 12).strip()        # 59 characters of prose that breaks at every fifth column
+
+
+def find(text: str, limit: int = LIMIT, only=None) -> list[str]:
+    """Returns the findings for `text`, labelled as file `doc.md`."""
+    return md_wrap.check_text(text, "doc.md", limit, only)
+
+
+def git(repo: Path, *args: str) -> str:
+    """Runs git in `repo` with a fixed identity and returns its stdout."""
+    out = subprocess.run(
+        ["git", "-c", "user.name=test", "-c", "user.email=test@example", *args],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return out.stdout
+
+
+def test_a_breakable_line_over_the_limit_is_reported():
+    assert len(find(f"{_LONG}\nshort line\n")) == 1
+
+
+def test_a_line_exactly_at_the_limit_is_not_reported():
+    assert find("x" * 20 + " " + "y" * 19) == []      # 40 characters
+
+
+def test_a_line_that_cannot_be_broken_to_fit_is_passed():
+    url = "see " + "https://example.invalid/" + "a" * 60
+    assert find(url) == []
+
+
+def test_indent_counts_towards_the_width():
+    indented = " " * 8 + _LONG
+    assert len(find(indented)) == 1
+    assert len(find(" " * 8 + "word " * 6)) == 0
+
+
+def test_code_inside_a_fence_is_passed_even_when_the_fence_opens_above():
+    text = "intro line\n\n```\n" + _LONG + "\n```\n"
+    assert find(text, only={4}) == []
+    assert find(text, only={4}) == []
+    assert find(text) == []
+
+
+def test_a_table_row_is_passed():
+    assert find("| column | " + "content " * 8 + "|") == []
+
+
+def test_an_html_comment_block_is_passed():
+    text = "<!--\n" + _LONG + "\n-->\n"
+    assert find(text) == []
+
+
+def test_the_managed_block_is_passed():
+    text = "<!-- dexiotites:begin (managed elsewhere) -->\n" + _LONG + "\n<!-- dexiotites:end -->\n"
+    assert find(text) == []
+
+
+def test_the_allow_mark_exempts_its_line():
+    assert find(f"{_LONG} <!-- {md_wrap.ALLOW_MARK} -->") == []
+
+
+def test_only_the_named_lines_are_reported():
+    text = f"{_LONG}\n{_LONG}\n"
+    assert len(find(text, only={2})) == 1
+
+
+def test_diff_mode_reports_added_lines_only(tmp_path: Path):
+    """A change that adds one long line to a file holding another long line reports one finding."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", ".")
+    (repo / "doc.md").write_text("short line\n" + _LONG + "\n", encoding="utf-8")
+    git(repo, "add", "doc.md")
+    git(repo, "commit", "-qm", "base")
+    base = git(repo, "rev-parse", "HEAD").strip()
+    (repo / "doc.md").write_text("short line\n" + _LONG + "\n" + _LONG + "\n", encoding="utf-8")
+
+    added = md_wrap.added_lines(base, "*.md", cwd=repo)
+
+    assert list(added) == ["doc.md"]
+    assert list(added["doc.md"]) == [3]
+    text = (repo / "doc.md").read_text(encoding="utf-8")
+    assert len(md_wrap.check_text(text, "doc.md", LIMIT, set(added["doc.md"]))) == 1
+
+
+def test_diff_mode_of_a_clean_change_reports_nothing(tmp_path: Path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", ".")
+    (repo / "doc.md").write_text("short line\n", encoding="utf-8")
+    git(repo, "add", "doc.md")
+    git(repo, "commit", "-qm", "base")
+    base = git(repo, "rev-parse", "HEAD").strip()
+
+    assert md_wrap.added_lines(base, "*.md", cwd=repo) == {}
+
+
+def test_no_arguments_asks_for_a_scope(capsys):
+    assert md_wrap.main([]) == 2
+    assert "--diff BASE" in capsys.readouterr().err
+
+
+def test_missing_revision_exits_two():
+    with pytest.raises(SystemExit) as stop:
+        md_wrap.main(["--diff", "no-such-revision"])
+    assert stop.value.code != 0
+
+
+def test_the_merge_gate_wires_the_check():
+    """`fast-forward.sh` must keep calling the script: the #5 rename sweeps this file around."""
+    gate = (_ROOT / "fast-forward.sh").read_text(encoding="utf-8")
+    assert "scripts/check_md_wrap.py --diff" in gate
+    assert "--no-md-wrap" in gate
