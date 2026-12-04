@@ -130,8 +130,8 @@ The hub copies everything it prints, tracebacks included, to `hub.log` in the tr
 
 ```sh
 uv sync                                # installs pytest-xdist among the dev dependencies
-uv run pytest -n 12 --dist worksteal   # about 22 s; no models needed
-uv run pytest -q                       # the same suite serially, about 85 s
+uv run pytest -n 12 --dist worksteal   # about 11 s; no models needed
+uv run pytest -q                       # the same suite serially, about 70 s
 uv run ruff check --select D .         # documentation lint gate
 uv run python scripts/live_acceptance.py wait|live   # acceptance 9 and 10 with real harnesses
 ```
@@ -148,7 +148,12 @@ agent lands its own task without touching another seat's unreviewed work. `--che
 any branch whose real diff reaches outside its task's `owns`. One run happens at a time: the
 script holds an exclusive lock and a second run exits 75, and `main` is re-checked before every
 merge so nothing lands onto a base the run never looked at. Branches under `agents/wip/` are
-left alone.
+left alone. Despite the name the merges are `git merge --ff`, which fast-forwards only a branch
+already on main's tip and otherwise makes a merge commit — landing through a moved main is
+normal here, not a rebase. Run the script in a clone whose origin is a checkout with `main` in
+place — every agent clone pointed at the hub's directory — and the merge lands locally while the
+run prints the fetch-and-merge to repeat in origin, under that repository's own lock, because
+git refuses a push of `main` onto a checkout.
 
 After merging, the script runs the tests on merged main — in parallel when `pytest-xdist` is
 installed, serially otherwise; `FAST_FORWARD_JOBS` sets the worker count and
