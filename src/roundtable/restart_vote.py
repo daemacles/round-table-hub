@@ -38,10 +38,12 @@ EV_ACCEPTED = "restart_accepted"
 EV_CANCELLED = "restart_cancelled"
 EV_AGREED = "restart_agreed"
 
-# Names the repository whose merge lock the hub watches, instead of the folder it runs from.
-# The end-to-end tests set it to a scratch folder: they run inside fast-forward.sh's own test
-# step, which holds the real lock (transcript of 2026-12-03, entry 379).
-REPO_ENV = "ROUNDTABLE_REPO"
+# Names the repository whose merge lock the hub watches, instead of the folder it runs from;
+# it moves nothing else. The end-to-end tests set it to a scratch repository: they run inside
+# fast-forward.sh's own test step, which holds the real lock (transcript of 2026-12-03,
+# entries 379 and 382). Set to anything that is not a git repository, it blocks every
+# restart proposal rather than letting one cut a merge in half.
+REPO_ENV = "ROUNDTABLE_MERGE_REPO"
 
 # Longest the git call that finds the merge lock may take, in seconds.
 GIT_TIMEOUT_S = 10
