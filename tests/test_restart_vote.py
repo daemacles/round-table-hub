@@ -24,6 +24,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from test_engine import events, seated
 
+from roundtable import messages
 from roundtable.engine import Engine, Refusal, State
 from roundtable.human_commands import handle_line
 from roundtable.limits import Limits
@@ -176,6 +177,21 @@ def test_seat_not_yet_back_is_skipped_until_it_rejoins() -> None:
     restored.join("b", "back")
     restored.post(a, "b is back")
     assert restored.status().holder == "b"
+
+
+def test_lone_pass_before_the_others_rejoin_resumes_when_one_returns() -> None:
+    # The first agent back passed while the other two had not rejoined; the round ended with
+    # every present seat passed and the session paused, though the absent seats had had no
+    # say (transcript of 2026-12-04, entries 486 to 489).
+    _engine, stored, clock, _keys = three_running()
+    restored = Engine.restore(list(stored), Limits(), sink=stored.append, clock=clock)
+    a = restored.join("a", "back").key
+    restored.post(a, "", kind="pass")
+    status = restored.status()
+    assert status.state is State.PAUSED
+    assert status.pause_reason == messages.reason_all_passed()
+    restored.join("b", "back")
+    assert restored.status().state is State.RUNNING
 
 
 def test_human_line_before_anyone_rejoins_waits_for_the_first_agent() -> None:

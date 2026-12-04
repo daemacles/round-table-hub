@@ -258,8 +258,9 @@ class Engine:
         # and the agents rejoin the rotation when they join again.
         self._leases: dict[str, _Lease] = {}
         # True while paused because everyone still taking turns passed, or no one was left
-        # to take one, while some agent was heads down; that agent finishing resumes the
-        # session, since its result is what the others are waiting for.
+        # to take one, while some agent was heads down or had not yet rejoined after a
+        # restart; that agent finishing or rejoining resumes the session, since the seats
+        # that passed had not heard from it.
         self._idle_pause = False
         # The open proposal to restart the hub, if any; see restart_vote.
         self._proposal: rv.Proposal | None = None
@@ -1455,7 +1456,10 @@ class Engine:
                 pause_reason = messages.reason_all_done()
             elif finished and finished <= self._tally.passed:
                 pause_reason = messages.reason_all_passed()
-                idle = bool(self._leases)
+                # A seat not yet back after a restart has had no say, so its return resumes
+                # the session, as a heads-down seat's does (transcript of 2026-12-04,
+                # entries 486 to 489).
+                idle = bool(self._leases) or bool(self._absent() - leaving)
             elif (
                 self.limits.checkpoint_rounds
                 and completed % self.limits.checkpoint_rounds == 0
