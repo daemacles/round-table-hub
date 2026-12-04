@@ -1,0 +1,155 @@
+r"""Checks that a project's tracked files hold no path into someone's home directory.
+
+A path into a home directory works on one machine and names its owner. The finish gate in
+`docs/SOFTWARE-ENGINEERING.md` section 9 runs this script, which enforces the mechanical part
+of that guide's section 6. Hostnames, hardware names and secrets are also forbidden there, but
+no pattern finds them reliably, so this script does not look for them.
+
+What counts as a finding: `/home/NAME`, `/Users/NAME` or `C:\Users\NAME` in a text file, where
+NAME is a real-looking folder name. A placeholder is not a finding: `/home/user`, `/home/<name>`,
+`/home/$USER` and the like pass.
+
+Which files are checked: the files git tracks, plus untracked files git does not ignore. In a
+directory that is not in a git repository, every file outside dot-folders. Files that are not
+UTF-8 text are skipped.
+
+Two ways to accept a path that is correct as written, such as a container's own home folder:
+
+    - put `portable-paths: allow` on the same line, in a comment;
+    - list the file in `.portable-paths-ignore` in the checked directory, one pattern per line.
+      A pattern may use `*`; one that ends in `/` covers a whole folder. `#` starts a comment.
+
+Usage:
+    python3 scripts/check_portable_paths.py [DIR]        (default: the current directory)
+
+Prints one line per finding. Exit codes: 0 no findings; 1 findings; 2 the directory does not
+exist. Requires Python 3.9 or newer; git is used when the directory is in a repository.
+
+Installed by the dexiotites installer and replaced on update: do not edit this copy.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+# A home folder on Linux, macOS or Windows, then the owner's name. The path must start the
+# word, so the `/home/` inside a web address or after a variable does not count.
+_HOME_PATH = re.compile(r"(?<![\w.}\\-])(/home/|/Users/|[A-Za-z]:[\\/]+Users[\\/]+)([A-Za-z0-9._-]+)")
+# Names that stand for "whoever you are" in documentation and examples.
+_PLACEHOLDERS = {"user", "username", "users", "name", "you", "me", "example", "shared", "public"}
+ALLOW_MARK = "portable-paths: allow"
+IGNORE_FILE = ".portable-paths-ignore"
+
+
+def check_text(text: str, label: str) -> list[str]:
+    """Lists the home-directory paths in one file's text.
+
+    Args:
+        text: The whole file.
+        label: The file's path as it should appear in the messages.
+
+    Returns:
+        One message per finding, in file order, each starting with `label` and the line number
+        counted from one. A line that holds the allow mark yields nothing.
+    """
+    found = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        if ALLOW_MARK in line:
+            continue
+        for match in _HOME_PATH.finditer(line):
+            if match.group(2).lower() not in _PLACEHOLDERS:
+                found.append(f"{label}:{number}: home-directory path `{match.group(0)}`")
+    return found
+
+
+def ignore_patterns(root: Path) -> list[str]:
+    """Reads the patterns of files this check leaves out.
+
+    Args:
+        root: The checked directory, which may hold a `.portable-paths-ignore` file.
+
+    Returns:
+        The file's patterns, without comments and blank lines. Empty when there is no file.
+    """
+    try:
+        lines = (root / IGNORE_FILE).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    return [line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")]
+
+
+def files_to_check(root: Path) -> list[Path]:
+    """Lists the files to check below a directory, in a stable order.
+
+    Args:
+        root: The directory to search.
+
+    Returns:
+        Paths relative to `root`: the files git tracks or would add, or every file outside
+        dot-folders when `root` is not in a git repository. Files matching a pattern from
+        `ignore_patterns` are left out, and so is the ignore file itself.
+    """
+    try:
+        listed = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard"],
+            capture_output=True, text=True, check=False)
+        tracked = listed.returncode == 0
+    except OSError:
+        tracked = False
+    if tracked:
+        paths = [Path(line) for line in listed.stdout.splitlines() if line]
+    else:
+        paths = [p.relative_to(root) for p in root.rglob("*")
+                 if not any(part.startswith(".") for part in p.relative_to(root).parts[:-1])]
+    skip = ignore_patterns(root)
+
+    def wanted(path: Path) -> bool:
+        name = path.as_posix()
+        if name == IGNORE_FILE or not (root / path).is_file() or (root / path).is_symlink():
+            return False
+        for pattern in skip:
+            if pattern.endswith("/") and name.startswith(pattern):
+                return False
+            if fnmatch.fnmatchcase(name, pattern):
+                return False
+        return True
+
+    return sorted(p for p in paths if wanted(p))
+
+
+def main(argv: list[str]) -> int:
+    """Checks every tracked text file below the directory named on the command line.
+
+    Args:
+        argv: The command-line arguments after the script name: at most one directory.
+
+    Returns:
+        The process exit status described in the file header.
+    """
+    root = Path(argv[0] if argv else ".")
+    if not root.is_dir():
+        print(f"check_portable_paths: not a directory: {root}", file=sys.stderr)
+        return 2
+    findings: list[str] = []
+    for rel in files_to_check(root):
+        try:
+            text = (root / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        findings += check_text(text, rel.as_posix())
+    if findings:
+        print("\n".join(findings))
+        print(f"{len(findings)} finding(s). Replace each path with a relative path, `~`, or a "
+              f"setting in a local config file. A path that is correct as written takes "
+              f"`{ALLOW_MARK}` on its line.")
+        return 1
+    print("portable paths: no findings")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
