@@ -14,7 +14,8 @@ span or inside a link are not break points, so a line quoting long text or carry
 address is passed for the same reason. Code inside a fenced block, and text inside an HTML
 comment, are passed for the same reason as an unsplittable line — rewrapping them would change
 what they say. So is the block between `<!-- dexiotites:begin` and `<!-- dexiotites:end -->`,
-whose width another tool decides and rewrites.
+whose width another tool decides and rewrites. So is a heading: its text is one line by
+definition, so the only fix there is to choose fewer words.
 
 Two ways to accept a line that is correct as written:
 
@@ -57,6 +58,8 @@ _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 _FENCE = re.compile(r"^ {0,3}(```|~~~)")
 # A table row, or the `|---|---|` rule under a header row.
 _TABLE_ROW = re.compile(r"^ {0,3}\|")
+# A setext-less heading: `#` through `######` and a space. Its text is one line by definition.
+_HEADING = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)")
 # Bound the block a dexiotites install rewrites, whose width is not this project's to set.
 _MANAGED_BEGIN = "<!-- dexiotites:begin"
 _MANAGED_END = "<!-- dexiotites:end"
@@ -211,7 +214,12 @@ def check_text(text: str, label: str, limit: int, only: set[int] | None = None) 
         if in_comment or stripped.lstrip().startswith("<!--"):
             in_comment = not stripped.lstrip().endswith("-->")
             continue
-        if not report or _TABLE_ROW.match(stripped) or ALLOW_MARK in stripped:
+        if (
+            not report
+            or _TABLE_ROW.match(stripped)
+            or _HEADING.match(stripped)
+            or ALLOW_MARK in stripped
+        ):
             continue
         width = len(stripped)
         if width > limit and wrap_possible(stripped, limit):

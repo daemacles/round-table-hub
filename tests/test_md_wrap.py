@@ -75,12 +75,18 @@ def test_indent_counts_towards_the_width():
 def test_code_inside_a_fence_is_passed_even_when_the_fence_opens_above():
     text = "intro line\n\n```\n" + _LONG + "\n```\n"
     assert find(text, only={4}) == []
-    assert find(text, only={4}) == []
     assert find(text) == []
 
 
 def test_a_table_row_is_passed():
     assert find("| column | " + "content " * 8 + "|") == []
+
+
+def test_a_long_heading_is_passed():
+    """A heading is one line by definition, so the only fix is fewer words, never a break."""
+    heading = "### 2.2 Types (classes, interfaces, objects, enums, data classes, structs, traits)"
+    assert len(heading) > 80
+    assert find(heading) == []
 
 
 def test_a_long_inline_code_span_is_passed():
