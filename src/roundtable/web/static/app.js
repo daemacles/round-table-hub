@@ -19,6 +19,9 @@
   const uiBase = window.location.pathname.endsWith("/ui") ? "/ui/" : "./";
   const TAB_ID = `tab-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const OUTBOX_LOCK_TTL_MS = 15000;
+  const SIDEBAR_COLLAPSED_KEY = "rt:sidebar-collapsed";
+  const SIDEBAR_OPEN_KEY = "rt:sidebar-open";
+  const SIDEBAR_SECTIONS = ["tasks", "asks", "roster", "controls", "limits"];
 
   const state = {
     lastSeq: 0,
@@ -40,13 +43,13 @@
     asksOpen: [],
     asksAll: [],
     asksOpenSig: "",
-    asksDrawerOpen: false,
     asksShowClosed: false,
     tasksActive: [],
     tasksAll: [],
     tasksActiveSig: "",
-    tasksDrawerOpen: false,
     tasksShowFinished: false,
+    sidebarOpen: true,
+    collapsedSidebarSections: new Set(),
     outbox: [],
     flushingOutbox: false,
     outboxRetryAfter: 0,
@@ -74,8 +77,6 @@
     toggleAllSectionsBtn: document.getElementById("toggle-all-sections-btn"),
     toggleTasksBtn: document.getElementById("toggle-tasks-btn"),
     tasksBadge: document.getElementById("tasks-badge"),
-    tasksDrawer: document.getElementById("tasks-drawer"),
-    closeTasksBtn: document.getElementById("close-tasks-btn"),
     tasksActiveCount: document.getElementById("tasks-active-count"),
     tasksShowFinished: document.getElementById("tasks-show-finished"),
     tasksActiveList: document.getElementById("tasks-active-list"),
@@ -83,8 +84,6 @@
     tasksFinishedList: document.getElementById("tasks-finished-list"),
     toggleAsksBtn: document.getElementById("toggle-asks-btn"),
     asksBadge: document.getElementById("asks-badge"),
-    asksDrawer: document.getElementById("asks-drawer"),
-    closeAsksBtn: document.getElementById("close-asks-btn"),
     asksOpenCount: document.getElementById("asks-open-count"),
     asksShowClosed: document.getElementById("asks-show-closed"),
     asksOpenList: document.getElementById("asks-open-list"),
@@ -1429,22 +1428,115 @@
     renderTasksDrawer();
     if (sig !== state.tasksActiveSig) {
       state.tasksActiveSig = sig;
-      if (state.tasksDrawerOpen && state.tasksShowFinished) {
+      if (isSidebarSectionExpanded("tasks") && state.tasksShowFinished) {
         fetchAllTasks();
       }
     }
   }
 
-  function setTasksDrawerOpen(open) {
-    state.tasksDrawerOpen = Boolean(open);
-    if (state.tasksDrawerOpen && state.asksDrawerOpen) {
-      setAsksDrawerOpen(false);
+  function loadSidebarPrefs() {
+    const rawOpen = storageGet(SIDEBAR_OPEN_KEY);
+    state.sidebarOpen = rawOpen !== "false";
+    state.collapsedSidebarSections.clear();
+    const rawCollapsed = storageGet(SIDEBAR_COLLAPSED_KEY);
+    if (!rawCollapsed) return;
+    try {
+      const parsed = JSON.parse(rawCollapsed);
+      if (Array.isArray(parsed)) {
+        for (const name of parsed) {
+          if (SIDEBAR_SECTIONS.includes(name)) {
+            state.collapsedSidebarSections.add(name);
+          }
+        }
+      }
+    } catch (err) {
+      console.warn("Ignoring unreadable sidebar sections cache", err);
     }
-    els.tasksDrawer.classList.toggle("hidden", !state.tasksDrawerOpen);
-    els.toggleTasksBtn.setAttribute("aria-expanded", String(state.tasksDrawerOpen));
-    renderTasksDrawer();
-    if (state.tasksDrawerOpen && state.tasksShowFinished) {
+  }
+
+  function saveSidebarPrefs() {
+    storageSet(SIDEBAR_OPEN_KEY, state.sidebarOpen ? "true" : "false");
+    storageSet(
+      SIDEBAR_COLLAPSED_KEY,
+      JSON.stringify(Array.from(state.collapsedSidebarSections))
+    );
+  }
+
+  function isSidebarSectionExpanded(name) {
+    return state.sidebarOpen && !state.collapsedSidebarSections.has(name);
+  }
+
+  function applySidebarState() {
+    if (els.settingsPanel) {
+      els.settingsPanel.classList.toggle("hidden", !state.sidebarOpen);
+    }
+    if (els.toggleSettingsBtn) {
+      els.toggleSettingsBtn.setAttribute("aria-expanded", String(state.sidebarOpen));
+    }
+    for (const name of SIDEBAR_SECTIONS) {
+      const collapsed = state.collapsedSidebarSections.has(name);
+      const body = els.settingsPanel?.querySelector(`[data-sidebar-body="${name}"]`);
+      const btn = els.settingsPanel?.querySelector(`[data-sidebar-toggle="${name}"]`);
+      const chevron = els.settingsPanel?.querySelector(`[data-sidebar-chevron="${name}"]`);
+      if (body) body.classList.toggle("hidden", collapsed);
+      if (btn) btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      if (chevron) chevron.textContent = collapsed ? "▸" : "▾";
+    }
+    if (els.toggleTasksBtn) {
+      els.toggleTasksBtn.setAttribute("aria-expanded", String(isSidebarSectionExpanded("tasks")));
+    }
+    if (els.toggleAsksBtn) {
+      els.toggleAsksBtn.setAttribute("aria-expanded", String(isSidebarSectionExpanded("asks")));
+    }
+  }
+
+  function setSidebarOpen(open) {
+    state.sidebarOpen = Boolean(open);
+    saveSidebarPrefs();
+    applySidebarState();
+    if (isSidebarSectionExpanded("tasks") && state.tasksShowFinished) {
       fetchAllTasks();
+    }
+    if (isSidebarSectionExpanded("asks") && state.asksShowClosed) {
+      fetchAllAsks();
+    }
+  }
+
+  function setSidebarSectionCollapsed(name, collapsed) {
+    if (!SIDEBAR_SECTIONS.includes(name)) return;
+    if (collapsed) {
+      state.collapsedSidebarSections.add(name);
+    } else {
+      state.collapsedSidebarSections.delete(name);
+    }
+    saveSidebarPrefs();
+    applySidebarState();
+    if (!collapsed && state.sidebarOpen) {
+      if (name === "tasks" && state.tasksShowFinished) {
+        fetchAllTasks();
+      } else if (name === "asks" && state.asksShowClosed) {
+        fetchAllAsks();
+      }
+    }
+  }
+
+  function toggleSidebarSectionFromHeader(name) {
+    if (!state.sidebarOpen || state.collapsedSidebarSections.has(name)) {
+      state.sidebarOpen = true;
+      state.collapsedSidebarSections.delete(name);
+      saveSidebarPrefs();
+      applySidebarState();
+      if (name === "tasks" && state.tasksShowFinished) {
+        fetchAllTasks();
+      } else if (name === "asks" && state.asksShowClosed) {
+        fetchAllAsks();
+      }
+      const sectionEl = document.getElementById(`sidebar-section-${name}`);
+      if (sectionEl && typeof sectionEl.scrollIntoView === "function") {
+        sectionEl.scrollIntoView({ block: "nearest" });
+      }
+    } else {
+      setSidebarSectionCollapsed(name, true);
     }
   }
 
@@ -1563,22 +1655,9 @@
     renderAsksDrawer();
     if (sig !== state.asksOpenSig) {
       state.asksOpenSig = sig;
-      if (state.asksDrawerOpen && state.asksShowClosed) {
+      if (isSidebarSectionExpanded("asks") && state.asksShowClosed) {
         fetchAllAsks();
       }
-    }
-  }
-
-  function setAsksDrawerOpen(open) {
-    state.asksDrawerOpen = Boolean(open);
-    if (state.asksDrawerOpen && state.tasksDrawerOpen) {
-      setTasksDrawerOpen(false);
-    }
-    els.asksDrawer.classList.toggle("hidden", !state.asksDrawerOpen);
-    els.toggleAsksBtn.setAttribute("aria-expanded", String(state.asksDrawerOpen));
-    renderAsksDrawer();
-    if (state.asksDrawerOpen && state.asksShowClosed) {
-      fetchAllAsks();
     }
   }
 
@@ -2080,10 +2159,10 @@
         } else if (state.autoScroll && batch.length > 0) {
           saveReadingPositionNow();
         }
-        if (sawAskEvent && state.asksDrawerOpen && state.asksShowClosed) {
+        if (sawAskEvent && isSidebarSectionExpanded("asks") && state.asksShowClosed) {
           await fetchAllAsks();
         }
-        if (sawTaskEvent && state.tasksDrawerOpen && state.tasksShowFinished) {
+        if (sawTaskEvent && isSidebarSectionExpanded("tasks") && state.tasksShowFinished) {
           await fetchAllTasks();
         }
         document.documentElement.dataset.rtReady = "true";
@@ -2131,16 +2210,18 @@
     window.addEventListener("beforeunload", saveReadingPositionNow);
 
     els.toggleSettingsBtn.addEventListener("click", () => {
-      const hidden = els.settingsPanel.classList.toggle("hidden");
-      els.toggleSettingsBtn.setAttribute("aria-expanded", hidden ? "false" : "true");
+      setSidebarOpen(!state.sidebarOpen);
     });
+
+    for (const btn of els.settingsPanel.querySelectorAll("[data-sidebar-toggle]")) {
+      btn.addEventListener("click", () => {
+        const name = btn.dataset.sidebarToggle;
+        setSidebarSectionCollapsed(name, !state.collapsedSidebarSections.has(name));
+      });
+    }
 
     els.toggleTasksBtn.addEventListener("click", () => {
-      setTasksDrawerOpen(!state.tasksDrawerOpen);
-    });
-
-    els.closeTasksBtn.addEventListener("click", () => {
-      setTasksDrawerOpen(false);
+      toggleSidebarSectionFromHeader("tasks");
     });
 
     els.tasksShowFinished.addEventListener("change", () => {
@@ -2153,11 +2234,7 @@
     });
 
     els.toggleAsksBtn.addEventListener("click", () => {
-      setAsksDrawerOpen(!state.asksDrawerOpen);
-    });
-
-    els.closeAsksBtn.addEventListener("click", () => {
-      setAsksDrawerOpen(false);
+      toggleSidebarSectionFromHeader("asks");
     });
 
     els.asksShowClosed.addEventListener("change", () => {
@@ -2308,7 +2385,9 @@
   async function init() {
     document.documentElement.dataset.rtMermaidPending = "0";
     document.documentElement.dataset.rtCatchupDone = "false";
+    loadSidebarPrefs();
     bindEvents();
+    applySidebarState();
     autoResizeComposer();
     setInterval(() => {
       if (state.status) {

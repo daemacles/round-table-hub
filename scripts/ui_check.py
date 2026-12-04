@@ -218,7 +218,7 @@ async def run_cdp_assertions(
     ):
         cdp = CdpClient(ws)
         await cdp.wait_until(
-            "document.documentElement.dataset.rtReady === 'true' && "
+            "document.documentElement?.dataset?.rtReady === 'true' && "
             "document.getElementById('conn-label')?.textContent === 'connected'"
         )
         assert await cdp.eval("Boolean(window.mermaid)") is False, (
@@ -229,6 +229,13 @@ async def run_cdp_assertions(
               goalTextGone: document.getElementById('goal-text') === null,
               goalFormGone: document.getElementById('goal-form') === null,
               resumeBtnGone: document.getElementById('btn-resume') === null,
+              drawersGone: (
+                document.getElementById('tasks-drawer') === null &&
+                document.getElementById('asks-drawer') === null
+              ),
+              sidebarSections: Array.from(
+                document.querySelectorAll('#settings-panel [data-sidebar-toggle]')
+              ).map((b) => b.dataset.sidebarToggle),
               hasControls: Boolean(
                 document.getElementById('btn-pause') &&
                 document.getElementById('btn-skip') &&
@@ -241,9 +248,17 @@ async def run_cdp_assertions(
         assert controls_check["goalTextGone"] is True, controls_check
         assert controls_check["goalFormGone"] is True, controls_check
         assert controls_check["resumeBtnGone"] is True, controls_check
+        assert controls_check["drawersGone"] is True, controls_check
+        assert controls_check["sidebarSections"] == [
+            "tasks",
+            "asks",
+            "roster",
+            "controls",
+            "limits",
+        ], controls_check
         assert controls_check["hasControls"] is True, controls_check
         assert "start the session" in controls_check["lobbyPlaceholder"], controls_check
-        print("PASS lazy-load check and human-driven session controls check")
+        print("PASS lazy-load, unified sidebar sections, and human-driven controls check")
 
         posted = (
             await client.post(f"{base}/human/line", json={"line": TEST_PAYLOAD})
@@ -491,12 +506,28 @@ async def run_cdp_assertions(
         )
         opened_drawer = await cdp.eval(
             """(() => {
+              // Collapse Asks & Roster directly inside the sidebar, close sidebar, then click header Asks.
+              document.querySelector('[data-sidebar-toggle="asks"]').click();
+              const collapsedDirectly = document
+                .querySelector('[data-sidebar-body="asks"]')
+                .classList.contains('hidden');
+              document.querySelector('[data-sidebar-toggle="roster"]').click();
+              const rosterCollapsed = document
+                .querySelector('[data-sidebar-body="roster"]')
+                .classList.contains('hidden');
+              document.getElementById('toggle-settings-btn').click();
+              const sidebarWasHidden = document.getElementById('settings-panel').classList.contains('hidden');
               document.getElementById('toggle-asks-btn').click();
-              const drawerVisible = !document.getElementById('asks-drawer').classList.contains('hidden');
+              const drawerVisible =
+                !document.getElementById('settings-panel').classList.contains('hidden') &&
+                !document.querySelector('[data-sidebar-body="asks"]').classList.contains('hidden');
               const row = document.querySelector('#asks-open-list [data-ask-id="A1"]');
               const text = row ? row.textContent : '';
               document.getElementById('asks-show-closed').click();
               return {
+                collapsedDirectly,
+                rosterCollapsed,
+                sidebarWasHidden,
                 drawerVisible,
                 hasRow: Boolean(row),
                 text,
@@ -504,6 +535,9 @@ async def run_cdp_assertions(
               };
             })()"""
         )
+        assert opened_drawer["collapsedDirectly"] is True, opened_drawer
+        assert opened_drawer["rosterCollapsed"] is True, opened_drawer
+        assert opened_drawer["sidebarWasHidden"] is True, opened_drawer
         assert opened_drawer["drawerVisible"] is True, opened_drawer
         assert opened_drawer["hasRow"] is True, opened_drawer
         assert "<img src=x onerror=window.__askXss=1>" in opened_drawer["text"], opened_drawer
@@ -529,12 +563,12 @@ async def run_cdp_assertions(
 
         closed_drawer = await cdp.eval(
             """(() => {
-              document.getElementById('close-asks-btn').click();
-              return document.getElementById('asks-drawer').classList.contains('hidden');
+              document.querySelector('[data-sidebar-toggle="asks"]').click();
+              return document.querySelector('[data-sidebar-body="asks"]').classList.contains('hidden');
             })()"""
         )
         assert closed_drawer is True, closed_drawer
-        print("PASS asks drawer, badge, /done, /reopen, and XSS check")
+        print("PASS asks sidebar section, header collapse/expand, /done, /reopen, and XSS check")
 
         for idx in range(14):
             line = "Bookmark two" if idx == 6 else f"Filler update {idx}"
@@ -577,7 +611,7 @@ async def run_cdp_assertions(
             await cdp.call("Page.reload", {"ignoreCache": True})
             await cdp.wait_until(
                 "!window.__rtBeforeReload && "
-                "document.documentElement.dataset.rtReady === 'true' && "
+                "document.documentElement?.dataset?.rtReady === 'true' && "
                 "document.documentElement.dataset.rtCatchupDone === 'true' && "
                 "document.querySelectorAll('[data-section-toggle]').length >= 1"
             )
@@ -699,12 +733,27 @@ async def run_cdp_assertions(
             )
             opened_tasks = await cdp.eval(
                 """(() => {
+                  const rosterPersistedCollapsed = document
+                    .querySelector('[data-sidebar-body="roster"]')
+                    .classList.contains('hidden');
+                  document.querySelector('[data-sidebar-toggle="roster"]').click();
+                  const rosterReopened = !document
+                    .querySelector('[data-sidebar-body="roster"]')
+                    .classList.contains('hidden');
+                  // Ensure tasks starts collapsed before header toggle check, then expand via header button.
+                  if (!document.querySelector('[data-sidebar-body="tasks"]').classList.contains('hidden')) {
+                    document.querySelector('[data-sidebar-toggle="tasks"]').click();
+                  }
                   document.getElementById('toggle-tasks-btn').click();
-                  const drawerVisible = !document.getElementById('tasks-drawer').classList.contains('hidden');
+                  const drawerVisible =
+                    !document.getElementById('settings-panel').classList.contains('hidden') &&
+                    !document.querySelector('[data-sidebar-body="tasks"]').classList.contains('hidden');
                   const t1 = document.querySelector('#tasks-active-list [data-task-id="T1"]');
                   const t2 = document.querySelector('#tasks-active-list [data-task-id="T2"]');
                   document.getElementById('tasks-show-finished').click();
                   return {
+                    rosterPersistedCollapsed,
+                    rosterReopened,
                     drawerVisible,
                     t1Text: t1 ? t1.textContent : '',
                     t1Badge: t1?.querySelector('[data-task-badge]')?.dataset.taskBadge,
@@ -715,6 +764,8 @@ async def run_cdp_assertions(
                   };
                 })()"""
             )
+            assert opened_tasks["rosterPersistedCollapsed"] is True, opened_tasks
+            assert opened_tasks["rosterReopened"] is True, opened_tasks
             assert opened_tasks["drawerVisible"] is True, opened_tasks
             assert opened_tasks["t1Badge"] == "claimed", opened_tasks
             assert "agents/demo" in opened_tasks["t1Text"], opened_tasks
@@ -743,12 +794,12 @@ async def run_cdp_assertions(
         )
         closed_tasks = await cdp.eval(
             """(() => {
-              document.getElementById('close-tasks-btn').click();
-              return document.getElementById('tasks-drawer').classList.contains('hidden');
+              document.querySelector('[data-sidebar-toggle="tasks"]').click();
+              return document.querySelector('[data-sidebar-body="tasks"]').classList.contains('hidden');
             })()"""
         )
         assert closed_tasks is True, closed_tasks
-        print("PASS tasks drawer, badge, DAG blocked/ready, lease, and XSS check")
+        print("PASS tasks sidebar section, persisted section collapse, DAG blocked/ready, lease, and XSS check")
 
         # 10. Offline outbox: queues plain messages under rt:outbox:<session>, preserves
         # concurrent tab writes, treats non-JSON 4xx responses as non-retryable refusals,
@@ -841,7 +892,7 @@ async def run_cdp_assertions(
 
         await cdp.call("Page.reload", {"ignoreCache": True})
         await cdp.wait_until(
-            "document.documentElement.dataset.rtReady === 'true' && "
+            "document.documentElement?.dataset?.rtReady === 'true' && "
             "document.getElementById('outbox-bar')?.classList.contains('hidden')"
         )
         # Active agents hold the turn token, so flushed human lines queue until a turn boundary.

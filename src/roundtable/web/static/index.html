@@ -30,16 +30,16 @@
       <div class="flex items-center gap-2">
         <span id="conn-label" class="text-xs text-slate-400 hidden sm:inline">connecting...</span>
         <button id="toggle-all-sections-btn" type="button" class="hidden items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700 transition-colors cursor-pointer">Collapse all</button>
-        <button id="toggle-tasks-btn" type="button" aria-expanded="false" aria-controls="tasks-drawer" class="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700 transition-colors cursor-pointer">
+        <button id="toggle-tasks-btn" type="button" aria-expanded="true" aria-controls="sidebar-body-tasks" class="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700 transition-colors cursor-pointer">
           <span>Tasks</span>
           <span id="tasks-badge" class="hidden items-center justify-center min-w-[1.25rem] px-1.5 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/50 text-indigo-200 text-[11px] font-mono font-semibold">0</span>
         </button>
-        <button id="toggle-asks-btn" type="button" aria-expanded="false" aria-controls="asks-drawer" class="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700 transition-colors cursor-pointer">
+        <button id="toggle-asks-btn" type="button" aria-expanded="true" aria-controls="sidebar-body-asks" class="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700 transition-colors cursor-pointer">
           <span>Asks</span>
           <span id="asks-badge" class="hidden items-center justify-center min-w-[1.25rem] px-1.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[11px] font-mono font-semibold">0</span>
         </button>
         <button id="toggle-settings-btn" type="button" aria-expanded="true" aria-controls="settings-panel" class="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700 transition-colors cursor-pointer">
-          <span>Settings &amp; Roster</span>
+          <span>Sidebar</span>
         </button>
       </div>
     </div>
@@ -89,101 +89,116 @@
       </footer>
     </main>
 
-    <!-- Collapsible Tasks board drawer -->
-    <aside id="tasks-drawer" aria-label="Task ledger" class="hidden w-80 lg:w-96 shrink-0 border-l border-slate-800 bg-slate-900/95 overflow-y-auto p-4 space-y-4">
-      <div class="flex items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
-        <div class="flex items-center gap-2 min-w-0">
-          <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-300">Tasks</h2>
-          <span id="tasks-active-count" class="text-xs font-mono text-indigo-300">0 active</span>
-        </div>
-        <div class="flex items-center gap-2 shrink-0">
-          <label class="inline-flex items-center gap-1.5 text-[11px] text-slate-400 cursor-pointer select-none">
+    <!-- Unified collapsible sidebar -->
+    <aside id="settings-panel" aria-label="Sidebar" class="w-80 lg:w-96 shrink-0 border-l border-slate-800 bg-slate-900/95 overflow-y-auto p-4 space-y-4">
+      <!-- Tasks -->
+      <section id="sidebar-section-tasks" aria-labelledby="tasks-heading" class="space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <button type="button" data-sidebar-toggle="tasks" aria-expanded="true" aria-controls="sidebar-body-tasks" class="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer group">
+            <span data-sidebar-chevron="tasks" aria-hidden="true" class="text-slate-500 group-hover:text-slate-300 text-[11px] font-mono">▾</span>
+            <h2 id="tasks-heading" class="text-xs font-semibold uppercase tracking-wider text-slate-400 group-hover:text-slate-200">Tasks</h2>
+            <span id="tasks-active-count" class="text-xs font-mono text-indigo-300">0 active</span>
+          </button>
+          <label class="inline-flex items-center gap-1.5 text-[11px] text-slate-400 cursor-pointer select-none shrink-0">
             <input id="tasks-show-finished" type="checkbox" class="rounded border-slate-600 bg-slate-950 text-indigo-500">
             <span>Show done</span>
           </label>
-          <button id="close-tasks-btn" type="button" aria-label="Close tasks drawer" class="rounded px-1.5 py-0.5 text-xs text-slate-400 hover:text-slate-100 hover:bg-slate-800 cursor-pointer">×</button>
         </div>
-      </div>
-      <ul id="tasks-active-list" class="space-y-2 text-xs">
-        <li class="text-slate-500 italic">No active tasks.</li>
-      </ul>
-      <section id="tasks-finished-section" class="hidden border-t border-slate-800 pt-3 space-y-2">
-        <h3 class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Finished</h3>
-        <ul id="tasks-finished-list" class="space-y-1.5 text-xs"></ul>
+        <div id="sidebar-body-tasks" data-sidebar-body="tasks" class="space-y-3">
+          <ul id="tasks-active-list" class="space-y-2 text-xs">
+            <li class="text-slate-500 italic">No active tasks.</li>
+          </ul>
+          <section id="tasks-finished-section" class="hidden border-t border-slate-800 pt-3 space-y-2">
+            <h3 class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Finished</h3>
+            <ul id="tasks-finished-list" class="space-y-1.5 text-xs"></ul>
+          </section>
+        </div>
       </section>
-    </aside>
 
-    <!-- Collapsible Asks (TODO) drawer -->
-    <aside id="asks-drawer" aria-label="Outstanding asks" class="hidden w-80 lg:w-96 shrink-0 border-l border-slate-800 bg-slate-900/95 overflow-y-auto p-4 space-y-4">
-      <div class="flex items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
-        <div class="flex items-center gap-2 min-w-0">
-          <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-300">Asks</h2>
-          <span id="asks-open-count" class="text-xs font-mono text-amber-300">0 open</span>
-        </div>
-        <div class="flex items-center gap-2 shrink-0">
-          <label class="inline-flex items-center gap-1.5 text-[11px] text-slate-400 cursor-pointer select-none">
+      <!-- Asks -->
+      <section id="sidebar-section-asks" aria-labelledby="asks-heading" class="border-t border-slate-800 pt-3.5 space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <button type="button" data-sidebar-toggle="asks" aria-expanded="true" aria-controls="sidebar-body-asks" class="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer group">
+            <span data-sidebar-chevron="asks" aria-hidden="true" class="text-slate-500 group-hover:text-slate-300 text-[11px] font-mono">▾</span>
+            <h2 id="asks-heading" class="text-xs font-semibold uppercase tracking-wider text-slate-400 group-hover:text-slate-200">Asks</h2>
+            <span id="asks-open-count" class="text-xs font-mono text-amber-300">0 open</span>
+          </button>
+          <label class="inline-flex items-center gap-1.5 text-[11px] text-slate-400 cursor-pointer select-none shrink-0">
             <input id="asks-show-closed" type="checkbox" class="rounded border-slate-600 bg-slate-950 text-indigo-500">
             <span>Show done</span>
           </label>
-          <button id="close-asks-btn" type="button" aria-label="Close asks drawer" class="rounded px-1.5 py-0.5 text-xs text-slate-400 hover:text-slate-100 hover:bg-slate-800 cursor-pointer">×</button>
         </div>
-      </div>
-      <ul id="asks-open-list" class="space-y-2 text-xs">
-        <li class="text-slate-500 italic">No open asks.</li>
-      </ul>
-      <section id="asks-closed-section" class="hidden border-t border-slate-800 pt-3 space-y-2">
-        <h3 class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Completed</h3>
-        <ul id="asks-closed-list" class="space-y-1.5 text-xs"></ul>
+        <div id="sidebar-body-asks" data-sidebar-body="asks" class="space-y-3">
+          <ul id="asks-open-list" class="space-y-2 text-xs">
+            <li class="text-slate-500 italic">No open asks.</li>
+          </ul>
+          <section id="asks-closed-section" class="hidden border-t border-slate-800 pt-3 space-y-2">
+            <h3 class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Completed</h3>
+            <ul id="asks-closed-list" class="space-y-1.5 text-xs"></ul>
+          </section>
+        </div>
       </section>
-    </aside>
 
-    <!-- Collapsible Settings & Roster side panel -->
-    <aside id="settings-panel" class="w-80 lg:w-96 shrink-0 border-l border-slate-800 bg-slate-900/95 overflow-y-auto p-4 space-y-5">
       <!-- Roster -->
-      <section aria-labelledby="roster-heading">
-        <div class="flex items-center justify-between mb-2">
-          <h2 id="roster-heading" class="text-xs font-semibold uppercase tracking-wider text-slate-400">Roster</h2>
+      <section id="sidebar-section-roster" aria-labelledby="roster-heading" class="border-t border-slate-800 pt-3.5 space-y-2">
+        <button type="button" data-sidebar-toggle="roster" aria-expanded="true" aria-controls="sidebar-body-roster" class="w-full flex items-center justify-between gap-2 text-left cursor-pointer group">
+          <span class="flex items-center gap-1.5 min-w-0">
+            <span data-sidebar-chevron="roster" aria-hidden="true" class="text-slate-500 group-hover:text-slate-300 text-[11px] font-mono">▾</span>
+            <h2 id="roster-heading" class="text-xs font-semibold uppercase tracking-wider text-slate-400 group-hover:text-slate-200">Roster</h2>
+          </span>
           <span id="roster-count" class="text-xs font-mono text-slate-500">0</span>
+        </button>
+        <div id="sidebar-body-roster" data-sidebar-body="roster">
+          <ul id="roster-list" class="space-y-2 text-xs">
+            <li class="text-slate-500 italic">No agents have joined.</li>
+          </ul>
         </div>
-        <ul id="roster-list" class="space-y-2 text-xs">
-          <li class="text-slate-500 italic">No agents have joined.</li>
-        </ul>
       </section>
 
       <!-- Session Controls -->
-      <section aria-labelledby="controls-heading" class="border-t border-slate-800 pt-4 space-y-3">
-        <h2 id="controls-heading" class="text-xs font-semibold uppercase tracking-wider text-slate-400">Session Controls</h2>
-        <p class="text-[11px] text-slate-400">Send any message to start or resume the session.</p>
+      <section id="sidebar-section-controls" aria-labelledby="controls-heading" class="border-t border-slate-800 pt-3.5 space-y-3">
+        <button type="button" data-sidebar-toggle="controls" aria-expanded="true" aria-controls="sidebar-body-controls" class="w-full flex items-center gap-1.5 text-left cursor-pointer group">
+          <span data-sidebar-chevron="controls" aria-hidden="true" class="text-slate-500 group-hover:text-slate-300 text-[11px] font-mono">▾</span>
+          <h2 id="controls-heading" class="text-xs font-semibold uppercase tracking-wider text-slate-400 group-hover:text-slate-200">Session Controls</h2>
+        </button>
+        <div id="sidebar-body-controls" data-sidebar-body="controls" class="space-y-3">
+          <p class="text-[11px] text-slate-400">Send any message to start or resume the session.</p>
 
-        <div class="grid grid-cols-2 gap-2">
-          <button id="btn-pause" type="button" class="rounded-md border border-slate-700 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed px-2.5 py-1.5 text-xs font-medium text-slate-200 cursor-pointer">Pause</button>
-          <button id="btn-skip" type="button" class="rounded-md border border-slate-700 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed px-2.5 py-1.5 text-xs font-medium text-slate-200 cursor-pointer">Skip Turn</button>
-          <button id="btn-end" type="button" class="rounded-md border border-rose-800/70 bg-rose-950/50 hover:bg-rose-900/60 disabled:opacity-40 disabled:cursor-not-allowed px-2.5 py-1.5 text-xs font-medium text-rose-200 cursor-pointer">End Session</button>
-          <button id="btn-restart" type="button" class="rounded-md border border-amber-700/70 bg-amber-950/40 hover:bg-amber-900/50 disabled:opacity-40 disabled:cursor-not-allowed px-2.5 py-1.5 text-xs font-medium text-amber-200 cursor-pointer">Restart Hub</button>
-        </div>
-
-        <div id="end-confirm-box" class="hidden rounded-md border border-rose-800 bg-rose-950/70 p-2.5 space-y-2">
-          <p class="text-xs text-rose-200">End this session for all participants? This cannot be undone.</p>
-          <div class="flex justify-end gap-2">
-            <button id="btn-end-cancel" type="button" class="rounded px-2 py-1 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer">Cancel</button>
-            <button id="btn-end-confirm" type="button" class="rounded px-2 py-1 text-xs bg-rose-600 hover:bg-rose-500 text-white font-medium cursor-pointer">Confirm /end</button>
+          <div class="grid grid-cols-2 gap-2">
+            <button id="btn-pause" type="button" class="rounded-md border border-slate-700 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed px-2.5 py-1.5 text-xs font-medium text-slate-200 cursor-pointer">Pause</button>
+            <button id="btn-skip" type="button" class="rounded-md border border-slate-700 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed px-2.5 py-1.5 text-xs font-medium text-slate-200 cursor-pointer">Skip Turn</button>
+            <button id="btn-end" type="button" class="rounded-md border border-rose-800/70 bg-rose-950/50 hover:bg-rose-900/60 disabled:opacity-40 disabled:cursor-not-allowed px-2.5 py-1.5 text-xs font-medium text-rose-200 cursor-pointer">End Session</button>
+            <button id="btn-restart" type="button" class="rounded-md border border-amber-700/70 bg-amber-950/40 hover:bg-amber-900/50 disabled:opacity-40 disabled:cursor-not-allowed px-2.5 py-1.5 text-xs font-medium text-amber-200 cursor-pointer">Restart Hub</button>
           </div>
-        </div>
 
-        <div id="restart-confirm-box" class="hidden rounded-md border border-amber-700 bg-amber-950/60 p-2.5 space-y-2">
-          <p class="text-xs text-amber-100">Restart the hub process? Agents will reconnect cleanly.</p>
-          <div class="flex justify-end gap-2">
-            <button id="btn-restart-cancel" type="button" class="rounded px-2 py-1 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer">Cancel</button>
-            <button id="btn-restart-confirm" type="button" class="rounded px-2 py-1 text-xs bg-amber-600 hover:bg-amber-500 text-slate-950 font-medium cursor-pointer">Confirm /restart</button>
+          <div id="end-confirm-box" class="hidden rounded-md border border-rose-800 bg-rose-950/70 p-2.5 space-y-2">
+            <p class="text-xs text-rose-200">End this session for all participants? This cannot be undone.</p>
+            <div class="flex justify-end gap-2">
+              <button id="btn-end-cancel" type="button" class="rounded px-2 py-1 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer">Cancel</button>
+              <button id="btn-end-confirm" type="button" class="rounded px-2 py-1 text-xs bg-rose-600 hover:bg-rose-500 text-white font-medium cursor-pointer">Confirm /end</button>
+            </div>
+          </div>
+
+          <div id="restart-confirm-box" class="hidden rounded-md border border-amber-700 bg-amber-950/60 p-2.5 space-y-2">
+            <p class="text-xs text-amber-100">Restart the hub process? Agents will reconnect cleanly.</p>
+            <div class="flex justify-end gap-2">
+              <button id="btn-restart-cancel" type="button" class="rounded px-2 py-1 text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer">Cancel</button>
+              <button id="btn-restart-confirm" type="button" class="rounded px-2 py-1 text-xs bg-amber-600 hover:bg-amber-500 text-slate-950 font-medium cursor-pointer">Confirm /restart</button>
+            </div>
           </div>
         </div>
       </section>
 
       <!-- Limits / Settings -->
-      <section aria-labelledby="limits-heading" class="border-t border-slate-800 pt-4 space-y-2.5">
-        <h2 id="limits-heading" class="text-xs font-semibold uppercase tracking-wider text-slate-400">Limits</h2>
-        <div id="limits-list" class="space-y-3 text-xs">
-          <p class="text-slate-500 italic">Loading settings...</p>
+      <section id="sidebar-section-limits" aria-labelledby="limits-heading" class="border-t border-slate-800 pt-3.5 space-y-2.5">
+        <button type="button" data-sidebar-toggle="limits" aria-expanded="true" aria-controls="sidebar-body-limits" class="w-full flex items-center gap-1.5 text-left cursor-pointer group">
+          <span data-sidebar-chevron="limits" aria-hidden="true" class="text-slate-500 group-hover:text-slate-300 text-[11px] font-mono">▾</span>
+          <h2 id="limits-heading" class="text-xs font-semibold uppercase tracking-wider text-slate-400 group-hover:text-slate-200">Limits</h2>
+        </button>
+        <div id="sidebar-body-limits" data-sidebar-body="limits">
+          <div id="limits-list" class="space-y-3 text-xs">
+            <p class="text-slate-500 italic">Loading settings...</p>
+          </div>
         </div>
       </section>
     </aside>
