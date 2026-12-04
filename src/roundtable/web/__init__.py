@@ -8,11 +8,12 @@ settings panel. Every change to the session still goes through `/human/line`, so
 parsing and limit validation stay in one place, `human_commands.py`.
 """
 
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from fastapi import FastAPI
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from roundtable.engine import HUMAN
@@ -42,6 +43,29 @@ def create_web_app(engine: Engine) -> FastAPI:
     """
     # The interactive API docs would sit beside the page under /ui; the hub has no use for them.
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.middleware("http")
+    async def add_cache_revalidation(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        """Marks non-vendor web assets for revalidation on every browser reload.
+
+        Static bundles served after an in-place hub restart can otherwise skew against a newer HTML
+        document when heuristic caching serves stale scripts or stylesheets.
+
+        Args:
+            request: Incoming HTTP request scoped to the web sub-application.
+            call_next: ASGI handler that produces the downstream response.
+
+        Returns:
+            The downstream response with `Cache-Control: no-cache` applied unless the path targets
+            `/static/vendor/`.
+        """
+        response = await call_next(request)
+        if not request.url.path.startswith(f"{MOUNT_PATH}/static/vendor/"):
+            response.headers.setdefault("Cache-Control", "no-cache")
+        return response
 
     @app.get("/")
     async def page() -> Any:

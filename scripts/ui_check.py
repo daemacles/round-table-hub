@@ -424,6 +424,11 @@ async def run_cdp_assertions(
         assert menu_keys["submitsOnExactMentionEnter"] == 3, menu_keys
         print(f"PASS menu Enter/Esc completion behavior: {menu_keys}")
 
+        initial_badge_display = await cdp.eval(
+            "window.getComputedStyle(document.getElementById('asks-badge')).display"
+        )
+        assert initial_badge_display == "none", initial_badge_display
+
         async with (
             streamable_http_client(f"{base}/mcp") as (r1, w1),
             ClientSession(r1, w1) as agent_a,
@@ -459,7 +464,8 @@ async def run_cdp_assertions(
 
         await cdp.wait_until(
             "document.getElementById('asks-badge')?.textContent === '1' && "
-            "!document.getElementById('asks-badge')?.classList.contains('hidden')"
+            "!document.getElementById('asks-badge')?.classList.contains('hidden') && "
+            "window.getComputedStyle(document.getElementById('asks-badge')).display !== 'none'"
         )
         opened_drawer = await cdp.eval(
             """(() => {
@@ -485,7 +491,7 @@ async def run_cdp_assertions(
             "document.querySelector('#asks-open-list [data-ask-id=\"A1\"] input[type=\"checkbox\"]').click()"
         )
         await cdp.wait_until(
-            "document.getElementById('asks-badge')?.classList.contains('hidden') && "
+            "window.getComputedStyle(document.getElementById('asks-badge')).display === 'none' && "
             "Boolean(document.querySelector('#asks-closed-list [data-ask-id=\"A1\"] .line-through'))"
         )
 
@@ -494,6 +500,7 @@ async def run_cdp_assertions(
         )
         await cdp.wait_until(
             "!document.getElementById('asks-badge')?.classList.contains('hidden') && "
+            "window.getComputedStyle(document.getElementById('asks-badge')).display !== 'none' && "
             "document.getElementById('asks-badge')?.textContent === '1' && "
             "Boolean(document.querySelector('#asks-open-list [data-ask-id=\"A1\"]'))"
         )

@@ -792,8 +792,10 @@
     const openAsks = Array.isArray(s.asks) ? s.asks : [];
     const sig = openAsks.map((a) => `${a.id}:${a.status}:${a.text}`).join("|");
     state.asksOpen = openAsks;
+    const hasOpen = openAsks.length > 0;
     els.asksBadge.textContent = String(openAsks.length);
-    els.asksBadge.classList.toggle("hidden", openAsks.length === 0);
+    els.asksBadge.classList.toggle("hidden", !hasOpen);
+    els.asksBadge.classList.toggle("inline-flex", hasOpen);
     els.asksOpenCount.textContent = `${openAsks.length} open`;
     renderAsksDrawer();
     if (sig !== state.asksOpenSig) {
