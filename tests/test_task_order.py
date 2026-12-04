@@ -275,6 +275,35 @@ def test_two_tasks_on_one_branch_are_judged_together(repo: Path) -> None:
     assert "src/b.py" in held["agents/pair"]
 
 
+def test_a_branch_the_ledger_does_not_know_is_named(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # An untracked branch still merges, on the table's policy: a stray local branch must not be able
+    # to freeze every other merge. The note is what makes the gap visible instead of silent.
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/known", "status": "pushed", "needs": []}
+    )
+    assert decisions(["agents/known", "agents/stray"], tasks) == [
+        ("agents/known", None),
+        ("agents/stray", None),
+    ]
+    out = capsys.readouterr().out
+    assert "agents/stray is not in the ledger" in out
+    assert "agents/known is not in the ledger" not in out
+
+
+def test_no_ledger_does_not_call_every_branch_untracked(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Without a ledger the fallback note already explains the ordering; naming every branch as
+    # untracked on top of that is noise that hides the one message that matters.
+    assert decisions(["agents/a", "agents/b"], None) == [
+        ("agents/a", None),
+        ("agents/b", None),
+    ]
+    assert "not in the ledger" not in capsys.readouterr().out
+
+
 # ----- Ownership -------------------------------------------------------------------------------
 
 
