@@ -337,9 +337,14 @@ class Hub:
         started = time.monotonic()
         hold = float(self.engine.limits.wait_hold_s)
         try:
+            before = self.engine.version
             status = self.engine.status_for(key)
         except Refusal as exc:
             raise ToolError(str(exc)) from None
+        # `status_for` can rejoin a seat skipped for timeouts and resume the session, so
+        # it may write; waiters and the deadline loop must learn about it right away.
+        if self.engine.version != before:
+            self.notify()
         self.console.detail(f"wait start key={key.split('-')[0]} status={status}")
         while (
             status not in (TurnStatus.YOUR_TURN, TurnStatus.ENDED)
@@ -352,10 +357,13 @@ class Hub:
             await self._wait_change(min(remaining, PROGRESS_INTERVAL_S))
             await self._progress(ctx, time.monotonic() - started, hold)
             try:
+                before = self.engine.version
                 status = self.engine.status_for(key)
             except Refusal as exc:
                 # The seat was reclaimed by a rejoin or removed while this call waited.
                 raise ToolError(str(exc)) from None
+            if self.engine.version != before:
+                self.notify()
         entries = self.engine.take_new(key)
         ctx = self.engine.turn_context(key)
         self.console.detail(

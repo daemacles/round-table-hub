@@ -1307,16 +1307,19 @@ class Engine:
         """Returns the seats whose accept the open proposal still needs, in turn order.
 
         Recomputed on every call, so a seat that leaves or goes heads down stops being
-        waited for (transcript of 2026-12-03, entry 366).
+        waited for (transcript of 2026-12-03, entry 366). A seat skipped for repeated
+        timeouts is waited for neither: it cannot take a turn to vote until it asks.
         """
         if self._proposal is None:
             return []
         leaving = {s.name for s in self._seats if s.leaving} | self._absent()
+        dropped = self._timed_out()
         return [
             n
             for n in self._rotation()
             if n not in self._leases
             and n not in leaving
+            and n not in dropped
             and n != self._proposal.by
             and n not in self._proposal.accepted
         ]

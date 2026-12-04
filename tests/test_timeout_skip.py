@@ -77,3 +77,10 @@ def test_asking_resumes_a_session_paused_on_timeouts() -> None:
     assert engine.state is State.PAUSED
     assert engine.status_for(a) is TurnStatus.YOUR_TURN  # a asks; the session resumes to a
     assert engine.state is State.RUNNING
+
+
+def test_a_dropped_seat_does_not_hold_up_a_restart_proposal() -> None:
+    engine, _stored, _clock, (_a, b) = dropped_a_and_running_b()
+    engine.post(b, "land the change", restart="propose")
+    # a cannot take a turn to vote, so it is not waited for; b is the proposer.
+    assert engine.restart_agreed

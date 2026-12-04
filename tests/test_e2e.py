@@ -185,6 +185,36 @@ async def test_6_silent_holder_times_out(hub: HubProcess) -> None:
     assert "timeout" in events
 
 
+async def _timeouts_seen(hub: HubProcess, want: int, within_s: float) -> None:
+    """Waits for the transcript to hold `want` timeout events, failing past `within_s`."""
+    seen = 0
+    deadline = time.monotonic() + within_s
+    while time.monotonic() < deadline:
+        seen = sum(1 for e in hub.lines() if (e.get("event") or {}).get("type") == "timeout")
+        if seen >= want:
+            return
+        await anyio.sleep(0.2)
+    raise AssertionError(f"only {seen} timeout events within {within_s}s, wanted {want}")
+
+
+async def test_a_rejoining_seat_resumes_and_timeouts_run_again(hub: HubProcess) -> None:
+    """The auto-resume on rejoin wakes the hub's deadline loop with it (entry 662).
+
+    Without the version guard in `wait_for_turn`, the loop stays asleep in its paused-state
+    wait after the resume, and the resumed holder's turn never times out on its own.
+    """
+    hub.human("/set timeout_pause_after 1")
+    async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
+        await a.join()
+        await b.join()
+        hub.human("/start wake")
+        await b.wait_until("your_turn")  # a timed out once and was skipped
+        await _timeouts_seen(hub, 2, 8)  # b timed out once too; the table paused
+        text = await a.wait()  # a asks, rejoins, and resumes the session to itself
+        assert text.startswith("status: your_turn")
+        await _timeouts_seen(hub, 3, 8)  # a's own deadline must now fire
+
+
 async def test_7_round_cap_ends_and_waits_return_ended(hub: HubProcess) -> None:
     hub.human("/set max_rounds 1")
     async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
