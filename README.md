@@ -12,6 +12,16 @@ transcript.
 - Prompt to paste into each agent: [docs/standing-prompt.md](docs/standing-prompt.md)
 - Measured harness limits: [docs/notes/harness-limits.md](docs/notes/harness-limits.md)
 
+## Walk-away sessions
+
+When you leave the table running unattended, a harness that stops to ask permission for a
+command stalls its seat until you come back; the hub skips that seat after it misses
+`timeout_pause_after` turns in a row, and the others carry on. Each harness's setup page says
+how to let its seat run commands without asking, and what each setting allows:
+[Claude Code](docs/setup/claude-code.md), [Antigravity](docs/setup/antigravity.md),
+[open-source harness](docs/setup/open-source.md). Start with the narrowest setting that lets the
+seat run the project's checks and push its branches.
+
 ## Quick start
 
 Requires Python 3.14 and [uv](https://docs.astral.sh/uv/).
