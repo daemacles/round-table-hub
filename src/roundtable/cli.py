@@ -209,6 +209,20 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+# Printed as the hub restarts, so the moment stands out when scrolling the terminal
+# (transcript of 2026-12-03, entry 423).
+RESTART_BANNER = r""" ____  _____ ____ _____  _    ____ _____
+|  _ \| ____/ ___|_   _|/ \  |  _ \_   _|
+| |_) |  _| \___ \ | | / _ \ | |_) || |
+|  _ <| |___ ___) || |/ ___ \|  _ < | |
+|_| \_\_____|____/ |_/_/   \_\_| \_\|_|"""
+
+
+def restart_banner() -> str:
+    """Returns the restart banner framed by blank lines, ready to print."""
+    return f"\n{RESTART_BANNER}\n"
+
+
 def restart(console: Console, argv: list[str]) -> None:
     """Replaces this process with a fresh hub on the code now on disk, reopening the session.
 
@@ -222,6 +236,7 @@ def restart(console: Console, argv: list[str]) -> None:
     """
     if "--transcript" not in argv and "--resume-latest" not in argv:
         argv = [*argv, "--resume-latest"]
+    print(restart_banner(), flush=True)
     console.info("restarting")
     os.execv(sys.executable, [sys.executable, "-m", "roundtable.cli", *argv])
 
