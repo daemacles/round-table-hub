@@ -14,7 +14,7 @@ from pathlib import Path
 
 import anyio
 import pytest
-from conftest import Agent, HubProcess, _own_session, start_hub, stop_hub
+from conftest import Agent, HubProcess, _answers_as_ours, _own_session, start_hub, stop_hub
 
 pytestmark = pytest.mark.anyio
 
@@ -51,6 +51,23 @@ def test_own_session_identifies_the_hub_by_its_transcript(tmp_path: Path) -> Non
     assert _own_session(tdir) is None
     (tdir / "2026-12-04T08-00-00Z.jsonl").write_text('{"seq":1,"ts":"torn')
     assert _own_session(tdir) is None
+
+
+def test_answers_as_ours_accepts_only_our_session(tmp_path: Path) -> None:
+    """Every branch of the identity decision is pinned: accept ours, refuse the rest.
+
+    The e2e race cannot reach this branch (a foreign port claim kills our hub
+    first), so each input class is asserted directly.
+    """
+    tdir = tmp_path / "transcripts"
+    tdir.mkdir()
+    (tdir / "2026-12-04T07-00-00Z.jsonl").write_text('{"seq":1,"ts":"ours"}\n')
+    assert _answers_as_ours({"session": "ours"}, tdir) is True
+    assert _answers_as_ours({"session": "foreign"}, tdir) is False
+    assert _answers_as_ours({}, tdir) is False
+    assert _answers_as_ours({"session": None}, tdir) is False
+    assert _answers_as_ours([], tdir) is False
+    assert _answers_as_ours({"session": "ours"}, tmp_path / "missing") is False
 
 
 def test_start_hub_refuses_a_foreign_hub_on_the_port(tmp_path: Path) -> None:

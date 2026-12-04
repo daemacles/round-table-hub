@@ -147,6 +147,20 @@ def _own_session(tdir: Path) -> str | None:
         return None
 
 
+def _answers_as_ours(body: object, tdir: Path) -> bool:
+    """True when a `/status` payload identifies our hub: its session is our transcript's.
+
+    False for a missing or empty transcript (we are not up yet), a body that is
+    not a JSON object, a body without a session, and any other session id.
+    """
+    expected = _own_session(tdir)
+    return (
+        expected is not None
+        and isinstance(body, dict)
+        and body.get("session") == expected
+    )
+
+
 def _start_hub_once(
     tmp_path: Path, port: int, extra: tuple[str, ...], name: str
 ) -> HubProcess:
@@ -172,7 +186,7 @@ def _start_hub_once(
     )
     hub = HubProcess(proc, port, tdir, out_path, err_path, args)
     deadline = time.monotonic() + 10
-    seen: str | None = None
+    seen: object = None
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise RuntimeError(f"hub exited: {err_path.read_text()}")
@@ -184,21 +198,18 @@ def _start_hub_once(
         # timestamp of the transcript the hub has open, and the transcript directory is
         # unique per test, so the answer identifies the hub. The console's `listening:`
         # line cannot prove it: cli.py prints it before `hub.serve()` binds the port.
-        expected = _own_session(tdir)
-        if expected is None:
-            time.sleep(0.1)
-            continue
         try:
             body = httpx.get(f"{hub.base}/status", timeout=1).json()
-            seen = str(body.get("session"))
-            if seen == str(expected):
+            seen = body.get("session") if isinstance(body, dict) else None
+            if _answers_as_ours(body, tdir):
                 return hub
         except (httpx.HTTPError, ValueError):
             pass
         time.sleep(0.1)
     proc.kill()
     raise RuntimeError(
-        f"hub did not start: port {port} answered with session {seen}, never our own {expected}"
+        f"hub did not start: port {port} answered with session {seen}, "
+        f"never our own {_own_session(tdir)}"
     )
 
 
