@@ -125,6 +125,96 @@ def test_already_merged_task_is_not_merged_a_second_time() -> None:
     assert "already merged" in held["agents/late"]
 
 
+def test_a_cancelled_task_does_not_hold_the_task_that_replaced_it(
+    repo: Path,
+) -> None:
+    # Reopening a task under a new id on the same branch is how a scope change gets made once `owns`
+    # is fixed, so the abandoned task must not freeze the work that took its place. This is the
+    # shape of `agents/reconcile-merged`: T7 cancelled, T8 pushed, one branch.
+    commit_on(repo, "agents/pair", "src/a.py", "work\n")
+    tasks = ledger(
+        {
+            "id": "T7",
+            "branch": "agents/pair",
+            "status": "cancelled",
+            "needs": [],
+            "owns": ["src/a.py"],
+        },
+        {
+            "id": "T8",
+            "branch": "agents/pair",
+            "status": "pushed",
+            "needs": [],
+            "owns": ["src/a.py"],
+        },
+    )
+    assert decisions(["agents/pair"], tasks, check_owns=True, repo=repo) == [
+        ("agents/pair", None)
+    ]
+
+
+def test_a_cancelled_task_does_not_widen_what_a_branch_may_touch(
+    repo: Path,
+) -> None:
+    # The scope checked is the scope of the work landing, so a cancelled task's paths cannot licence
+    # files the live task never claimed.
+    commit_on(repo, "agents/pair", "src/a.py", "work\n")
+    commit_on(repo, "agents/pair", "src/other.py", "stray\n")
+    tasks = ledger(
+        {
+            "id": "T7",
+            "branch": "agents/pair",
+            "status": "cancelled",
+            "needs": [],
+            "owns": ["src/other.py"],
+        },
+        {
+            "id": "T8",
+            "branch": "agents/pair",
+            "status": "pushed",
+            "needs": [],
+            "owns": ["src/a.py"],
+        },
+    )
+    held = dict(decisions(["agents/pair"], tasks, check_owns=True, repo=repo))
+    assert "outside their owns" in held["agents/pair"]
+
+
+def test_a_merged_task_lands_a_fix_main_never_got(repo: Path) -> None:
+    # The ledger is written after the fact, so a reviewed fix can reach a branch the table already
+    # called merged. Git says main lacks the commit, and git is the ground truth.
+    commit_on(repo, "agents/late", "src/a.py", "first\n")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "--no-edit", "agents/late")
+    commit_on(repo, "agents/late", "src/fix.py", "reviewed fix\n")
+    git(repo, "checkout", "-q", "main")
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/late", "status": "merged", "needs": []}
+    )
+    assert decisions(["agents/late"], tasks, repo=repo) == [("agents/late", None)]
+
+
+def test_a_merged_task_whose_branch_main_has_is_left_alone(repo: Path) -> None:
+    commit_on(repo, "agents/late", "src/a.py", "work\n")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "--no-edit", "agents/late")
+    git(repo, "checkout", "-q", "main")
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/late", "status": "merged", "needs": []}
+    )
+    held = dict(decisions(["agents/late"], tasks, repo=repo))
+    assert "already merged" in held["agents/late"]
+
+
+def test_a_branch_whose_every_task_is_cancelled_stays_out(repo: Path) -> None:
+    commit_on(repo, "agents/dead", "src/a.py", "abandoned\n")
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/dead", "status": "cancelled", "needs": []}
+    )
+    held = dict(decisions(["agents/dead"], tasks, repo=repo))
+    assert "nothing on this branch is landing" in held["agents/dead"]
+
+
 def test_unrecognized_status_holds_the_branch() -> None:
     # The hub writes these statuses. If it renames one, the safe failure is a held branch the
     # operator sees, not work landing on main before it is ready.
@@ -320,14 +410,20 @@ def test_merged_branches_become_the_update_to_post() -> None:
 
 
 def test_the_note_skips_what_it_cannot_say() -> None:
-    # Already merged reads final, cancelled cannot be merged at all, a task with no branch did not
-    # land, and a branch the ledger does not know has no task to name. None belong in the post.
+    # Already merged reads final, cancelled cannot be merged at all, open was never claimed so the
+    # hub refuses it, a task with no branch did not land, and a branch the ledger does not know has
+    # no task to name. None of them belong in the post.
     tasks = ledger(
         {"id": "T1", "branch": "agents/a", "status": "merged", "needs": []},
         {"id": "T2", "branch": "agents/b", "status": "cancelled", "needs": []},
-        {"id": "T3", "status": "open", "needs": []},
+        {"id": "T3", "branch": "agents/c", "status": "open", "needs": []},
     )
-    assert task_order.merged_note(["agents/a", "agents/b", "agents/stray"], tasks) == ""
+    assert (
+        task_order.merged_note(
+            ["agents/a", "agents/b", "agents/c", "agents/stray"], tasks
+        )
+        == ""
+    )
 
 
 def test_no_ledger_asks_for_no_update() -> None:
