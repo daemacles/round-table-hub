@@ -24,7 +24,8 @@
 #
 # After a merge it prints the `task_updates=[...]` an agent should post, because the hub never runs
 # git: without that line the ledger keeps calling merged work `pushed`, and any task needing it
-# stays blocked there even though it is on main.
+# stays blocked there even though it is on main. It also keeps `merged.json` beside the ledger, the
+# record the hub reads when it starts, which still holds after `--prune` deletes the branches.
 
 set -euo pipefail
 
@@ -134,7 +135,11 @@ main() {
         echo "Merged: ${merged[*]}"
         echo "To undo every merge: git reset --hard $start"
         # The hub cannot see git, so these tasks still read `pushed` there, and anything needing one
-        # stays blocked in the ledger. Say what to post, in the form an agent can pass straight back.
+        # stays blocked in the ledger. Two ways to say otherwise: the record the hub reads when it
+        # starts, which survives `--prune` deleting the branches, and the line to post by hand when
+        # no restart is coming (transcript of 2026-12-03, entries 321, 325 and 347).
+        printf '%s\n' "${merged[@]}" |
+            "${py[@]}" scripts/task_order.py record --tasks "$tasks_file" || true
         local hint
         hint="$(
             printf '%s\n' "${merged[@]}" |
@@ -143,7 +148,9 @@ main() {
         )"
         if [[ -n "$hint" ]]; then
             echo
-            echo "The ledger still calls these unmerged. Have an agent post:"
+            echo "The ledger still calls these unmerged: restart the hub and it will mark them"
+            echo "merged from the record it keeps beside the ledger."
+            echo "If no restart is coming, have an agent post instead:"
             echo "  $hint"
         fi
     fi

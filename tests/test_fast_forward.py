@@ -161,3 +161,93 @@ def test_an_untracked_branch_lands_and_is_named(repo: Path) -> None:
     assert merged_already(repo, "agents/stray")
     # The stray has no task, so only T1 belongs in the update to post.
     assert 'task_updates=[{"id": "T1", "status": "merged"}]' in out.stdout
+
+
+# ----- The record the hub reads at startup -------------------------------------------------------
+
+
+def read_record(repo: Path) -> list[str] | None:
+    """Returns the task ids in the record beside the ledger, or `None` when there is none."""
+    path = repo / "transcripts" / "merged.json"
+    if not path.exists():
+        return None
+    return json.loads(path.read_text())["merged"]
+
+
+def test_a_merge_records_the_task_so_a_restart_can_see_it(repo: Path) -> None:
+    # The record is what survives `--prune`: after the branch is gone, git has nothing left to ask.
+    add_branch(repo, "agents/a", "src/a.py")
+    write_ledger(
+        repo,
+        {
+            "id": "T1",
+            "branch": "agents/a",
+            "status": "pushed",
+            "owns": ["src/a.py"],
+            "needs": [],
+        },
+    )
+    out = run(repo, "--prune")
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert read_record(repo) == ["T1"]
+
+
+def test_two_runs_accumulate(repo: Path) -> None:
+    add_branch(repo, "agents/a", "src/a.py")
+    write_ledger(
+        repo,
+        {
+            "id": "T1",
+            "branch": "agents/a",
+            "status": "pushed",
+            "owns": ["src/a.py"],
+            "needs": [],
+        },
+    )
+    run(repo)
+    add_branch(repo, "agents/b", "src/b.py")
+    write_ledger(
+        repo,
+        {
+            "id": "T1",
+            "branch": "agents/a",
+            "status": "merged",
+            "owns": ["src/a.py"],
+            "needs": [],
+        },
+        {
+            "id": "T2",
+            "branch": "agents/b",
+            "status": "pushed",
+            "owns": ["src/b.py"],
+            "needs": [],
+        },
+    )
+    run(repo)
+    assert read_record(repo) == ["T1", "T2"]
+
+
+def test_no_ledger_writes_no_record(repo: Path) -> None:
+    add_branch(repo, "agents/a", "src/a.py")
+    out = run(repo)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert read_record(repo) is None
+
+
+def test_the_restart_is_offered_before_the_paste(repo: Path) -> None:
+    # Jim restarts after every merge and the hub then reads the record, so the restart is the normal
+    # way to catch up; posting by hand is the fallback for a run with no restart (transcript #347).
+    add_branch(repo, "agents/a", "src/a.py")
+    write_ledger(
+        repo,
+        {
+            "id": "T1",
+            "branch": "agents/a",
+            "status": "pushed",
+            "owns": ["src/a.py"],
+            "needs": [],
+        },
+    )
+    out = run(repo)
+    assert "restart the hub and it will mark them" in out.stdout
+    assert "If no restart is coming" in out.stdout

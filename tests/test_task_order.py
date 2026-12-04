@@ -6,6 +6,7 @@ this file never runs git.
 """
 
 import importlib.util
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -527,3 +528,37 @@ def test_missing_or_broken_ledger_falls_back_without_failing(
     broken.write_text('{"tasks": []}')
     assert task_order.load_tasks(broken) is None
     assert capsys.readouterr().out.count("commit-date order") == 3
+
+
+# ----- Merge record ------------------------------------------------------------------------------
+
+
+def test_the_record_sits_beside_the_ledger() -> None:
+    assert task_order.record_path(Path("transcripts/tasks.json")) == Path(
+        "transcripts/merged.json"
+    )
+
+
+def test_the_record_starts_with_this_runs_merges(tmp_path: Path) -> None:
+    record = tmp_path / "merged.json"
+    assert task_order.write_merge_record(record, ["T1", "T4"]) is None
+    assert json.loads(record.read_text())["merged"] == ["T1", "T4"]
+
+
+def test_the_record_adds_and_never_removes(tmp_path: Path) -> None:
+    # The hub applies the record to `pushed` tasks alone, so an id that has since been merged marks
+    # nothing; dropping an id would lose the proof a prune already deleted the branch for.
+    record = tmp_path / "merged.json"
+    task_order.write_merge_record(record, ["T1"])
+    task_order.write_merge_record(record, ["T2", "T1"])
+    assert json.loads(record.read_text())["merged"] == ["T1", "T2"]
+
+
+def test_an_unreadable_record_is_replaced_and_said_so(tmp_path: Path) -> None:
+    # The hub falls back to git alone when it cannot read the record, so a broken file is worth more
+    # damage than it is worth keeping: replace it, but tell the operator.
+    record = tmp_path / "merged.json"
+    record.write_text("{not json")
+    warning = task_order.write_merge_record(record, ["T1"])
+    assert warning is not None and "could not be read" in warning
+    assert json.loads(record.read_text())["merged"] == ["T1"]

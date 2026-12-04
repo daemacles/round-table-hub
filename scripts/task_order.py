@@ -17,12 +17,18 @@ Usage (used by `fast-forward.sh`, not normally by hand):
 
     task_order.py merged-note --tasks PATH < merged-branches.txt
 
+    task_order.py record --tasks PATH [--record PATH] < merged-branches.txt
+
 Input is one branch per line, `<branch>\\t<committer-date>`, oldest first. Output is one decision
 per line, in merge order: `merge\\t<branch>` or `skip\\t<branch>\\t<reason>`. A missing or unreadable
 `tasks.json` degrades to commit-date order with a `note` line, never to a failure.
 
 `merged-note` takes the branches that just landed and prints the `task_updates=[...]` an agent
 should post so the ledger stops calling them unmerged; nothing at all when there is nothing to say.
+
+`record` writes the same ids to `merged.json` beside the ledger, which the hub reads when it starts.
+That file is the only proof a merge happened once `--prune` has deleted the branches, so it only
+grows and is written by rename.
 """
 
 import argparse
@@ -464,6 +470,29 @@ def _needs(task: dict) -> list[str]:
     return [str(n) for n in needs] if isinstance(needs, list) else [str(needs)]
 
 
+def landed_ids(branches: list[str], by_id: dict[str, dict] | None) -> list[str]:
+    """Returns the task ids for the branches that landed, in merge order, without repeats.
+
+    Args:
+        branches: Branch names merged this run, in merge order.
+        by_id: The task ledger, or `None` when there is none.
+
+    Returns:
+        Ids of tasks on those branches that may still be marked merged: `merged` and `cancelled`
+        are final, and a branch the ledger does not know has no task to name. Empty with no ledger.
+    """
+    if not by_id:
+        return []
+    by_branch = _group_by_branch(by_id)
+    ids: list[str] = []
+    for branch in branches:
+        for task in by_branch.get(branch, []):
+            task_id = str(task.get("id"))
+            if task.get("status") in MARKABLE_STATUSES and task_id not in ids:
+                ids.append(task_id)
+    return ids
+
+
 def merged_note(branches: list[str], by_id: dict[str, dict] | None) -> str:
     """Returns the update an agent should post so the ledger catches up with main, or `""`.
 
@@ -478,28 +507,74 @@ def merged_note(branches: list[str], by_id: dict[str, dict] | None) -> str:
 
     Returns:
         A `task_updates=[...]` line naming each landed task still short of `merged`, or empty when
-        there is no ledger, no landed branch belongs to a task, or all of them already read merged.
+        there is nothing to say.
     """
-    if not by_id:
-        return ""
-    by_branch = _group_by_branch(by_id)
-    ids: list[str] = []
-    for branch in branches:
-        for task in by_branch.get(branch, []):
-            task_id = str(task.get("id"))
-            if task.get("status") in MARKABLE_STATUSES and task_id not in ids:
-                ids.append(task_id)
+    ids = landed_ids(branches, by_id)
     if not ids:
         return ""
     entries = ", ".join(json.dumps({"id": i, "status": "merged"}) for i in ids)
     return f"task_updates=[{entries}]"
 
 
+def record_path(tasks_path: Path) -> Path:
+    """Returns the merge record that belongs with a task ledger: beside it, named `merged.json`.
+
+    Args:
+        tasks_path: Where the hub's `tasks.json` was read from.
+    """
+    return tasks_path.parent / "merged.json"
+
+
+def write_merge_record(path: Path, ids: list[str]) -> str | None:
+    """Adds `ids` to the record of landed tasks, keeping whatever it already held.
+
+    The hub reads this at startup (`roundtable/reconcile.py`) to catch the ledger up after a merge.
+    The record has to outlive the branch, because `--prune` deletes exactly the ref a startup git
+    check would look for (transcript of 2026-12-03, entry 325). It only ever grows: the hub applies
+    it to `pushed` tasks alone, so a stale id marks nothing, and ids are never handed out twice.
+
+    Written through a temporary file and a rename, so a run interrupted halfway leaves the previous
+    record rather than a truncated one.
+
+    Args:
+        path: Where the record lives, normally beside the ledger.
+        ids: Task ids landed this run.
+
+    Returns:
+        A message for the human when the record that was there could not be read and is being
+        replaced, or `None`.
+    """
+    warning: str | None = None
+    keep: list[str] = []
+    if path.exists():
+        try:
+            names = json.loads(path.read_text(encoding="utf-8"))["merged"]
+            if not isinstance(names, list):
+                raise TypeError("merged is not a list")
+            keep = [str(name) for name in names]
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            warning = (
+                f"the merge record {path} could not be read ({exc}); "
+                "replacing it with this run's merges"
+            )
+    whole = keep + [i for i in ids if i not in keep]
+    temp = path.with_name(path.name + ".tmp")
+    temp.write_text(json.dumps({"merged": whole}, indent=1) + "\n", encoding="utf-8")
+    temp.replace(path)
+    return warning
+
+
 def main(argv: list[str] | None = None) -> int:
     """Reads branch rows on stdin and prints either merge decisions or the post-merge update."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[1])
-    parser.add_argument("command", choices=["order", "merged-note"])
+    parser.add_argument("command", choices=["order", "merged-note", "record"])
     parser.add_argument("--tasks", type=Path, default=Path("transcripts/tasks.json"))
+    parser.add_argument(
+        "--record",
+        type=Path,
+        default=None,
+        help="Where to keep the record of landed tasks; defaults to merged.json beside --tasks.",
+    )
     parser.add_argument("--check-owns", action="store_true")
     parser.add_argument("--main", dest="main_ref", default="main")
     parser.add_argument(
@@ -520,6 +595,19 @@ def main(argv: list[str] | None = None) -> int:
         hint = merged_note([branch for branch, _ in rows], tasks)
         if hint:
             print(hint)
+        return 0
+    if args.command == "record":
+        # Nothing on stdout: the script lets this stream reach the terminal, and an empty record is
+        # not worth a line. Failures are the operator's business, so they go out as notes.
+        branches = [branch for branch, _ in rows]
+        ids = landed_ids(branches, load_tasks(args.tasks))
+        destination = args.record or record_path(args.tasks)
+        if not ids and not destination.exists():
+            return 0
+        warning = write_merge_record(destination, ids)
+        if warning:
+            with contextlib.redirect_stdout(sys.stderr):
+                note(warning)
         return 0
     for branch, reason in order(
         rows, load_tasks(args.tasks), args.check_owns, args.main_ref, args.repo
