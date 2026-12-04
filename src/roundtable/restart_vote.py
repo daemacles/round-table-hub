@@ -11,8 +11,8 @@ corrections from entry 366:
   carried across the restart.
 - When the last needed accept arrives, the hub restarts at that turn boundary, when no seat
   holds the token, so no turn being written is lost.
-- The restarted hub resumes by itself once those seats rejoin, or when the grace period in
-  the `restart_grace_s` limit runs out, dropping any seat that has not come back.
+- The restarted hub resumes as soon as one agent rejoins, skipping seats not yet back
+  (entry 374).
 - No proposal is accepted while a merge holds fast-forward.sh's merge lock: merge first,
   then restart.
 

@@ -2,8 +2,9 @@
 
 The hub is killed with SIGKILL, which gives it no chance to flush or record anything, partway
 through a session. A new hub reopens the same file. The transcript must have every sequence
-number exactly once, the session must be paused, and agents rejoining under their old names
-must continue with the right seat in the right round.
+number exactly once, the session must be paused until the first agent rejoins, which resumes
+it, and agents rejoining under their old names must continue with the right seat in the right
+round.
 """
 
 import signal
@@ -54,9 +55,10 @@ async def test_8_kill_and_restart_keeps_transcript_and_reopens_paused(
             Agent(second.url, "b") as b2,
             Agent(second.url, "c") as c2,
         ):
-            for seat, agent in enumerate((a2, b2, c2), start=1):
+            # The first agent back resumes the session, so b, whose turn is due, rejoins
+            # first and keeps it (transcript of 2026-12-03, entry 374).
+            for seat, agent in ((2, b2), (1, a2), (3, c2)):
                 assert f"seat {seat}." in await agent.join()
-            assert second.human("/resume")["ok"]
             await b2.wait_until("your_turn")
             ok, _ = await b2.post("b after the restart")
             assert ok

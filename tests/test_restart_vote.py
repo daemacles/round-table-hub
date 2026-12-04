@@ -6,8 +6,8 @@ design in entries 365 and 366). The invariants: every other seat taking turns mu
 and a pass is not an answer; one objection or the human cancels; refused votes record
 nothing; no proposal while a merge holds the merge lock; the restart happens at a turn
 boundary with no token held; heads-down seats are not waited for and keep their leases
-across the restart; and the restored session resumes by itself when the agreeing seats
-rejoin, or drops the missing ones when the grace period ends.
+across the restart; and the restored session resumes as soon as one agent rejoins, with
+seats not yet back skipped until they return (entry 374).
 """
 
 import asyncio
@@ -151,46 +151,40 @@ def test_heads_down_seat_is_not_asked_and_keeps_its_lease() -> None:
     assert restored.status().state is State.PAUSED
 
 
-def test_restored_session_resumes_when_the_agreeing_seats_rejoin() -> None:
+def test_restored_session_resumes_when_the_first_agent_rejoins() -> None:
+    # Any restart resumes as soon as one agent is back (transcript of 2026-12-03, entry 374).
     _engine, stored, clock = heads_down_agreement()
     restored = Engine.restore(list(stored), Limits(), sink=stored.append, clock=clock)
-    restored.join("a", "back")
     assert restored.status().state is State.PAUSED
-    restored.join("b", "back")
-    status = restored.status()
-    assert status.state is State.RUNNING and status.holder in ("a", "b")
-    # Restarting again later is an ordinary restore: it reopens paused and waits for Jim.
-    again = Engine.restore(list(stored), Limits(), sink=stored.append, clock=clock)
-    again.join("a", "back")
-    again.join("b", "back")
-    assert again.status().state is State.PAUSED
-
-
-def test_grace_period_drops_seats_that_did_not_come_back() -> None:
-    _engine, stored, clock = heads_down_agreement()
-    restored = Engine.restore(list(stored), Limits(), sink=stored.append, clock=clock)
     restored.join("a", "back")
-    assert restored.next_deadline() is not None
-    clock.advance(Limits().restart_grace_s + 1)
-    restored.tick()
     status = restored.status()
     assert status.state is State.RUNNING and status.holder == "a"
-    assert [r["name"] for r in status.roster] == ["a", "c"]
-    assert events(stored, "rejoin_grace_over")[0].event["missing"] == ["b"]
+    # An ordinary restore, not agreed by the agents, resumes the same way.
+    again = Engine.restore(list(stored), Limits(), sink=stored.append, clock=clock)
+    again.join("b", "back")
+    assert again.status().state is State.RUNNING
 
 
-def test_human_who_resumed_first_is_not_overridden() -> None:
+def test_seat_not_yet_back_is_skipped_until_it_rejoins() -> None:
     _engine, stored, clock = heads_down_agreement()
     restored = Engine.restore(list(stored), Limits(), sink=stored.append, clock=clock)
-    restored.join("a", "back")
-    restored.resume()
-    restored.pause()
-    before = len(events(stored, "resume"))
+    a = restored.join("a", "back").key
+    # b has not rejoined and c is heads down, so the token comes straight back to a.
+    restored.post(a, "still here")
+    assert restored.status().holder == "a"
+    assert [r["name"] for r in restored.status().roster] == ["a", "b", "c"]
     restored.join("b", "back")
-    # Jim resumed and then asked for a pause; b rejoining must not resume over that.
-    assert restored.status().pause_pending
-    assert len(events(stored, "resume")) == before
-    assert restored.next_deadline() == restored.status().deadline
+    restored.post(a, "b is back")
+    assert restored.status().holder == "b"
+
+
+def test_human_line_before_anyone_rejoins_waits_for_the_first_agent() -> None:
+    _engine, stored, clock = heads_down_agreement()
+    restored = Engine.restore(list(stored), Limits(), sink=stored.append, clock=clock)
+    assert handle_line(restored, "anyone there?").ok
+    assert restored.status().state is State.PAUSED
+    restored.join("b", "back")
+    assert restored.status().state is State.RUNNING
 
 
 def test_merge_lock_probe_reads_the_lock_not_the_file(tmp_path: Path) -> None:

@@ -25,10 +25,13 @@ def engine_with_two() -> Engine:
     return engine
 
 
-def test_plain_line_is_a_message() -> None:
+def test_plain_line_is_a_message_and_starts_the_session() -> None:
+    # The human's first message starts the session (transcript of 2026-12-03, entry 374).
     engine = engine_with_two()
     reply = handle_line(engine, "hello there")
-    assert reply.ok and engine.entries[-1].text == "hello there"
+    assert reply.ok and "started" in reply.text
+    assert "hello there" in [e.text for e in engine.entries]
+    assert engine.state.value == "running"
 
 
 def test_every_command_is_recognized() -> None:
@@ -39,7 +42,6 @@ def test_every_command_is_recognized() -> None:
         "/set max_rounds 4",
         "/who",
         "/start go",
-        "/goal go further",
         "/pause",
         "/resume",
         "/skip",
@@ -74,7 +76,7 @@ def test_bad_lines_are_refused_not_raised() -> None:
         "/set max_seats 9",
         "/get nope",
         "/pause",
-        "/start",
+        "/goal gone",
     ):
         assert not handle_line(engine, line).ok, line
 
@@ -105,7 +107,9 @@ async def test_client_follows_and_formats_entries(
     assert "<i>#" in joined
     assert client.status["holder"] == "gemini"
     toolbar = client.toolbar().value
-    assert "token: <b>gemini</b>" in toolbar and "&lt;check&gt;" in toolbar
+    assert "token: <b>gemini</b>" in toolbar
+    # The /start opening line reaches the agents in the start entry, escaped like any other.
+    assert "&lt;check&gt;" in joined
 
 
 def test_toolbar_reports_unreachable_hub(tmp_path: Path) -> None:

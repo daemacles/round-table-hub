@@ -100,7 +100,8 @@ class JoinResult:
         key: The secret to pass on every later call.
         seat: The agent's position in seat order, counting from 1.
         roster: Every seat in order, as name and description pairs.
-        goal: The session goal, or empty text before the human sets one.
+        goal: The label recorded at the start, normally empty; kept for clients written
+            before the human's messages replaced the goal.
         entries: One page of the transcript, starting at the requested sequence number.
         more_from: First sequence number not included in `entries`, or `None` when the page
             reached the end of the transcript.
@@ -130,7 +131,8 @@ class Status:
         deadline: When the holder's turn times out, in Unix-epoch seconds, or `None`.
         pause_reason: Why the session is paused, or empty text.
         pause_pending: True when a pause will take effect at the end of the current turn.
-        goal: The session goal.
+        goal: The label recorded at the start, normally empty; kept for clients written
+            before the human's messages replaced the goal.
         roster: Seats in order, each with name, description and whether it is in the rotation.
         last_seq: Sequence number of the newest entry.
         queued: Human messages waiting for the next turn boundary.
@@ -220,7 +222,7 @@ class Engine:
                 returns. It must store the entry durably or raise.
             clock: Returns the current time in Unix-epoch seconds.
             log: Receives one line of text per console-worthy status change; `None` discards them.
-            rng: Chooses which seat starts a round after a start, goal change or resume; a
+            rng: Chooses which seat starts a round after a start or resume; a
                 seeded one makes the order repeatable in tests. `None` uses a fresh one.
         """
         self.limits = limits
@@ -265,10 +267,10 @@ class Engine:
         self.restart_agreed = False
         # Reports whether fast-forward.sh is merging; the server supplies the real probe.
         self.merge_running: Callable[[], bool] = lambda: False
-        # After an agreed restart: the seats still to rejoin before the session resumes by
-        # itself, and when it resumes without them, in Unix-epoch seconds.
-        self._awaiting_rejoin: set[str] = set()
-        self._rejoin_deadline: float | None = None
+        # True after a restore of a session that had started: the first agent to rejoin
+        # resumes it, and seats not yet rejoined are skipped until they do (transcript of
+        # 2026-12-03, entry 374).
+        self._resume_on_rejoin = False
         # Incremented on every change, so the server can tell waiters something happened.
         self.version = 0
         if not _restoring:
@@ -322,10 +324,17 @@ class Engine:
             seat.description = description or seat.description
             seat.leaving = False
             self._system(messages.ev_rejoined(name), {"type": "rejoin", "name": name})
-            if name in self._awaiting_rejoin:
-                self._awaiting_rejoin.discard(name)
-                if not self._awaiting_rejoin:
-                    self._finish_rejoin_wait()
+            # The first agent back after a restart resumes the session, as does any agent
+            # returning to a session paused because no one was left to take a turn.
+            if self._state is State.PAUSED and (
+                self._resume_on_rejoin or self._idle_pause
+            ):
+                self._resume_on_rejoin = False
+                try:
+                    self.resume()
+                except Refusal:
+                    # Every seat that has rejoined is heads down; the next rejoin tries again.
+                    self._resume_on_rejoin = True
         else:
             if len(self._seats) >= self.limits.max_seats:
                 raise Refusal(messages.refuse_full(self.limits.max_seats))
@@ -422,7 +431,7 @@ class Engine:
             key: The agent's key from `join`.
             text: The contribution. May be empty only for a pass.
             kind: `message` for speech, or `pass` when the agent has nothing to add.
-            done: The agent's vote that the session goal is met.
+            done: The agent's vote that the work is finished.
             asks: Requests for the human to act on, each opened as a numbered ask that
                 stays listed until struck. `None` or empty opens none.
             closes: Names of asks the human has dealt with, such as `A3`, to strike. Asks
@@ -559,17 +568,22 @@ class Engine:
     # ----- Human operations -------------------------------------------------------------------
 
     def human_say(self, text: str) -> bool:
-        """Delivers a message from the human at the next turn boundary.
+        """Delivers a message from the human, starting or resuming the session if needed.
+
+        The human's messages drive the session (transcript of 2026-12-03, entry 374): in the
+        lobby a message starts it once two agents have joined, and while paused a message
+        resumes it. During a turn the message is queued and recorded right after the token
+        holder posts, before the next turn starts (entries 377 and 383).
 
         A human message cancels the passes already made this round, because those seats
-        passed without having seen it. Votes that the goal is met are kept.
+        passed without having seen it. Votes that the work is finished are kept.
 
         Args:
             text: The message. Empty text is ignored.
 
         Returns:
             True when the message is queued behind a turn in progress; false when it was
-            recorded at once because no turn is in progress.
+            recorded at once.
 
         Raises:
             Refusal: The session has ended.
@@ -583,22 +597,32 @@ class Engine:
             self._touch()
             return True
         self._record_human(text)
+        if self._state is State.LOBBY and len(self._seats) >= 2:
+            self.start()
+        elif self._state is State.PAUSED:
+            try:
+                self.resume()
+            except Refusal:
+                # No one can take a turn yet; the first agent back resumes the session.
+                self._resume_on_rejoin = True
         return False
 
-    def start(self, goal: str) -> None:
-        """Sets the goal and grants the first turn, moving the session out of the lobby.
+    def start(self, goal: str = "") -> None:
+        """Grants the first turn, moving the session out of the lobby.
+
+        Usually triggered by the human's first message; see `human_say`. The goal field
+        survives only for transcripts and clients written before the human's messages
+        replaced it (transcript of 2026-12-03, entry 374).
 
         Args:
-            goal: What the participants are asked to achieve.
+            goal: An opening line from `/start`, shown in the start entry so the agents see
+                it; empty by default.
 
         Raises:
-            Refusal: The session is not in the lobby, the goal is empty, or fewer than two
-                agents have joined.
+            Refusal: The session is not in the lobby, or fewer than two agents have joined.
         """
         if self._state is not State.LOBBY:
             raise Refusal(messages.refuse_not_lobby(self._state))
-        if not goal.strip():
-            raise Refusal(messages.refuse_no_goal())
         if len(self._seats) < 2:
             raise Refusal(messages.refuse_too_few(len(self._seats)))
         self._goal = goal
@@ -631,16 +655,22 @@ class Engine:
     def resume(self) -> str:
         """Continues from a pause or checkpoint, or cancels a pause not yet in effect.
 
+        A session already running is left as it is: the first agent back after a restart
+        resumes the session by itself, so a resume that arrives after it has nothing to do.
+
         Returns:
             A line for the human describing what happened.
 
         Raises:
-            Refusal: The session is neither paused nor about to pause.
+            Refusal: The session is in the lobby or has ended, no seat is left, or every
+                seat is heads down or has not rejoined.
         """
         if self._state is State.RUNNING and self._pause_pending:
             self._pause_pending = False
             self._touch()
             return messages.human_pause_cancelled()
+        if self._state is State.RUNNING:
+            return messages.human_already_running()
         if self._state is not State.PAUSED:
             raise Refusal(messages.refuse_not_paused(self._state))
         self._remove_leavers()
@@ -653,7 +683,8 @@ class Engine:
             self._pick_first()
             rotation = self._rotation()
             self._resume_to = rotation[0]
-        present = [n for n in rotation if n not in self._leases]
+        absent = self._absent()
+        present = [n for n in rotation if n not in self._leases and n not in absent]
         if not present:
             raise Refusal(messages.refuse_all_heads_down())
         target = self._resume_to if self._resume_to in present else present[0]
@@ -682,28 +713,6 @@ class Engine:
         self._system(messages.ev_skipped(name), {"type": "skip", "name": name})
         self._boundary()
         return messages.human_skipped(name)
-
-    def set_goal(self, goal: str) -> None:
-        """Replaces the session goal.
-
-        Passes and votes that the goal is met, made earlier in this round, are cancelled:
-        they were about the old goal.
-
-        Args:
-            goal: The new goal.
-
-        Raises:
-            Refusal: The goal is empty or the session has ended.
-        """
-        if self._state is State.ENDED:
-            raise Refusal(messages.refuse_ended())
-        if not goal.strip():
-            raise Refusal(messages.refuse_no_goal())
-        self._goal = goal
-        self._tally.passed.clear()
-        self._tally.done.clear()
-        self._reshuffle = True
-        self._system(messages.ev_goal(goal), {"type": "goal", "goal": goal})
 
     def set_limit(self, name: str, text: str) -> Any:
         """Changes a limit at run time and records the change.
@@ -767,8 +776,6 @@ class Engine:
         In Unix-epoch seconds, or `None` when nothing is due.
         """
         due = [lease.until for lease in self._leases.values()]
-        if self._rejoin_deadline is not None:
-            due.append(self._rejoin_deadline)
         if self._deadline is not None:
             due.append(self._deadline)
         return min(due) if due else None
@@ -789,8 +796,6 @@ class Engine:
                     messages.ev_lease_expired(name, lease.task),
                     {"type": "lease_expired", "name": name, "task": lease.task},
                 )
-        if self._rejoin_deadline is not None and now >= self._rejoin_deadline:
-            self._finish_rejoin_wait()
         if (
             self._deadline is None
             or self._clock() < self._deadline
@@ -1012,7 +1017,8 @@ class Engine:
         engine._pause_reason = messages.reason_reopened()
         engine._system(messages.ev_reopened(), {"type": "reopen"})
         if agreed is not None:
-            engine._await_rejoin(agreed)
+            engine._restore_leases(agreed)
+        engine._resume_on_rejoin = True
         return engine
 
     # ----- Tasks and heads-down work ---------------------------------------------------------
@@ -1270,7 +1276,7 @@ class Engine:
         """
         if self._proposal is None:
             return []
-        leaving = {s.name for s in self._seats if s.leaving}
+        leaving = {s.name for s in self._seats if s.leaving} | self._absent()
         return [
             n
             for n in self._rotation()
@@ -1283,8 +1289,8 @@ class Engine:
     def _fire_restart(self) -> None:
         """Pauses the session for an agreed restart and records what the restarted hub needs.
 
-        The record names the seats to wait for and the heads-down leases to carry over; see
-        `_await_rejoin`. Sets `restart_agreed` for the server to act on.
+        The record names the seats that were taking turns and the heads-down leases to carry
+        over; see `_restore_leases`. Sets `restart_agreed` for the server to act on.
         """
         assert self._proposal is not None
         proposal, self._proposal = self._proposal, None
@@ -1308,11 +1314,11 @@ class Engine:
         )
         self.restart_agreed = True
 
-    def _await_rejoin(self, agreed: dict[str, Any]) -> None:
-        """Sets a restored session to resume by itself once the agreeing seats rejoin.
+    def _restore_leases(self, agreed: dict[str, Any]) -> None:
+        """Gives back the heads-down leases recorded with an agreed restart, if still running.
 
-        Heads-down leases recorded with the agreement are restored if still running, so
-        agents working in the background keep their leave from the rotation.
+        Agents working in the background keep their leave from the rotation across the
+        restart, so the session does not wait on them (transcript of 2026-12-03, entry 365).
         """
         now = self._clock()
         for name, lease in (agreed.get("leases") or {}).items():
@@ -1320,41 +1326,6 @@ class Engine:
                 self._leases[name] = _Lease(
                     lease["task"], lease["started"], lease["until"]
                 )
-        self._pause_reason = messages.reason_awaiting_rejoin()
-        self._awaiting_rejoin = {
-            n for n in agreed.get("expect") or [] if self._seat_by_name(n) is not None
-        }
-        self._rejoin_deadline = now + self.limits.restart_grace_s
-        if not self._awaiting_rejoin:
-            self._finish_rejoin_wait()
-
-    def _finish_rejoin_wait(self) -> None:
-        """Ends the wait for seats to rejoin after an agreed restart, and resumes.
-
-        Seats still missing are removed. Resumes only if the session is still paused for
-        this wait; a human who resumed or paused it meanwhile has the last word.
-        """
-        missing = sorted(self._awaiting_rejoin)
-        self._awaiting_rejoin = set()
-        self._rejoin_deadline = None
-        if (
-            self._state is not State.PAUSED
-            or self._pause_reason != messages.reason_awaiting_rejoin()
-        ):
-            return
-        for name in missing:
-            seat = self._seat_by_name(name)
-            if seat is not None:
-                seat.leaving = True
-        if missing:
-            self._system(
-                messages.ev_rejoin_grace_over(missing),
-                {"type": "rejoin_grace_over", "missing": missing},
-            )
-        try:
-            self.resume()
-        except Refusal:
-            self._touch()
 
     def asks(self, include_closed: bool = False) -> list[asks_mod.Ask]:
         """Returns the requests agents have made of the human, in the order they were opened.
@@ -1461,9 +1432,9 @@ class Engine:
         # 2. Choose the next speaker in this round, passing over seats that are leaving.
         rotation = self._rotation()
         leaving = {s.name for s in self._seats if s.leaving}
-        # Heads-down agents keep their seats but are passed over, and do not count towards
-        # the round-end votes, until their lease ends.
-        away = leaving | set(self._leases)
+        # Heads-down agents, and seats not yet rejoined after a restart, keep their seats but
+        # are passed over, and do not count towards the round-end votes, until they are back.
+        away = leaving | set(self._leases) | self._absent()
         nxt = (
             next_seat(rotation, ended_turn, skip=away)
             if ended_turn in rotation
@@ -1496,7 +1467,8 @@ class Engine:
             if self._reshuffle:
                 self._pick_first()
             rotation = self._rotation()
-            present = [n for n in rotation if n not in self._leases]
+            absent = self._absent()
+            present = [n for n in rotation if n not in self._leases and n not in absent]
             nxt = present[0] if present else None
             if nxt is None and rotation:
                 pause_reason = pause_reason or messages.reason_all_heads_down()
@@ -1550,6 +1522,13 @@ class Engine:
             self._system(
                 messages.ev_left(seat.name), {"type": "leave", "name": seat.name}
             )
+
+    def _absent(self) -> set[str]:
+        """Returns the seats restored from the transcript whose agents have not rejoined.
+
+        A restored seat has no key until its agent joins again, so it cannot take a turn.
+        """
+        return {s.name for s in self._seats if not s.key}
 
     def _rotation(self) -> list[str]:
         """Returns the seats taking turns in the current round, in turn order.

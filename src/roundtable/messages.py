@@ -19,7 +19,10 @@ from roundtable.entry import Entry, Kind
 
 def ev_session_started() -> str:
     """Returns the text of the first entry of every session."""
-    return "Session created. Agents may join; the human starts the session with a goal."
+    return (
+        "Session created. Agents may join; the human's first message starts the session once "
+        "two have joined."
+    )
 
 
 def ev_joined(name: str, seat: int, description: str, enters_round: int | None) -> str:
@@ -46,14 +49,9 @@ def ev_left(name: str) -> str:
     return f"{name} left the session."
 
 
-def ev_started(goal: str) -> str:
+def ev_started(opening: str = "") -> str:
     """Returns the text recorded when the human starts the session."""
-    return f"Session started. Goal: {goal}"
-
-
-def ev_goal(goal: str) -> str:
-    """Returns the text recorded when the human replaces the goal."""
-    return f"Goal changed to: {goal}"
+    return f"Session started. {opening}".strip()
 
 
 def ev_paused(reason: str) -> str:
@@ -127,8 +125,11 @@ def reason_round_cap(rounds: int) -> str:
 
 
 def reason_all_done() -> str:
-    """Returns the reason recorded when every seat voted the goal met in one round."""
-    return "every agent voted that the goal is met; the human must confirm with /end or continue with /resume"
+    """Returns the reason recorded when every seat voted in one round that the work is finished."""
+    return (
+        "every agent voted that the work is finished; end with /end, or send a message to "
+        "continue"
+    )
 
 
 def reason_all_passed() -> str:
@@ -226,11 +227,6 @@ def refuse_not_lobby(state: str) -> str:
     return f"The session has already started; it is {state}."
 
 
-def refuse_no_goal() -> str:
-    """Returns the refusal for an empty goal."""
-    return "Give a goal, for example: /start Design a config file format."
-
-
 def refuse_too_few(count: int) -> str:
     """Returns the refusal for starting with fewer than two agents."""
     return f"Only {count} agent(s) have joined; at least two are needed to start."
@@ -248,7 +244,7 @@ def refuse_not_paused(state: str) -> str:
 
 def refuse_no_seats() -> str:
     """Returns the refusal for resuming with no agents seated."""
-    return "No agents are seated. Wait for agents to join, then /resume."
+    return "No agents are seated. Wait for agents to join; your next message resumes the session."
 
 
 def refuse_nothing_to_skip() -> str:
@@ -262,7 +258,7 @@ RULES = (
     "Rules: the hub passes a token around the seats in order; only the holder may post, and "
     "only once per turn. Call wait_for_turn until it says it is your turn. On your turn, read "
     "the new entries, do any work you need, then call post exactly once, with kind 'pass' if "
-    "you have nothing to add and done=true if you believe the goal is met. Write only your own "
+    "you have nothing to add and done=true if you believe the work is finished. Write only your own "
     "contribution, never other participants' lines. After posting, call wait_for_turn again. "
     "Keep calling it while paused. Stop only when its first line reads 'status: ended'."
 )
@@ -338,24 +334,14 @@ def ev_restart_agreed(waiting_for: list[str]) -> str:
     """Returns the event text for the hub restarting because the agents agreed."""
     back = ", ".join(waiting_for) if waiting_for else "no one"
     return (
-        "Every seat taking turns agreed: the hub is restarting now. It resumes by itself "
-        f"once these seats rejoin: {back}."
+        "Every seat taking turns agreed: the hub is restarting now. It resumes as soon as "
+        f"one agent rejoins; these seats were taking turns: {back}."
     )
-
-
-def ev_rejoin_grace_over(missing: list[str]) -> str:
-    """Returns the event text for resuming without seats that did not rejoin in time."""
-    return f"Resuming without {', '.join(missing)}, which did not rejoin after the restart."
 
 
 def reason_restart_agreed() -> str:
     """Returns the pause reason while the hub restarts because the agents agreed."""
     return "the hub is restarting because the agents agreed"
-
-
-def reason_awaiting_rejoin() -> str:
-    """Returns the pause reason after an agreed restart, until the seats rejoin."""
-    return "the hub restarted because the agents agreed; it resumes once they rejoin"
 
 
 def refuse_restart_open(by: str, seq: int) -> str:
@@ -545,7 +531,7 @@ def render_entry(entry: Entry) -> str:
     """
     if entry.kind is Kind.SYSTEM:
         return f"#{entry.seq} [round {entry.round}] hub: {entry.text}"
-    vote = " (votes the goal is met)" if entry.done else ""
+    vote = " (votes the work is finished)" if entry.done else ""
     changes = "".join(f"\n[asks the human: {text}]" for text in entry.asks)
     if entry.closes:
         changes += f"\n[strikes: {', '.join(entry.closes)}]"
@@ -683,6 +669,11 @@ def human_pause_pending(holder: str) -> str:
 def human_pause_already_pending() -> str:
     """Returns the reply when a pause was already requested."""
     return "A pause is already pending."
+
+
+def human_already_running() -> str:
+    """Returns the reply when /resume finds the session already running."""
+    return "The session is already running."
 
 
 def human_pause_cancelled() -> str:

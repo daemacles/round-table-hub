@@ -212,17 +212,16 @@ def test_two_agents_alternate_for_five_rounds() -> None:
     assert engine.state is State.ENDED
 
 
-def test_start_needs_two_agents_and_a_goal() -> None:
+def test_start_needs_two_agents_and_no_goal() -> None:
     engine, _, _ = make()
     engine.join("a", "x")
     with pytest.raises(Refusal, match="at least two"):
-        engine.start("goal")
+        engine.start()
     engine.join("b", "x")
+    engine.start()
+    assert engine.state is State.RUNNING
     with pytest.raises(Refusal):
-        engine.start("  ")
-    engine.start("goal")
-    with pytest.raises(Refusal):
-        engine.start("again")
+        engine.start()
 
 
 # ----- Acceptance 4: interjection -------------------------------------------------------------
@@ -241,10 +240,27 @@ def test_human_message_lands_after_holder_post_and_reaches_next_speaker() -> Non
     assert [e.speaker for e in engine.take_new(b)] == ["a", HUMAN]
 
 
-def test_human_message_outside_a_turn_is_recorded_at_once() -> None:
-    engine, stored, _, _ = seated(2)
+def test_human_message_in_the_lobby_starts_the_session_once_two_agents_joined() -> None:
+    # The human's messages replace /start (transcript of 2026-12-03, entry 374).
+    engine, stored, _ = make()
+    engine.join("a", "x")
     assert engine.human_say("hello from the lobby") is False
-    assert stored[-1].speaker == HUMAN
+    assert stored[-1].speaker == HUMAN and engine.state is State.LOBBY
+    engine.join("b", "x")
+    assert engine.human_say("now begin") is False
+    assert engine.state is State.RUNNING
+    human = next(i for i, e in enumerate(stored) if e.text == "now begin")
+    assert events(stored, "start")[0].seq > stored[human].seq
+
+
+def test_human_message_while_paused_resumes() -> None:
+    engine, _, _, (a, _b) = seated(2)
+    engine.start()
+    engine.pause()
+    engine.post(a, "x")
+    assert engine.state is State.PAUSED
+    engine.human_say("carry on")
+    assert engine.state is State.RUNNING
 
 
 # ----- Acceptance 5: pause --------------------------------------------------------------------
@@ -464,14 +480,6 @@ def test_set_limit_is_recorded_and_validated() -> None:
             engine.set_limit(*bad)
 
 
-def test_goal_change_is_recorded() -> None:
-    engine, stored, _, _ = seated(2)
-    engine.start("first goal")
-    engine.set_goal("second goal")
-    assert events(stored, "goal")[0].event["goal"] == "second goal"
-    assert engine.status().goal == "second goal"
-
-
 # ----- Delivery and transcript reads ----------------------------------------------------------
 
 
@@ -511,8 +519,10 @@ def test_restore_reopens_paused_with_seats_round_and_next_speaker() -> None:
     assert [r["name"] for r in restored.status().roster] == ["a", "b", "c"]
     assert restored.status().round == 2
     assert reopened[0].seq == len(stored) + 1
-    keys = {n: restored.join(n, "back").key for n in ("a", "b", "c")}
-    restored.resume()
+    # The first agent back resumes the session; the seat due next keeps its turn when it is
+    # the one that rejoins first.
+    keys = {n: restored.join(n, "back").key for n in ("b", "a", "c")}
+    assert restored.state is State.RUNNING
     assert restored.status_for(keys["b"]) is TurnStatus.YOUR_TURN
 
 
@@ -528,26 +538,8 @@ def test_restore_after_round_end_starts_next_round() -> None:
     assert restored.status_for(keys["a"]) is TurnStatus.YOUR_TURN
 
 
-# ----- Vote tallies across goal changes and human messages ------------------------------------
+# ----- Vote tallies across human messages and old goal changes ------------------------------------
 # Found by the Claude and Gemini seats in a hub session reviewing this code (2 December 2026).
-
-
-def test_goal_change_clears_done_votes() -> None:
-    engine, _, _, (a, b) = seated(2)
-    engine.start("first goal")
-    engine.post(a, "done with the first goal", done=True)
-    engine.set_goal("second goal")
-    engine.post(b, "done", done=True)
-    assert engine.state is State.RUNNING
-
-
-def test_goal_change_clears_pass_votes() -> None:
-    engine, _, _, (a, b) = seated(2)
-    engine.start("first goal")
-    engine.post(a, "", kind="pass")
-    engine.set_goal("second goal")
-    engine.post(b, "", kind="pass")
-    assert engine.state is State.RUNNING
 
 
 def test_human_message_clears_passes_but_keeps_done_votes() -> None:
@@ -567,13 +559,19 @@ def test_human_message_clears_passes_but_keeps_done_votes() -> None:
 
 
 def restored_from(
-    stored: list[Entry], clock: FakeClock
+    stored: list[Entry], clock: FakeClock, first: str | None = None
 ) -> tuple[Engine, dict[str, str]]:
-    """Rebuilds an engine from a transcript and rejoins every seat; returns it with new keys."""
+    """Rebuilds an engine from a transcript and rejoins every seat; returns it with new keys.
+
+    The first seat to rejoin resumes the session, so a test that checks who is due next
+    names that seat as `first`; the rest rejoin in seat order.
+    """
     engine = Engine.restore(list(stored), Limits(), sink=lambda e: None, clock=clock)
-    keys = {
-        r["name"]: engine.join(r["name"], "back").key for r in engine.status().roster
-    }
+    names = [r["name"] for r in engine.status().roster]
+    if first is not None:
+        names.remove(first)
+        names.insert(0, first)
+    keys = {name: engine.join(name, "back").key for name in names}
     return engine, keys
 
 
@@ -584,7 +582,7 @@ def test_restore_after_last_speaker_left_stays_in_round() -> None:
     engine.leave(a)
     engine.leave(b)
     assert (engine.status().round, engine.status().holder) == (1, "c")
-    restored, keys = restored_from(stored, clock)
+    restored, keys = restored_from(stored, clock, first="c")
     assert restored.status().round == 1
     restored.resume()
     assert restored.status_for(keys["c"]) is TurnStatus.YOUR_TURN
@@ -597,8 +595,7 @@ def test_restore_counts_skips_and_timeouts_as_turns() -> None:
     clock.advance(10)
     engine.tick()
     assert engine.status().holder == "c"
-    restored, keys = restored_from(stored, clock)
-    restored.resume()
+    restored, keys = restored_from(stored, clock, first="c")
     assert restored.status().round == 1
     assert restored.status_for(keys["c"]) is TurnStatus.YOUR_TURN
 
@@ -607,9 +604,12 @@ def test_restore_drops_votes_cast_before_a_goal_change() -> None:
     engine, stored, clock, (a, _b) = seated(2)
     engine.start("first goal")
     engine.post(a, "done", done=True)
-    engine.set_goal("second goal")
-    restored, keys = restored_from(stored, clock)
-    restored.resume()
+    # Goal changes are gone from the live hub, but transcripts written before still carry
+    # them, and replaying one must still void the votes cast before it.
+    engine._system(
+        "Goal changed to: second goal", {"type": "goal", "goal": "second goal"}
+    )
+    restored, keys = restored_from(stored, clock, first="b")
     restored.post(keys["b"], "done", done=True)
     assert restored.state is State.RUNNING
 
@@ -620,8 +620,7 @@ def test_restore_drops_passes_made_before_a_human_message() -> None:
     engine.post(a, "", kind="pass")
     engine.human_say("something new")
     engine.post(b, "", kind="pass")
-    restored, keys = restored_from(stored, clock)
-    restored.resume()
+    restored, keys = restored_from(stored, clock, first="c")
     restored.post(keys["c"], "", kind="pass")
     assert restored.state is State.RUNNING
 
