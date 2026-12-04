@@ -224,7 +224,26 @@ async def run_cdp_assertions(
         assert await cdp.eval("Boolean(window.mermaid)") is False, (
             "mermaid.min.js loaded eagerly without any mermaid block"
         )
-        print("PASS lazy-load check: mermaid absent before diagram post")
+        controls_check = await cdp.eval(
+            """(() => ({
+              goalTextGone: document.getElementById('goal-text') === null,
+              goalFormGone: document.getElementById('goal-form') === null,
+              resumeBtnGone: document.getElementById('btn-resume') === null,
+              hasControls: Boolean(
+                document.getElementById('btn-pause') &&
+                document.getElementById('btn-skip') &&
+                document.getElementById('btn-end') &&
+                document.getElementById('btn-restart')
+              ),
+              lobbyPlaceholder: document.getElementById('line-input')?.placeholder || '',
+            }))()"""
+        )
+        assert controls_check["goalTextGone"] is True, controls_check
+        assert controls_check["goalFormGone"] is True, controls_check
+        assert controls_check["resumeBtnGone"] is True, controls_check
+        assert controls_check["hasControls"] is True, controls_check
+        assert "start the session" in controls_check["lobbyPlaceholder"], controls_check
+        print("PASS lazy-load check and human-driven session controls check")
 
         posted = (
             await client.post(f"{base}/human/line", json={"line": TEST_PAYLOAD})
@@ -355,7 +374,7 @@ async def run_cdp_assertions(
               const hiddenAfterMentionEnter = menu.classList.contains('hidden');
               const submitsAfterMentionEnter = submits;
 
-              ta.value = '/res';
+              ta.value = '/pau';
               ta.setSelectionRange(4, 4);
               ta.dispatchEvent(new Event('input'));
               const slashVisible = !menu.classList.contains('hidden');
@@ -412,7 +431,7 @@ async def run_cdp_assertions(
         assert menu_keys["hiddenAfterMentionEnter"] is True, menu_keys
         assert menu_keys["submitsAfterMentionEnter"] == 0, menu_keys
         assert menu_keys["slashVisible"] is True, menu_keys
-        assert menu_keys["afterSlashEnter"] == "/resume", menu_keys
+        assert menu_keys["afterSlashEnter"] == "/pause", menu_keys
         assert menu_keys["hiddenAfterSlashEnter"] is True, menu_keys
         assert menu_keys["submitsAfterSlashEnter"] == 0, menu_keys
         assert menu_keys["afterEsc"] == "hi @j", menu_keys
@@ -446,6 +465,9 @@ async def run_cdp_assertions(
                 await client.post(f"{base}/human/line", json={"line": "/start asks ui test"})
             ).json()
             assert started["ok"], started
+            await cdp.wait_until(
+                "document.getElementById('line-input')?.placeholder.includes('Type a message or /command')"
+            )
 
             status = (await client.get(f"{base}/status")).json()
             holder = status["holder"]

@@ -67,7 +67,7 @@
     holderBadge: document.getElementById("holder-badge"),
     pausePendingBadge: document.getElementById("pause-pending-badge"),
     queuedBadge: document.getElementById("queued-badge"),
-    goalText: document.getElementById("goal-text"),
+    restartVoteBadge: document.getElementById("restart-vote-badge"),
     pauseReasonText: document.getElementById("pause-reason-text"),
     toggleSettingsBtn: document.getElementById("toggle-settings-btn"),
     settingsPanel: document.getElementById("settings-panel"),
@@ -104,12 +104,7 @@
     lineInput: document.getElementById("line-input"),
     rosterCount: document.getElementById("roster-count"),
     rosterList: document.getElementById("roster-list"),
-    goalForm: document.getElementById("goal-form"),
-    goalFormLabel: document.getElementById("goal-form-label"),
-    goalInput: document.getElementById("goal-input"),
-    goalSubmitBtn: document.getElementById("goal-submit-btn"),
     btnPause: document.getElementById("btn-pause"),
-    btnResume: document.getElementById("btn-resume"),
     btnSkip: document.getElementById("btn-skip"),
     btnEnd: document.getElementById("btn-end"),
     endConfirmBox: document.getElementById("end-confirm-box"),
@@ -1211,7 +1206,6 @@
       els.queuedBadge.classList.add("hidden");
     }
 
-    els.goalText.textContent = s.goal || "no goal yet; /start <goal>";
     if (stateName === "paused" && s.pause_reason) {
       els.pauseReasonText.textContent = `(${s.pause_reason})`;
       els.pauseReasonText.classList.remove("hidden");
@@ -1219,15 +1213,35 @@
       els.pauseReasonText.classList.add("hidden");
     }
 
-    const inLobby = stateName === "lobby";
+    if (els.restartVoteBadge) {
+      if (s.restart && typeof s.restart === "object") {
+        const accepted = Array.isArray(s.restart.accepted) ? s.restart.accepted.length : 0;
+        const waiting = Array.isArray(s.restart.waiting) ? s.restart.waiting.length : 0;
+        const by = s.restart.by || "agent";
+        els.restartVoteBadge.textContent = `restart vote: ${accepted}/${accepted + waiting} (by ${by})`;
+        els.restartVoteBadge.classList.remove("hidden");
+      } else {
+        els.restartVoteBadge.classList.add("hidden");
+      }
+    }
+
     const isEnded = stateName === "ended";
-    els.goalFormLabel.textContent = inLobby ? "Start Session (/start)" : "Change Goal (/goal)";
-    els.goalSubmitBtn.textContent = inLobby ? "Start" : "Set Goal";
-    els.goalInput.disabled = isEnded;
-    els.goalSubmitBtn.disabled = isEnded;
+    if (els.lineInput) {
+      if (stateName === "lobby") {
+        els.lineInput.placeholder =
+          "Send a message to start the session (Enter to send, Shift+Enter for newline)...";
+      } else if (stateName === "paused") {
+        els.lineInput.placeholder =
+          "Session paused — send a message to resume (Enter to send, Shift+Enter for newline)...";
+      } else if (isEnded) {
+        els.lineInput.placeholder = "Session ended.";
+      } else {
+        els.lineInput.placeholder =
+          "Type a message or /command (Enter to send, Shift+Enter for newline)...";
+      }
+    }
 
     els.btnPause.disabled = stateName !== "running" || Boolean(s.pause_pending);
-    els.btnResume.disabled = !(stateName === "paused" || (stateName === "running" && s.pause_pending));
     els.btnSkip.disabled = !s.holder || isEnded;
     els.btnEnd.disabled = isEnded;
     if (isEnded) els.endConfirmBox.classList.add("hidden");
@@ -2244,17 +2258,7 @@
       await sendLine(line);
     });
 
-    els.goalForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const goal = els.goalInput.value.trim();
-      if (!goal) return;
-      const inLobby = state.status && state.status.state === "lobby";
-      els.goalInput.value = "";
-      await sendLine(inLobby ? `/start ${goal}` : `/goal ${goal}`);
-    });
-
     els.btnPause.addEventListener("click", () => sendLine("/pause"));
-    els.btnResume.addEventListener("click", () => sendLine("/resume"));
     els.btnSkip.addEventListener("click", () => sendLine("/skip"));
     els.btnEnd.addEventListener("click", () => {
       els.restartConfirmBox.classList.add("hidden");
