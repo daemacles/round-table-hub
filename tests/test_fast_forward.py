@@ -370,12 +370,40 @@ def test_only_merges_the_named_branch(repo: Path) -> None:
     assert not merged_already(repo, "agents/b")
 
 
-def test_only_keeps_the_ledgers_order(repo: Path) -> None:
+def test_only_keeps_the_ledgers_order(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # `needs` is the only order the ledger can express, so T2 has to need T1 for this to be about
+    # the ledger at all. And `agents/b` is committed a minute before `agents/a`, which puts commit
+    # date against the ledger: whichever way the clock falls, the ledger has to win every run.
+    # Two versions of this test have now passed by accident — once with no ledger at all, then with
+    # one whose tasks were unordered — both times because the commits shared a second and the tie
+    # fell to the ref name (entry 434).
+    write_ledger(
+        repo,
+        {
+            "id": "T1",
+            "branch": "agents/a",
+            "status": "pushed",
+            "owns": ["src/a.py"],
+            "needs": [],
+        },
+        {
+            "id": "T2",
+            "branch": "agents/b",
+            "status": "pushed",
+            "owns": ["src/b.py"],
+            "needs": ["T1"],
+        },
+    )
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-12-03T00:00:00")
     add_branch(repo, "agents/b", "src/b.py")
+    monkeypatch.delenv("GIT_COMMITTER_DATE")
     add_branch(repo, "agents/a", "src/a.py")
     out = run(repo, "--only", "agents/a", "--only", "agents/b")
     assert out.returncode == 0, out.stdout + out.stderr
     assert merged_already(repo, "agents/a") and merged_already(repo, "agents/b")
+    assert "no task ledger" not in out.stdout, out.stdout
     order = [line for line in out.stdout.splitlines() if line.startswith("Merged:")]
     assert order == ["Merged: agents/a agents/b"], out.stdout
 
@@ -443,6 +471,44 @@ def test_failed_tests_write_no_record_and_keep_the_branch(repo: Path) -> None:
     assert "No merge record was written" in out.stderr
     assert read_record(repo) is None
     assert "agents/a" in git(repo, "branch", "--format=%(refname:short)")
+
+
+def test_the_default_test_command_fails_a_repository_with_no_tests(
+    repo: Path,
+) -> None:
+    # Every other test here hands the script a test command, so nothing asked what it does when
+    # nobody does. A scratch repository has no suite, so the default command reports that it ran
+    # nothing, and the run must treat that as a gate that did not pass rather than one that was
+    # quietly skipped (docs/changes/parallel-tests.md).
+    add_branch(repo, "agents/a", "src/a.py")
+    write_ledger(
+        repo,
+        {
+            "id": "T1",
+            "branch": "agents/a",
+            "status": "pushed",
+            "owns": ["src/a.py"],
+            "needs": [],
+        },
+    )
+    out = subprocess.run(
+        ["bash", "fast-forward.sh"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+        env={
+            **os.environ,
+            "FAST_FORWARD_PYTHON": sys.executable,
+            # Set to empty rather than left out, so a value in the developer's own shell cannot
+            # replace the command this test exists to check.
+            "FAST_FORWARD_TESTS": "",
+            "FAST_FORWARD_JOBS": "1",
+        },
+    )
+    assert out.returncode == 1, out.stdout + out.stderr
+    assert "Tests failed" in out.stdout + out.stderr
+    assert read_record(repo) is None
 
 
 def test_only_succeeds_although_an_unrelated_branch_is_held(repo: Path) -> None:
