@@ -45,6 +45,9 @@
     tasksActiveSig: "",
     tasksDrawerOpen: false,
     tasksShowFinished: false,
+    outbox: [],
+    flushingOutbox: false,
+    outboxRetryAfter: 0,
     sessionKey: null,
     initialCatchupDone: false,
     suppressScrollCount: 0,
@@ -89,6 +92,11 @@
     emptyState: document.getElementById("empty-state"),
     jumpLatestBtn: document.getElementById("jump-latest-btn"),
     repliesBar: document.getElementById("replies-bar"),
+    outboxBar: document.getElementById("outbox-bar"),
+    outboxSummary: document.getElementById("outbox-summary"),
+    outboxRetryBtn: document.getElementById("outbox-retry-btn"),
+    outboxClearBtn: document.getElementById("outbox-clear-btn"),
+    outboxList: document.getElementById("outbox-list"),
     slashMenu: document.getElementById("slash-menu"),
     composerForm: document.getElementById("composer-form"),
     lineInput: document.getElementById("line-input"),
@@ -166,6 +174,10 @@
     return `rt:collapsed:${state.sessionKey || "default"}`;
   }
 
+  function outboxKey() {
+    return `rt:outbox:${state.sessionKey || "default"}`;
+  }
+
   function storageGet(key) {
     try {
       return window.localStorage.getItem(key);
@@ -182,21 +194,183 @@
     }
   }
 
-  function initSessionStorage(firstEntryTs) {
-    state.sessionKey = firstEntryTs || "default";
-    state.collapsedSections.clear();
-    const raw = storageGet(collapsedKey());
+  function storageRemove(key) {
+    try {
+      window.localStorage.removeItem(key);
+    } catch (_err) {
+      // Ignore disabled localStorage errors.
+    }
+  }
+
+  function saveOutbox() {
+    if (!state.sessionKey) return;
+    if (!state.outbox.length) {
+      storageRemove(outboxKey());
+      return;
+    }
+    storageSet(outboxKey(), JSON.stringify(state.outbox));
+  }
+
+  function loadOutbox() {
+    state.outbox = [];
+    if (!state.sessionKey) return;
+    const raw = storageGet(outboxKey());
     if (!raw) return;
     try {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        for (const id of parsed) {
-          if (typeof id === "string") state.collapsedSections.add(id);
+        for (const item of parsed) {
+          if (item && typeof item.line === "string" && item.line.trim()) {
+            state.outbox.push({
+              id: typeof item.id === "string" && item.id ? item.id : `ob-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              line: item.line.trim(),
+              ts: typeof item.ts === "string" && item.ts ? item.ts : new Date().toISOString(),
+            });
+          }
         }
       }
     } catch (err) {
-      console.warn("Ignoring unreadable collapsed sections cache", err);
+      console.warn("Ignoring unreadable outbox cache", err);
     }
+  }
+
+  function renderOutbox() {
+    if (!els.outboxBar || !els.outboxList) return;
+    const count = state.outbox.length;
+    if (!count) {
+      els.outboxBar.classList.add("hidden");
+      els.outboxList.replaceChildren();
+      return;
+    }
+    els.outboxBar.classList.remove("hidden");
+    const plural = count === 1 ? "" : "s";
+    const isEnded = Boolean(state.status && state.status.state === "ended");
+    if (isEnded) {
+      els.outboxSummary.textContent = `Session ended — ${count} unsent message${plural} kept locally`;
+    } else if (state.flushingOutbox) {
+      els.outboxSummary.textContent = `Sending ${count} queued message${plural}...`;
+    } else if (!state.connected) {
+      els.outboxSummary.textContent = `Offline — ${count} message${plural} queued to send on reconnect`;
+    } else {
+      els.outboxSummary.textContent = `${count} queued message${plural} waiting to send`;
+    }
+    if (els.outboxRetryBtn) {
+      els.outboxRetryBtn.disabled = state.flushingOutbox || !state.connected || isEnded;
+    }
+    const items = [];
+    for (const item of state.outbox) {
+      const li = el(
+        "li",
+        "flex items-center justify-between gap-2 rounded border border-amber-900/50 bg-slate-950/70 px-2.5 py-1 text-slate-200"
+      );
+      li.dataset.outboxItem = "true";
+      li.dataset.outboxId = item.id;
+      const lineSpan = el("span", "min-w-0 flex-1 truncate font-mono text-[11px]", item.line);
+      lineSpan.title = item.line;
+      li.appendChild(lineSpan);
+      const right = el("span", "flex items-center gap-1.5 shrink-0");
+      right.appendChild(el("span", "text-[10px] text-slate-500", formatTime(item.ts)));
+      const cancelBtn = el(
+        "button",
+        "rounded px-1 text-slate-400 hover:text-rose-300 hover:bg-slate-800 cursor-pointer",
+        "×"
+      );
+      cancelBtn.type = "button";
+      cancelBtn.setAttribute("aria-label", "Cancel queued message");
+      cancelBtn.addEventListener("click", () => {
+        state.outbox = state.outbox.filter((queued) => queued.id !== item.id);
+        saveOutbox();
+        renderOutbox();
+      });
+      right.appendChild(cancelBtn);
+      li.appendChild(right);
+      items.push(li);
+    }
+    els.outboxList.replaceChildren(...items);
+  }
+
+  function enqueueOutbox(line) {
+    if (!state.sessionKey) {
+      state.sessionKey = (state.status && state.status.session) || "default";
+    }
+    state.outbox.push({
+      id: `ob-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      line,
+      ts: new Date().toISOString(),
+    });
+    saveOutbox();
+    renderOutbox();
+  }
+
+  async function flushOutbox(force = false) {
+    if (state.flushingOutbox || !state.outbox.length || !state.connected) return;
+    if (state.status && state.status.state === "ended") {
+      renderOutbox();
+      return;
+    }
+    if (!force && Date.now() < state.outboxRetryAfter) return;
+    state.flushingOutbox = true;
+    renderOutbox();
+    let sentAny = false;
+    try {
+      while (state.outbox.length && state.connected) {
+        if (state.status && state.status.state === "ended") break;
+        const head = state.outbox[0];
+        const resp = await fetch("/human/line", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ line: head.line }),
+        });
+        if (!resp.ok && resp.status >= 500) {
+          throw new Error(`HTTP ${resp.status}`);
+        }
+        const data = await resp.json();
+        if (state.outbox[0] && state.outbox[0].id === head.id) {
+          state.outbox.shift();
+        } else {
+          state.outbox = state.outbox.filter((item) => item.id !== head.id);
+        }
+        saveOutbox();
+        renderOutbox();
+        showReply(Boolean(data.ok), data.text || "", "queued");
+        sentAny = true;
+      }
+    } catch (_err) {
+      state.outboxRetryAfter = Date.now() + 5000;
+    } finally {
+      state.flushingOutbox = false;
+      renderOutbox();
+      if (sentAny) {
+        await refreshStatus();
+      }
+    }
+  }
+
+  function initSessionStorage(firstEntryTs) {
+    const prevKey = state.sessionKey;
+    const nextKey = firstEntryTs || "default";
+    state.sessionKey = nextKey;
+    state.collapsedSections.clear();
+    const raw = storageGet(collapsedKey());
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          for (const id of parsed) {
+            if (typeof id === "string") state.collapsedSections.add(id);
+          }
+        }
+      } catch (err) {
+        console.warn("Ignoring unreadable collapsed sections cache", err);
+      }
+    }
+    if (prevKey === "default" && nextKey !== "default" && state.outbox.length) {
+      storageRemove("rt:outbox:default");
+      saveOutbox();
+    } else {
+      loadOutbox();
+    }
+    renderOutbox();
   }
 
   function saveCollapsedSections() {
@@ -919,6 +1093,11 @@
   function renderStatus(s) {
     if (!s) return;
     state.status = s;
+    if (s.session && state.sessionKey !== s.session) {
+      initSessionStorage(s.session);
+    } else if (state.outbox.length) {
+      renderOutbox();
+    }
     const stateName = s.state || "unknown";
     const badgeCls = STATE_BADGE_CLASSES[stateName] || STATE_BADGE_CLASSES.lobby;
     els.stateBadge.className = `inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium uppercase tracking-wide border ${badgeCls}`;
@@ -1536,23 +1715,60 @@
   async function sendLine(line) {
     const trimmed = line.trim();
     if (!trimmed) return;
+    const isSlash = trimmed.startsWith("/");
     const isRestart = trimmed.toLowerCase() === "/restart" || trimmed.toLowerCase().startsWith("/restart ");
+    if (!isSlash && (!state.connected || state.outbox.length > 0 || state.flushingOutbox)) {
+      enqueueOutbox(trimmed);
+      if (!state.connected) {
+        showReply(true, "Offline — queued message to send after reconnect.", "queued");
+        return;
+      }
+      await flushOutbox(true);
+      return;
+    }
+    if (isSlash && !isRestart && !state.connected) {
+      showReply(
+        false,
+        "Hub unreachable; slash commands are not queued — retry once reconnected.",
+        trimmed.split(" ")[0]
+      );
+      if (els.lineInput.value === "") {
+        els.lineInput.value = trimmed;
+        autoResizeComposer();
+      }
+      return;
+    }
     try {
       const resp = await fetch("/human/line", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ line: trimmed }),
       });
+      if (!resp.ok && resp.status >= 500) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
       const data = await resp.json();
-      showReply(Boolean(data.ok), data.text || "", trimmed.startsWith("/") ? trimmed.split(" ")[0] : "msg");
+      showReply(Boolean(data.ok), data.text || "", isSlash ? trimmed.split(" ")[0] : "msg");
       if (!isRestart || !data.ok) {
         await refreshStatus();
       }
-    } catch (err) {
+    } catch (_err) {
       if (isRestart) {
         showReply(true, "Restart requested; reconnecting...", "/restart");
+      } else if (isSlash) {
+        showReply(
+          false,
+          "Hub unreachable; slash commands are not queued — retry once reconnected.",
+          trimmed.split(" ")[0]
+        );
+        if (els.lineInput.value === "") {
+          els.lineInput.value = trimmed;
+          autoResizeComposer();
+        }
       } else {
-        showReply(false, `could not reach hub: ${err.message || err}`);
+        enqueueOutbox(trimmed);
+        state.outboxRetryAfter = Date.now() + 5000;
+        showReply(true, "Hub unreachable — queued message to send after reconnect.", "queued");
       }
     }
   }
@@ -1700,14 +1916,15 @@
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const data = await resp.json();
         setConnected(true);
+        const wasDisconnected = hadDisconnect;
         if (hadDisconnect) {
           hadDisconnect = false;
           await loadMeta();
         }
         if (
           data.status &&
-          typeof data.status.last_seq === "number" &&
-          data.status.last_seq < state.lastSeq
+          ((typeof data.status.last_seq === "number" && data.status.last_seq < state.lastSeq) ||
+            (data.status.session && state.sessionKey && data.status.session !== state.sessionKey))
         ) {
           state.lastSeq = 0;
           state.seenSeqs.clear();
@@ -1722,6 +1939,12 @@
           continue;
         }
         if (data.status) renderStatus(data.status);
+        if (wasDisconnected) {
+          state.outboxRetryAfter = 0;
+        }
+        if (state.outbox.length > 0) {
+          await flushOutbox(false);
+        }
         let sawAskEvent = false;
         let sawTaskEvent = false;
         const batch = data.entries || [];
@@ -1964,6 +2187,19 @@
       els.restartConfirmBox.classList.add("hidden");
       await sendLine("/restart");
     });
+
+    if (els.outboxRetryBtn) {
+      els.outboxRetryBtn.addEventListener("click", () => {
+        flushOutbox(true);
+      });
+    }
+    if (els.outboxClearBtn) {
+      els.outboxClearBtn.addEventListener("click", () => {
+        state.outbox = [];
+        saveOutbox();
+        renderOutbox();
+      });
+    }
   }
 
   async function init() {
