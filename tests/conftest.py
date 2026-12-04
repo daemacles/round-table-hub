@@ -176,6 +176,45 @@ def stop_hub(hub: HubProcess, sig: int = signal.SIGINT) -> int:
     return hub.proc.returncode
 
 
+def wait_until_restarted(
+    hub: HubProcess, starts: int = 2, timeout_s: float = 10
+) -> None:
+    """Waits until a hub that is restarting in place is up again and answering.
+
+    A stop signal sent while the old process is still shutting down for a restart is taken by
+    that process, which then starts the new one anyway; the new process never sees a signal, so
+    stopping it waits out the whole stop timeout. Call this after a restart and before
+    `stop_hub`, so the signal reaches the process that is actually running.
+
+    Args:
+        hub: The hub that was told to restart.
+        starts: How many times the hub must have printed its listening line, counting the first
+            start: two after one restart.
+        timeout_s: Seconds to wait, in total, before giving up.
+
+    Raises:
+        RuntimeError: The hub was not up again within the timeout.
+    """
+    deadline = time.monotonic() + timeout_s
+    while hub.console().count("listening:") < starts:
+        if time.monotonic() > deadline:
+            raise RuntimeError(
+                f"hub did not come back after a restart: {hub.console()}"
+            )
+        time.sleep(0.05)
+    # The listening line is printed just before the server binds, so wait for an answer too.
+    while True:
+        try:
+            hub.status()
+            return
+        except httpx.HTTPError:
+            if time.monotonic() > deadline:
+                raise RuntimeError(
+                    "hub printed its listening line but never answered"
+                ) from None
+            time.sleep(0.05)
+
+
 @pytest.fixture
 def hub(tmp_path: Path) -> Iterator[HubProcess]:
     """A fresh hub with a two-second hold and a three-second turn timeout."""

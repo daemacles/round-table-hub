@@ -14,7 +14,7 @@ import urllib.request
 from pathlib import Path
 
 import httpx
-from conftest import start_hub, stop_hub
+from conftest import start_hub, stop_hub, wait_until_restarted
 from mcp import Client, ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
@@ -135,6 +135,9 @@ def test_a_waiting_agent_gets_the_stop_answer_and_the_log_records_the_restart(
         log = (hub.transcript_dir / "hub.log").read_text()
         assert "restart requested" in log
         assert "Traceback" not in log
+        # Without this the stop below lands on the old process mid-restart, and the new one is
+        # killed only after the stop timeout, which made this the suite's slowest test.
+        wait_until_restarted(hub)
     finally:
         stop_hub(hub)
 
