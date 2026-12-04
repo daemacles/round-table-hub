@@ -26,7 +26,12 @@
 # repository's merge lock, because git refuses a push onto a checked-out branch.
 # A branch that fast-forwards is fast-forwarded; one that has diverged from main gets a merge
 # commit. A branch that conflicts is skipped and named at the end, with main left as it was
-# before that branch. Requires being on main with no uncommitted changes to tracked files.
+# before that branch. Requires being on main with no uncommitted changes to tracked files,
+# except under jim/.
+#
+# jim/ is Jim's own folder (transcript entry 769): he edits it while agents land work, the run
+# commits whatever he has there as a separate snapshot commit before it merges, and a branch that
+# changes anything under jim/ is held back, so an agent's work never collides with his edits.
 #
 # When the hub's task ledger is present, it decides the order: a task lands after the tasks it
 # needs, and a task that is still open or in progress is held back rather than merged on the
@@ -101,8 +106,9 @@ main() {
         echo "Check out main first; you are on '$(git branch --show-current)'." >&2
         return 1
     fi
-    if ! git diff --quiet HEAD --; then
-        echo "Commit or stash your changes to tracked files first." >&2
+    # Edits under jim/ are allowed: the run commits them itself, once it holds the merge lock.
+    if ! git diff --quiet HEAD -- . ':(exclude)jim/'; then
+        echo "Commit or stash your changes to tracked files outside jim/ first." >&2
         return 1
     fi
 
@@ -214,7 +220,19 @@ main() {
         return 0
     fi
 
-    local start merged=() skipped=()
+    # Jim's edits are committed before anything merges, as a commit of their own rather than an
+    # amend, because the seats have already fetched main and a rewritten main makes each of them
+    # rebase (transcript entry 753). Taking `start` after it means every undo hint below resets to
+    # the snapshot, never past it, so undoing a failed run cannot lose what Jim wrote.
+    # `git add -A` takes new and deleted files too; the path-limited commit takes nothing else,
+    # even if something outside jim/ was staged after the check above.
+    if [[ -n "$(git status --porcelain --untracked-files=all -- jim/)" ]]; then
+        git add -A -- jim/
+        git commit -q -m "jim: snapshot of jim/ taken by fast-forward.sh before merging" -- jim/
+        echo "Committed the edits under jim/ as $(git rev-parse --short HEAD)."
+    fi
+
+    local start merged=() skipped=() guarded=()
     start="$(git rev-parse --short HEAD)"
     # Planning reads the repository, and another agent or a hand merge can move main while it does.
     # Merging into a base that has already moved would merge the wrong diff and report success, so the
@@ -233,6 +251,11 @@ main() {
             echo "main moved from ${expect:0:7} to ${now:0:7} while merging; stopping." >&2
             echo "Nothing was merged onto the new base. Re-run to plan against it." >&2
             return 1
+        fi
+        # Only Jim writes jim/; a branch that changes it would merge over his live edits.
+        if [[ -n "$(git diff --name-only "main...$b" -- jim/)" ]]; then
+            guarded+=("$b")
+            continue
         fi
         if git merge --ff --no-edit "$b" >/dev/null 2>&1; then
             merged+=("$b")
@@ -295,6 +318,9 @@ main() {
     if ((${#skipped[@]})); then
         echo "Skipped because of conflicts, merge by hand: ${skipped[*]}"
     fi
+    if ((${#guarded[@]})); then
+        echo "Held back because they change jim/, which only Jim writes: ${guarded[*]}"
+    fi
     if ((${#held_report[@]})); then
         echo "Held back by the task ledger: ${held_report[*]}"
     fi
@@ -303,7 +329,7 @@ main() {
         # Prose width is checked on the merged result, over only the lines this run added, so a
         # branch is never asked to rewrap paragraphs it did not write
         # (docs/SOFTWARE-ENGINEERING.md section 4). It runs before the tests because it costs
-        # milliseconds and a finding needs no test run to explain it (jims-grab-bag.md item 7).
+        # milliseconds and a finding needs no test run to explain it (jim/grab-bag.md item 7).
         echo
         echo "Checking markdown line width on what this run merged..."
         if ! "${py[@]}" scripts/check_md_wrap.py --diff "$start"; then
@@ -351,7 +377,7 @@ main() {
             git branch -d "$b" >/dev/null && echo "Deleted merged branch $b"
         done
     fi
-    if ((${#skipped[@]} || ${#held[@]})); then
+    if ((${#skipped[@]} || ${#held[@]} || ${#guarded[@]})); then
         return 1
     fi
 }

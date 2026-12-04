@@ -1,0 +1,3 @@
+# Jim writes jim/ and the merge gate commits it for him (fast-forward.sh), so a
+# path there is his to keep or remove.
+jim/

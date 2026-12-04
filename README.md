@@ -203,6 +203,13 @@ agent clone pointed at the hub's directory — and the merge lands locally while
 the run prints the fetch-and-merge to repeat in origin, under that repository's
 own lock, because git refuses a push of `main` onto a checkout.
 
+`jim/` is the human's own folder. The script lets it hold uncommitted edits,
+commits them as a separate `jim: snapshot` commit before it merges, and names
+that commit in its undo hint, so undoing a run never loses them. Any other
+uncommitted change to a tracked file still stops the run, and a branch that
+changes anything under `jim/` is held back. The portable-paths and line-width
+checks skip the folder, so what is in it is the human's to keep or remove.
+
 After merging, the script runs the tests on merged main — in parallel when
 `pytest-xdist` is installed, serially otherwise; `FAST_FORWARD_JOBS` sets the
 worker count and `FAST_FORWARD_TESTS` replaces the command outright — and only

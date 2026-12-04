@@ -622,7 +622,7 @@ WIDE = (
 
 def test_a_wide_markdown_line_undoes_the_merge(repo: Path) -> None:
     # The width check is a gate, not a note: a finding fails the run, and the message names the
-    # line and how to clear it (jims-grab-bag.md item 7).
+    # line and how to clear it (jim/grab-bag.md item 7).
     add_branch(repo, "agents/a", "src/a.py")
     commit_on(repo, "agents/a", "docs/note.md", WIDE + "\n")
     git(repo, "checkout", "-q", "main")
