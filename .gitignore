@@ -9,3 +9,8 @@ spike/*.log
 
 # Coverage tool database, written by `coverage run`.
 .coverage
+
+# Seat-local hub MCP config: machine-specific, so ignored. Copy the checked-in
+# example, per AGENTS.md section 6.
+/opencode.json
+/.agents/mcp_config.json

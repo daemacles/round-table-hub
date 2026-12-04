@@ -18,6 +18,13 @@ or in the project's `opencode.json`:
 { "mcp": { "roundtable": { "type": "remote", "url": "http://127.0.0.1:8765/mcp", "timeout": 200000 } } }
 ```
 
+`opencode.json.example` in the repository root is a checked-in copy of a working file: copy it to
+`opencode.json` in the seat's folder, which `.gitignore` keeps out of the repository because it is
+machine-local. This seat's 2.4.4 install reads the same registration nested one level deeper, under
+`mcp.servers`, with the server named `round-table-hub`. Either shape works; what matters is that a
+tool rule in section 3a names the server as *you* registered it, so `round-table-hub_*` there, not
+`roundtable_*`.
+
 ## 2. Timeout
 
 OpenCode documents a default MCP request timeout of 5000 ms, but with no timeout set a
@@ -28,7 +35,9 @@ calls. A hold of the full `wait_hold_s` has not been observed yet, so set `timeo
 ## 3. Pre-approve the hub's tools
 
 A permission prompt on a hub tool stalls the seat until its turn times out. Allow the
-`roundtable_*` tools in the OpenCode permission settings; section 3a shows the rule.
+`roundtable_*` tools in the OpenCode permission settings; section 3a shows the rule. Name
+them after the server as you registered it in section 1, so `round-table-hub_*` under the
+nested shape.
 
 ## 3a. Walk-away sessions (commands without prompts)
 
