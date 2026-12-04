@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -254,3 +255,80 @@ def test_the_restart_is_offered_before_the_paste(repo: Path) -> None:
     out = run(repo)
     assert "restart the hub and it will mark them" in out.stdout
     assert "If no restart is coming" in out.stdout
+
+
+# ----- Two agents, one main ----------------------------------------------------------------------
+
+
+def test_a_second_merge_is_refused_while_one_is_running(repo: Path) -> None:
+    # Agents can run the script themselves now, so the run that gets there second must say so rather
+    # than merge against a base the first one has already moved.
+    add_branch(repo, "agents/a", "src/a.py")
+    lock = (repo / git(repo, "rev-parse", "--git-path", "merge.lock").strip()).resolve()
+    if not shutil.which("flock"):
+        pytest.skip("no flock on this system")
+    holder = subprocess.Popen(
+        ["flock", str(lock), "-c", "sleep 5"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        time.sleep(0.3)
+        assert holder.poll() is None, (
+            "the lock holder exited; flock arguments are wrong"
+        )
+        out = run(repo)
+    finally:
+        holder.kill()
+        holder.wait()
+    assert out.returncode == 75, out.stdout + out.stderr
+    assert "Another merge is running" in out.stderr
+    assert not merged_already(repo, "agents/a")
+
+
+def test_a_dry_run_is_allowed_while_another_merge_holds_the_lock(repo: Path) -> None:
+    # Reading the plan while someone else merges is how you find out what they are doing.
+    add_branch(repo, "agents/a", "src/a.py")
+    lock = (repo / git(repo, "rev-parse", "--git-path", "merge.lock").strip()).resolve()
+    if not shutil.which("flock"):
+        pytest.skip("no flock on this system")
+    holder = subprocess.Popen(
+        ["flock", str(lock), "-c", "sleep 5"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        time.sleep(0.3)
+        assert holder.poll() is None, (
+            "the lock holder exited; flock arguments are wrong"
+        )
+        out = run(repo, "-n")
+    finally:
+        holder.kill()
+        holder.wait()
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "agents/a" in out.stdout
+
+
+def test_a_base_that_moved_mid_run_stops_the_run(repo: Path) -> None:
+    # Planning takes time, and a rival merge during it would leave this run landing its branches onto
+    # a main it never looked at. Stopping is the only honest answer.
+    add_branch(repo, "agents/a", "src/a.py")
+    rival = repo / "rival.sh"
+    rival.write_text("#!/usr/bin/env bash\ngit commit -q --allow-empty -m rival\n")
+    rival.chmod(0o755)
+    result = subprocess.run(
+        ["bash", "fast-forward.sh", "--no-test"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+        env={
+            **os.environ,
+            "FAST_FORWARD_PYTHON": sys.executable,
+            "FAST_FORWARD_AFTER_PLAN": str(rival),
+        },
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "main moved from" in result.stderr
+    assert not merged_already(repo, "agents/a")
