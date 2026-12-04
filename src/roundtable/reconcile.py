@@ -22,7 +22,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from roundtable.engine import Engine
-from roundtable.tasks import PUSHED
+from roundtable.tasks import PUSHED, BranchCheck
 
 # The branch merges land on.
 MAIN = "main"
@@ -52,6 +52,68 @@ def git_runner(repo: Path) -> Runner:
         return done.returncode
 
     return run
+
+
+def _rev_parse(repo: Path, ref: str) -> str | None:
+    """Returns the full commit hash a repository reference points to, or None when absent."""
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", ref],
+            capture_output=True,
+            text=True,
+            timeout=GIT_TIMEOUT_S,
+            check=False,
+        )
+    except OSError, subprocess.TimeoutExpired:
+        return None
+    if done.returncode != 0:
+        return None
+    return done.stdout.strip() or None
+
+
+def pushed_branch_checker(repo: Path) -> BranchCheck:
+    """Returns a validator that confirms a pushed branch exists and leads the main branch.
+
+    Args:
+        repo: Git repository whose local branches are checked.
+
+    Returns:
+        A validator returning a refusal reason on failure, or None when the branch exists
+        and has commits ahead of `MAIN`.
+    """
+    run = git_runner(repo)
+
+    def check(branch: str) -> str | None:
+        branch_sha = _rev_parse(repo, f"refs/heads/{branch}")
+        if branch_sha is None:
+            return (
+                f"Branch '{branch}' does not exist in the repository yet; "
+                "push it before marking the task pushed."
+            )
+        main_sha = _rev_parse(repo, f"refs/heads/{MAIN}")
+        if main_sha is None:
+            return (
+                f"Cannot verify branch '{branch}' because the repository has no "
+                f"'{MAIN}' branch."
+            )
+        if branch_sha == main_sha:
+            return (
+                f"Branch '{branch}' points to the same commit as {MAIN}; "
+                "push your commits before marking the task pushed."
+            )
+        code = run(
+            ["merge-base", "--is-ancestor", f"refs/heads/{branch}", f"refs/heads/{MAIN}"]
+        )
+        if code == 0:
+            return (
+                f"Branch '{branch}' has no commits ahead of {MAIN}; "
+                "push your commits before marking the task pushed."
+            )
+        if code != 1:
+            return f"Cannot verify branch '{branch}' against {MAIN} in git."
+        return None
+
+    return check
 
 
 def read_merge_record(path: Path | None) -> tuple[dict[str, str | None], list[str]]:

@@ -540,6 +540,8 @@ def render_entry(entry: Entry) -> str:
         changes += f"\n[opens task: {spec['title']} (owns {', '.join(spec.get('owns') or ['nothing'])}{needs})]"
     for update in entry.task_updates:
         parts = [k for k in ("claim", "release") if update.get(k)]
+        if update.get("add_owns"):
+            parts.append(f"add_owns {', '.join(update['add_owns'])}")
         parts += [f"{k} {update[k]}" for k in ("status", "branch") if update.get(k)]
         if update.get("review"):
             parts.append(f"review {update['review']} at {update['tip']}")

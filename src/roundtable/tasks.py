@@ -12,6 +12,7 @@ name tasks that already exist as its needs, so the graph cannot contain a cycle.
 """
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -33,6 +34,10 @@ CHANGES = "changes"
 VERDICTS = (APPROVE, CHANGES)
 # A branch tip as a reviewer gives it: an abbreviated or full commit name in hex.
 _TIP = re.compile(r"^[0-9a-f]{7,40}$")
+# Required prefix for task branches scanned by the merge script.
+BRANCH_PREFIX = "agents/"
+# Callback checking whether a branch exists and leads main; returns an error message or None.
+BranchCheck = Callable[[str], str | None]
 
 # Most tasks one post may open, and the most paths one task may own.
 MAX_PER_POST = 10
@@ -136,6 +141,29 @@ def normalize_id(raw: str) -> str | None:
     return f"T{int(text)}" if text.isdigit() else None
 
 
+def validate_branch(branch: str) -> str:
+    """Checks that a task branch uses the prefix expected by the merge script.
+
+    Args:
+        branch: Proposed branch name from a task update.
+
+    Returns:
+        The trimmed branch name.
+
+    Raises:
+        TaskError: The branch lacks the required prefix, ends with a slash, contains
+            whitespace, or includes double dots.
+    """
+    clean = branch.strip()
+    if not clean.startswith(BRANCH_PREFIX) or len(clean) <= len(BRANCH_PREFIX):
+        raise TaskError(
+            f"Task branches must start with '{BRANCH_PREFIX}' so fast-forward.sh finds them."
+        )
+    if clean.endswith("/") or any(ch.isspace() for ch in clean) or ".." in clean:
+        raise TaskError(f"'{branch}' is not a valid task branch name.")
+    return clean
+
+
 class TaskBook:
     """Every task in the session, rebuilt from the transcript entries applied to it.
 
@@ -181,7 +209,12 @@ class TaskBook:
     # ----- Validating ------------------------------------------------------------------------
 
     def check(
-        self, actor: str, new: list[dict[str, Any]], updates: list[dict[str, Any]]
+        self,
+        actor: str,
+        new: list[dict[str, Any]],
+        updates: list[dict[str, Any]],
+        *,
+        branch_check: BranchCheck | None = None,
     ) -> tuple[tuple[dict[str, Any], ...], tuple[dict[str, Any], ...]]:
         """Validates the tasks a post opens and the changes it makes, before it is recorded.
 
@@ -192,8 +225,11 @@ class TaskBook:
             actor: The agent making the post.
             new: Tasks to open, each with `title`, and optionally `owns` and `needs` lists.
             updates: Changes, each with `id` and any of `claim`, `release` and `heads_down`
-                as true or false, `status` as one of the settable states, `branch`, and a
-                `review` verdict with the `tip` it was given for.
+                as true or false, `add_owns` as new repository paths to append, `status` as
+                one of the settable states, `branch`, and a `review` verdict with the `tip`
+                it was given for.
+            branch_check: Optional repository check verifying a pushed branch exists and leads
+                main; called only when a post marks a task pushed or changes a pushed branch.
 
         Returns:
             The tasks to open and the updates to apply, normalized, with updates that would
@@ -216,9 +252,12 @@ class TaskBook:
         applied = []
         for raw in updates:
             update = _update_spec(raw)
-            if scratch._update(update, actor, seq=0, dry_run=True):
-                applied.append(update)
-                scratch._update(update, actor, seq=0)
+            if scratch._update(
+                update, actor, seq=0, dry_run=True, branch_check=branch_check
+            ):
+                recorded = _trim_add_owns(update, scratch.get(update["id"]))
+                applied.append(recorded)
+                scratch._update(recorded, actor, seq=0)
         return tuple(opened), tuple(applied)
 
     # ----- Applying --------------------------------------------------------------------------
@@ -263,6 +302,7 @@ class TaskBook:
         *,
         dry_run: bool = False,
         trusted: bool = False,
+        branch_check: BranchCheck | None = None,
     ) -> bool:
         """Applies one update, or with `dry_run` only reports whether it would change anything.
 
@@ -271,7 +311,9 @@ class TaskBook:
             actor: Who made it.
             seq: The entry it was recorded in.
             dry_run: Check and report without changing anything.
-            trusted: Skip the overlap and permission rules, for replaying the record.
+            trusted: Skip the overlap, permission, and branch rules, for replaying the record.
+            branch_check: Optional repository check verifying a pushed branch exists and leads
+                main.
 
         Returns:
             Whether the update changes the task.
@@ -300,18 +342,43 @@ class TaskBook:
             else:
                 target.status, target.claimed_by = CLAIMED, actor
                 changed = True
-        status = update.get("status")
-        if status and status != target.status:
-            if not trusted:
-                self._check_status(target, status, actor)
-            target.status = status
-            changed = True
+        add_owns = update.get("add_owns") or []
+        if add_owns:
+            new_paths = [p for p in add_owns if p not in target.owns]
+            if new_paths:
+                if not trusted:
+                    self._check_add_owns(target, new_paths, actor)
+                target.owns = (*target.owns, *new_paths)
+                changed = True
+        branch_changed = False
         branch = update.get("branch")
         if branch and branch != target.branch:
             if not trusted:
                 self._check_branch_free(task.id, branch)
             target.branch = branch
             changed = True
+            branch_changed = True
+        pushed_now = False
+        status = update.get("status")
+        if status and status != target.status:
+            if not trusted:
+                self._check_status(target, status, actor)
+            target.status = status
+            changed = True
+            pushed_now = status == PUSHED
+        if (
+            not trusted
+            and branch_check is not None
+            and target.status == PUSHED
+            and (pushed_now or branch_changed)
+        ):
+            if not target.branch:
+                raise TaskError(
+                    f"{task.id} has no branch; set an {BRANCH_PREFIX}... branch before marking it pushed."
+                )
+            problem = branch_check(target.branch)
+            if problem:
+                raise TaskError(problem)
         review = update.get("review")
         if review:
             if not trusted:
@@ -414,6 +481,49 @@ class TaskBook:
         if status == CANCELLED and actor not in (task.by, task.claimed_by):
             raise TaskError(f"Only whoever opened or claimed {task.id} can cancel it.")
 
+    def _check_add_owns(self, task: Task, new_paths: list[str], actor: str) -> None:
+        """Refuses path additions that violate status, ownership, limit, or overlap rules.
+
+        Raises:
+            TaskError: The task is finished, another participant owns the task, the path limit
+                would be exceeded, or an added path overlaps an active task.
+        """
+        if task.status in (MERGED, CANCELLED):
+            raise TaskError(
+                f"{task.id} is already {task.status}, so its paths cannot change."
+            )
+        if task.status in ACTIVE and task.claimed_by != actor:
+            raise TaskError(f"{task.id} is claimed by {task.claimed_by}, not you.")
+        if task.status == OPEN and task.by != actor:
+            raise TaskError(
+                f"Only {task.by} who opened {task.id} or a claimant can add paths to it."
+            )
+        if len(task.owns) + len(new_paths) > MAX_PATHS:
+            raise TaskError(f"A task may own at most {MAX_PATHS} paths.")
+        for other in self._tasks.values():
+            if other.id == task.id or other.status not in ACTIVE:
+                continue
+            for mine in new_paths:
+                for theirs in other.owns:
+                    if paths_overlap(mine, theirs):
+                        raise TaskError(
+                            f"{task.id} would change {mine}, which overlaps {theirs} in "
+                            f"{other.id}, {other.status} by {other.claimed_by}."
+                        )
+
+
+def _trim_add_owns(update: dict[str, Any], task: Task | None) -> dict[str, Any]:
+    """Drops already-owned paths from an update before recording it."""
+    if task is None or "add_owns" not in update:
+        return update
+    fresh = [p for p in update["add_owns"] if p not in task.owns]
+    if len(fresh) == len(update["add_owns"]):
+        return update
+    out = {k: v for k, v in update.items() if k != "add_owns"}
+    if fresh:
+        out["add_owns"] = fresh
+    return out
+
 
 def _copy(task: Task) -> Task:
     """Returns an independent copy of a task."""
@@ -465,6 +575,17 @@ def _update_spec(raw: Any) -> dict[str, Any]:
     for flag in ("claim", "release", "heads_down"):
         if raw.get(flag):
             out[flag] = True
+    if "owns" in raw and raw["owns"] is not None:
+        raise TaskError(
+            "Task paths are append-only: use 'add_owns' with new paths to add; existing owned paths cannot be removed."
+        )
+    raw_add = raw.get("add_owns")
+    if raw_add is not None:
+        if not isinstance(raw_add, list):
+            raise TaskError("'add_owns' must be a list of repository paths.")
+        add_owns = list(dict.fromkeys(normalize_path(str(p)) for p in raw_add))
+        if add_owns:
+            out["add_owns"] = add_owns
     status = raw.get("status")
     if status:
         if status not in SETTABLE:
@@ -474,7 +595,7 @@ def _update_spec(raw: Any) -> dict[str, Any]:
         out["status"] = status
     branch = str(raw.get("branch") or "").strip()
     if branch:
-        out["branch"] = branch
+        out["branch"] = validate_branch(branch)
     review = raw.get("review")
     if review:
         if review not in VERDICTS:
