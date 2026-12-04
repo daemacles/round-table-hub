@@ -27,6 +27,7 @@
 
       <div class="flex items-center gap-2">
         <span id="conn-label" class="text-xs text-slate-400 hidden sm:inline">connecting...</span>
+        <button id="toggle-all-sections-btn" type="button" class="hidden items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700 transition-colors cursor-pointer">Collapse all</button>
         <button id="toggle-asks-btn" type="button" aria-expanded="false" aria-controls="asks-drawer" class="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700 transition-colors cursor-pointer">
           <span>Asks</span>
           <span id="asks-badge" class="hidden items-center justify-center min-w-[1.25rem] px-1.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[11px] font-mono font-semibold">0</span>
@@ -49,7 +50,7 @@
     <!-- Left column: Transcript + Reply strip + Composer -->
     <main class="flex-1 flex flex-col min-w-0 min-h-0">
       <div class="relative flex-1 min-h-0">
-        <div id="transcript" class="h-full overflow-y-auto px-4 py-4 space-y-2.5 scroll-smooth" role="log" aria-live="polite">
+        <div id="transcript" class="h-full overflow-y-auto px-4 py-4 space-y-2.5" role="log" aria-live="polite">
           <div id="empty-state" class="text-center text-sm text-slate-500 py-12">
             Waiting for transcript entries...
           </div>

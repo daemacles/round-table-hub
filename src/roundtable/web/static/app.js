@@ -40,6 +40,13 @@
     asksOpenSig: "",
     asksDrawerOpen: false,
     asksShowClosed: false,
+    sessionKey: null,
+    initialCatchupDone: false,
+    suppressScrollEvents: false,
+    saveScrollTimer: null,
+    collapsedSections: new Set(),
+    sections: new Map(),
+    currentSectionId: null,
   };
 
   const els = {
@@ -54,6 +61,7 @@
     pauseReasonText: document.getElementById("pause-reason-text"),
     toggleSettingsBtn: document.getElementById("toggle-settings-btn"),
     settingsPanel: document.getElementById("settings-panel"),
+    toggleAllSectionsBtn: document.getElementById("toggle-all-sections-btn"),
     toggleAsksBtn: document.getElementById("toggle-asks-btn"),
     asksBadge: document.getElementById("asks-badge"),
     asksDrawer: document.getElementById("asks-drawer"),
@@ -136,15 +144,217 @@
     }
   }
 
+  function readPosKey() {
+    return `rt:readpos:${state.sessionKey || "default"}`;
+  }
+
+  function collapsedKey() {
+    return `rt:collapsed:${state.sessionKey || "default"}`;
+  }
+
+  function storageGet(key) {
+    try {
+      return window.localStorage.getItem(key);
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function storageSet(key, value) {
+    try {
+      window.localStorage.setItem(key, value);
+    } catch (_err) {
+      // Ignore storage quota or disabled localStorage errors.
+    }
+  }
+
+  function initSessionStorage(firstEntryTs) {
+    state.sessionKey = firstEntryTs || "default";
+    state.collapsedSections.clear();
+    const raw = storageGet(collapsedKey());
+    if (!raw) return;
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (const id of parsed) {
+          if (typeof id === "string") state.collapsedSections.add(id);
+        }
+      }
+    } catch (_err) {
+      // Ignore corrupt saved collapse state.
+    }
+  }
+
+  function saveCollapsedSections() {
+    if (!state.sessionKey) return;
+    storageSet(collapsedKey(), JSON.stringify(Array.from(state.collapsedSections)));
+  }
+
+  function withSuppressedScroll(fn) {
+    state.suppressScrollEvents = true;
+    try {
+      fn();
+    } finally {
+      window.requestAnimationFrame(() => {
+        state.suppressScrollEvents = false;
+      });
+      window.setTimeout(() => {
+        state.suppressScrollEvents = false;
+      }, 60);
+    }
+  }
+
   function isNearBottom() {
     const t = els.transcript;
     return t.scrollHeight - t.scrollTop - t.clientHeight < 48;
   }
 
-  function scrollToBottom() {
-    els.transcript.scrollTop = els.transcript.scrollHeight;
+  function scrollToBottom(smooth = false) {
+    withSuppressedScroll(() => {
+      if (smooth) {
+        els.transcript.scrollTo({ top: els.transcript.scrollHeight, behavior: "smooth" });
+      } else {
+        els.transcript.scrollTop = els.transcript.scrollHeight;
+      }
+    });
     state.autoScroll = true;
     els.jumpLatestBtn.classList.add("hidden");
+  }
+
+  function findTopVisibleEntry() {
+    const cRect = els.transcript.getBoundingClientRect();
+    for (const node of els.transcript.querySelectorAll("[data-seq]")) {
+      if (node.offsetParent === null) continue;
+      const rect = node.getBoundingClientRect();
+      if (rect.bottom > cRect.top + 4) {
+        return {
+          seq: Number(node.dataset.seq),
+          offset: Math.max(0, Math.round(cRect.top - rect.top)),
+        };
+      }
+    }
+    return null;
+  }
+
+  function saveReadingPositionNow() {
+    if (!state.sessionKey || !state.initialCatchupDone) return;
+    if (isNearBottom()) {
+      storageSet(readPosKey(), JSON.stringify({ mode: "bottom" }));
+      return;
+    }
+    const topVisible = findTopVisibleEntry();
+    if (topVisible && Number.isFinite(topVisible.seq)) {
+      storageSet(
+        readPosKey(),
+        JSON.stringify({ mode: "seq", seq: topVisible.seq, offset: topVisible.offset })
+      );
+    }
+  }
+
+  function scheduleSaveReadingPosition() {
+    if (state.saveScrollTimer !== null) {
+      window.clearTimeout(state.saveScrollTimer);
+    }
+    state.saveScrollTimer = window.setTimeout(() => {
+      state.saveScrollTimer = null;
+      saveReadingPositionNow();
+    }, 120);
+  }
+
+  function applySectionCollapsed(section, collapsed) {
+    section.body.classList.toggle("hidden", collapsed);
+    section.toggleBtn.setAttribute("aria-expanded", String(!collapsed));
+    const arrow = collapsed ? "▸" : "▾";
+    const noun = section.count === 1 ? "entry" : "entries";
+    if (section.prefix) {
+      section.labelEl.textContent = `${arrow} ${section.prefix} (${section.count} ${noun})${collapsed ? " — collapsed" : ""}`;
+    } else {
+      section.labelEl.textContent = `${arrow} ${section.count} ${noun} between bookmarks${collapsed ? " — collapsed" : ""}`;
+    }
+  }
+
+  function updateToggleAllSectionsBtn() {
+    const nonEmpty = Array.from(state.sections.values()).filter((s) => s.count > 0);
+    const hasAny = nonEmpty.length > 0;
+    els.toggleAllSectionsBtn.classList.toggle("hidden", !hasAny);
+    els.toggleAllSectionsBtn.classList.toggle("inline-flex", hasAny);
+    if (!hasAny) return;
+    const anyExpanded = nonEmpty.some((s) => !state.collapsedSections.has(s.id));
+    els.toggleAllSectionsBtn.textContent = anyExpanded ? "Collapse all" : "Expand all";
+  }
+
+  function ensureSection(id, prefix) {
+    if (state.sections.has(id)) return state.sections.get(id);
+    const wrap = el("div", "space-y-2");
+    wrap.dataset.sectionId = id;
+
+    const toggleBtn = el(
+      "button",
+      "hidden w-full items-center gap-2 rounded border border-slate-800/80 bg-slate-900/60 hover:bg-slate-800/80 px-2.5 py-1 text-left text-[11px] font-mono text-slate-400 hover:text-slate-200 transition-colors cursor-pointer"
+    );
+    toggleBtn.type = "button";
+    toggleBtn.dataset.sectionToggle = id;
+    const labelEl = el("span", "truncate", "");
+    toggleBtn.appendChild(labelEl);
+
+    const body = el("div", "rt-section-body space-y-2.5");
+    wrap.appendChild(toggleBtn);
+    wrap.appendChild(body);
+    els.transcript.appendChild(wrap);
+
+    const section = { id, prefix: prefix || "", count: 0, wrap, toggleBtn, labelEl, body };
+    state.sections.set(id, section);
+    toggleBtn.addEventListener("click", () => {
+      const nextCollapsed = !state.collapsedSections.has(id);
+      if (nextCollapsed) {
+        state.collapsedSections.add(id);
+      } else {
+        state.collapsedSections.delete(id);
+      }
+      applySectionCollapsed(section, nextCollapsed);
+      saveCollapsedSections();
+      updateToggleAllSectionsBtn();
+    });
+    return section;
+  }
+
+  function restoreReadingPosition() {
+    state.initialCatchupDone = true;
+    const raw = state.sessionKey ? storageGet(readPosKey()) : null;
+    if (raw) {
+      try {
+        const saved = JSON.parse(raw);
+        if (saved && saved.mode === "seq" && Number.isFinite(saved.seq)) {
+          const target = els.transcript.querySelector(`[data-seq="${saved.seq}"]`);
+          if (target) {
+            const secEl = target.closest("[data-section-id]");
+            if (secEl) {
+              const sec = state.sections.get(secEl.dataset.sectionId);
+              if (sec && state.collapsedSections.has(sec.id)) {
+                state.collapsedSections.delete(sec.id);
+                applySectionCollapsed(sec, false);
+                saveCollapsedSections();
+                updateToggleAllSectionsBtn();
+              }
+            }
+            withSuppressedScroll(() => {
+              const cRect = els.transcript.getBoundingClientRect();
+              const tRect = target.getBoundingClientRect();
+              const offset = Number.isFinite(saved.offset) ? saved.offset : 0;
+              els.transcript.scrollTop += tRect.top - cRect.top + offset;
+            });
+            state.autoScroll = isNearBottom();
+            els.jumpLatestBtn.classList.toggle("hidden", state.autoScroll);
+            document.documentElement.dataset.rtCatchupDone = "true";
+            return;
+          }
+        }
+      } catch (_err) {
+        // Ignore corrupt saved reading position.
+      }
+    }
+    scrollToBottom(false);
+    document.documentElement.dataset.rtCatchupDone = "true";
   }
 
   function escapeRegExp(str) {
@@ -337,7 +547,7 @@
             document.documentElement.dataset.rtMermaidPending = String(state.mermaidPending);
           }
         }
-        if (shouldScroll) scrollToBottom();
+        if (state.initialCatchupDone && state.autoScroll) scrollToBottom(false);
       })
       .catch(() => {
         state.mermaidPending = Math.max(0, state.mermaidPending - jobs.length);
@@ -508,13 +718,19 @@
     state.seenSeqs.add(entry.seq);
     if (entry.seq > state.lastSeq) state.lastSeq = entry.seq;
 
+    if (!state.sessionKey) {
+      initSessionStorage(entry.ts || "default");
+    }
+
     if (els.emptyState) {
       els.emptyState.remove();
       els.emptyState = null;
     }
 
-    const shouldScroll = state.autoScroll || isNearBottom();
+    const shouldScroll = state.initialCatchupDone && (state.autoScroll || isNearBottom());
     const timeText = formatTime(entry.ts);
+    const isHumanMessage = entry.kind !== "system" && entry.kind !== "pass" && entry.speaker === humanName();
+    let entryNode = null;
 
     if (entry.kind === "system") {
       const row = el(
@@ -524,7 +740,7 @@
       row.appendChild(el("span", "font-mono text-slate-500 shrink-0", `#${entry.seq} r${entry.round}`));
       row.appendChild(el("span", "italic break-words min-w-0 flex-1", entry.text));
       if (timeText) row.appendChild(el("span", "font-mono text-[11px] text-slate-600 shrink-0", timeText));
-      els.transcript.appendChild(row);
+      entryNode = row;
     } else if (entry.kind === "pass") {
       const isHuman = entry.speaker === humanName();
       const speakerCls = isHuman
@@ -553,7 +769,7 @@
         askMeta.classList.add("w-full", "mt-0.5");
         row.appendChild(askMeta);
       }
-      els.transcript.appendChild(row);
+      entryNode = row;
     } else {
       const isHuman = entry.speaker === humanName();
       const style = isHuman
@@ -580,13 +796,37 @@
         askMeta.classList.add("mt-2", "pt-1.5", "border-t", "border-slate-800/80");
         card.appendChild(askMeta);
       }
-      els.transcript.appendChild(card);
+      entryNode = card;
     }
 
-    if (shouldScroll) {
-      scrollToBottom();
+    entryNode.dataset.seq = String(entry.seq);
+    if (isHumanMessage) {
+      entryNode.dataset.bookmark = "true";
+      els.transcript.appendChild(entryNode);
+      const nextId = `sec-${entry.seq}`;
+      ensureSection(nextId, "");
+      state.currentSectionId = nextId;
     } else {
-      els.jumpLatestBtn.classList.remove("hidden");
+      if (!state.currentSectionId) {
+        ensureSection("sec-0", "Opening messages");
+        state.currentSectionId = "sec-0";
+      }
+      const section = state.sections.get(state.currentSectionId);
+      section.body.appendChild(entryNode);
+      section.count += 1;
+      section.toggleBtn.classList.remove("hidden");
+      section.toggleBtn.classList.add("flex");
+      applySectionCollapsed(section, state.collapsedSections.has(section.id));
+      updateToggleAllSectionsBtn();
+    }
+
+    if (state.initialCatchupDone) {
+      if (shouldScroll) {
+        scrollToBottom(false);
+        saveReadingPositionNow();
+      } else {
+        els.jumpLatestBtn.classList.remove("hidden");
+      }
     }
   }
 
@@ -1214,13 +1454,20 @@
         ) {
           state.lastSeq = 0;
           state.seenSeqs.clear();
+          state.sessionKey = null;
+          state.initialCatchupDone = false;
+          state.sections.clear();
+          state.currentSectionId = null;
+          document.documentElement.dataset.rtCatchupDone = "false";
           els.transcript.replaceChildren();
+          updateToggleAllSectionsBtn();
           renderStatus(data.status);
           continue;
         }
         if (data.status) renderStatus(data.status);
         let sawAskEvent = false;
-        for (const entry of data.entries || []) {
+        const batch = data.entries || [];
+        for (const entry of batch) {
           appendEntry(entry);
           if (
             entry.event &&
@@ -1228,6 +1475,17 @@
           ) {
             sawAskEvent = true;
           }
+        }
+        if (!state.initialCatchupDone) {
+          const serverLast =
+            data.status && typeof data.status.last_seq === "number"
+              ? data.status.last_seq
+              : 0;
+          if (state.lastSeq >= serverLast || batch.length === 0) {
+            restoreReadingPosition();
+          }
+        } else if (state.autoScroll && batch.length > 0) {
+          saveReadingPositionNow();
         }
         if (sawAskEvent && state.asksDrawerOpen && state.asksShowClosed) {
           await fetchAllAsks();
@@ -1243,13 +1501,38 @@
 
   function bindEvents() {
     els.transcript.addEventListener("scroll", () => {
+      if (state.suppressScrollEvents || !state.initialCatchupDone) return;
       state.autoScroll = isNearBottom();
-      if (state.autoScroll) {
-        els.jumpLatestBtn.classList.add("hidden");
-      }
+      els.jumpLatestBtn.classList.toggle("hidden", state.autoScroll);
+      scheduleSaveReadingPosition();
     });
 
-    els.jumpLatestBtn.addEventListener("click", scrollToBottom);
+    els.jumpLatestBtn.addEventListener("click", () => {
+      if (state.saveScrollTimer !== null) {
+        window.clearTimeout(state.saveScrollTimer);
+        state.saveScrollTimer = null;
+      }
+      scrollToBottom(false);
+      saveReadingPositionNow();
+    });
+
+    els.toggleAllSectionsBtn.addEventListener("click", () => {
+      const nonEmpty = Array.from(state.sections.values()).filter((s) => s.count > 0);
+      if (!nonEmpty.length) return;
+      const shouldCollapse = nonEmpty.some((s) => !state.collapsedSections.has(s.id));
+      for (const sec of nonEmpty) {
+        if (shouldCollapse) {
+          state.collapsedSections.add(sec.id);
+        } else {
+          state.collapsedSections.delete(sec.id);
+        }
+        applySectionCollapsed(sec, shouldCollapse);
+      }
+      saveCollapsedSections();
+      updateToggleAllSectionsBtn();
+    });
+
+    window.addEventListener("beforeunload", saveReadingPositionNow);
 
     els.toggleSettingsBtn.addEventListener("click", () => {
       const hidden = els.settingsPanel.classList.toggle("hidden");
@@ -1400,6 +1683,7 @@
 
   async function init() {
     document.documentElement.dataset.rtMermaidPending = "0";
+    document.documentElement.dataset.rtCatchupDone = "false";
     bindEvents();
     autoResizeComposer();
     setInterval(() => {
