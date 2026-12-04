@@ -187,3 +187,31 @@ def test_a_record_entry_of_neither_shape_warns_instead_of_becoming_a_name(
     )
     assert merged == ["T2"]
     assert any("neither a task name" in w for w in warnings)
+
+
+def branchless_pushed() -> tuple[Engine, list, object]:
+    """Builds a session with one pushed task that was never given a branch."""
+    engine, stored, clock, (a, b) = seated(2)
+    engine.start("goal")
+    engine.post(a, "plan", tasks=[{"title": "one", "owns": ["one"]}])
+    engine.post(b, "claim", task_updates=[{"id": "T1", "claim": True}])
+    engine.post(a, "waiting on the push")
+    engine.post(b, "pushed", task_updates=[{"id": "T1", "status": "pushed"}])
+    return engine, stored, clock
+
+
+def test_a_branchless_task_is_checked_by_its_recorded_commit(tmp_path: Path) -> None:
+    # A task with no branch is the one case with nothing for git to be asked about, so before the
+    # commit was recorded the hub had no choice but to trust the id. Now it checks when it can
+    # (entry 397).
+    engine, _stored, _clock = branchless_pushed()
+    record = tmp_path / "merged.json"
+    record.write_text('{"merged": [{"id": "T1", "sha": "sha-1"}]}')
+    merged, warnings = reconcile_merged(engine, fake_git({"sha-1": 0}), record)
+    assert merged == ["T1"] and warnings == []
+
+    engine, _stored, _clock = branchless_pushed()
+    record.write_text('{"merged": [{"id": "T1", "sha": "sha-gone"}]}')
+    merged, warnings = reconcile_merged(engine, fake_git({"sha-gone": 1}), record)
+    assert merged == []
+    assert len(warnings) == 1 and "sha-gone" in warnings[0]

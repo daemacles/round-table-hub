@@ -530,7 +530,7 @@ def read_record_entries(path: Path) -> tuple[list[dict], str | None]:
 
     `roundtable/reconcile.py` reads the same file and explains why both shapes have to work: a
     record written before the commit was recorded holds bare task names, and it must keep working
-    after a run that writes the new shape (transcript of 2026-12-04, entry 391).
+    after a run that writes the new shape (transcript of 2026-12-03, entry 391).
 
     Args:
         path: Where the record lives.
@@ -568,7 +568,7 @@ def write_merge_record(path: Path, landed: list[tuple[str, str | None]]) -> str 
     The record has to outlive the branch, because `--prune` deletes exactly the ref a startup git
     check would look for (transcript of 2026-12-03, entry 325), and the commit is what makes a
     pruned branch checkable: an id alone asks the hub to trust the file, a sha lets it ask git
-    (transcript of 2026-12-04, entry 391). It only ever grows: the hub applies it to `pushed`
+    (transcript of 2026-12-03, entry 391). It only ever grows: the hub applies it to `pushed`
     tasks alone, so a stale id marks nothing, and ids are never handed out twice.
 
     Written through a temporary file and a rename, so a run interrupted halfway leaves the previous

@@ -58,7 +58,7 @@ def read_merge_record(path: Path | None) -> tuple[dict[str, str | None], list[st
     """Reads the tasks fast-forward.sh has landed, and the commit it says each one landed as.
 
     Each entry is either a task name or an object with `id` and, when the writer knew it, the
-    full `sha` of the commit that was merged (transcript of 2026-12-04, entry 391). Both shapes
+    full `sha` of the commit that was merged (transcript of 2026-12-03, entry 391). Both shapes
     appear in real files: the sha arrived later, and a record written by an older run keeps the
     bare name. A missing file means none landed.
 
@@ -97,6 +97,24 @@ def read_merge_record(path: Path | None) -> tuple[dict[str, str | None], list[st
     return recorded, warnings
 
 
+def _recorded_commit_landed(run: Runner, sha: str | None) -> bool | None:
+    """Whether the commit the record names is on main.
+
+    Args:
+        run: Runs one git command and returns its exit code; see `git_runner`.
+        sha: The commit the record named, or `None` when it named only the task.
+
+    Returns:
+        `True` when the commit is on main or none was recorded, `False` when git says it is not,
+        and `None` when git cannot answer at all. The distinction matters: only `False` is
+        evidence the merge did not happen, while `None` is the old case of trusting the record.
+    """
+    if sha is None:
+        return True
+    code = run(["merge-base", "--is-ancestor", sha, MAIN])
+    return {0: True, 1: False}.get(code)
+
+
 def reconcile_merged(
     engine: Engine, run: Runner, record: Path | None = None
 ) -> tuple[list[str], list[str]]:
@@ -126,8 +144,17 @@ def reconcile_merged(
         if task.status != PUSHED:
             continue
         if not task.branch:
-            if task.id in recorded:
-                landed.append(task.id)
+            # No branch to ask git about, so the recorded commit is the only check available, and
+            # a task that has one should not be trusted further than a branch that was pruned.
+            if task.id not in recorded:
+                continue
+            if not _recorded_commit_landed(run, recorded[task.id]):
+                warnings.append(
+                    f"the merge record lists {task.id} at {recorded[task.id]}, but that "
+                    f"commit is not on {MAIN}; leaving it pushed"
+                )
+                continue
+            landed.append(task.id)
             continue
         # Exit 0: on main. Exit 1: not yet. Anything else: git cannot say, such as a pruned
         # branch, and only then does the record decide.
@@ -143,16 +170,13 @@ def reconcile_merged(
         elif task.id in recorded:
             # The branch is gone, so the recorded commit is the only thing left to check, and it
             # answers the question git can: a pruned branch that was really merged is still an
-            # ancestor of main by sha (transcript of 2026-12-04, entry 391).
-            sha = recorded[task.id]
-            if sha:
-                sha_code = run(["merge-base", "--is-ancestor", sha, MAIN])
-                if sha_code != 0:
-                    warnings.append(
-                        f"the merge record lists {task.id} at {sha}, but git cannot find "
-                        f"that commit on {MAIN}; leaving it pushed"
-                    )
-                    continue
+            # ancestor of main by sha (transcript of 2026-12-03, entry 391).
+            if _recorded_commit_landed(run, recorded[task.id]) is False:
+                warnings.append(
+                    f"the merge record lists {task.id} at {recorded[task.id]}, but git "
+                    f"cannot find that commit on {MAIN}; leaving it pushed"
+                )
+                continue
             landed.append(task.id)
         else:
             warnings.append(
