@@ -13,6 +13,7 @@ rejoin, or drops the missing ones when the grace period ends.
 import asyncio
 import fcntl
 import os
+import subprocess
 import time
 from pathlib import Path
 
@@ -26,7 +27,7 @@ from test_engine import events, seated
 from roundtable.engine import Engine, Refusal, State
 from roundtable.human_commands import handle_line
 from roundtable.limits import Limits
-from roundtable.restart_vote import merge_running
+from roundtable.restart_vote import merge_lock_path, merge_running
 
 
 def three_running() -> tuple[Engine, list, object, list[str]]:
@@ -272,3 +273,32 @@ def test_agreed_restart_runs_end_to_end_on_a_real_hub(tmp_path: Path) -> None:
         assert hub.proc.poll() is None
     finally:
         stop_hub(hub)
+
+
+def test_every_worktree_finds_the_same_lock(tmp_path: Path) -> None:
+    # fast-forward.sh locks the shared git folder, so a linked worktree must find that lock
+    # and not one of its own (transcript of 2026-12-03, entry 373).
+    repo = tmp_path / "repo"
+
+    def git(*args: str) -> None:
+        subprocess.run(["git", *args], check=True, capture_output=True)
+
+    git("init", "-q", "-b", "main", str(repo))
+    git(
+        "-C",
+        str(repo),
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.invalid",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "a",
+    )
+    git("-C", str(repo), "worktree", "add", "-q", "-b", "side", str(tmp_path / "side"))
+    main_lock = merge_lock_path(repo)
+    assert main_lock is not None
+    assert merge_lock_path(tmp_path / "side").resolve() == main_lock.resolve()
+    assert merge_lock_path(tmp_path / "nothing") is None

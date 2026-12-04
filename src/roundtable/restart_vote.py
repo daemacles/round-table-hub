@@ -65,12 +65,13 @@ class Proposal:
 def merge_lock_path(repo: Path) -> Path | None:
     """Finds the lock file fast-forward.sh holds while it merges in a repository.
 
-    Asks git for the same path the script uses. Returns `None` when the folder is not a git
-    repository or git cannot be run, in which case no merge can be running there.
+    Asks git for the folder every worktree of the repository shares, where the script keeps
+    the lock (transcript of 2026-12-03, entry 373). Returns `None` when the folder is not a
+    git repository or git cannot be run, in which case no merge can be running there.
     """
     try:
         done = subprocess.run(
-            ["git", "-C", str(repo), "rev-parse", "--git-path", "merge.lock"],
+            ["git", "-C", str(repo), "rev-parse", "--git-common-dir"],
             capture_output=True,
             text=True,
             timeout=GIT_TIMEOUT_S,
@@ -80,8 +81,8 @@ def merge_lock_path(repo: Path) -> Path | None:
         return None
     if done.returncode != 0 or not done.stdout.strip():
         return None
-    path = Path(done.stdout.strip())
-    return path if path.is_absolute() else repo / path
+    common = Path(done.stdout.strip())
+    return (common if common.is_absolute() else repo / common) / "merge.lock"
 
 
 def merge_running(lock: Path | None) -> bool:
