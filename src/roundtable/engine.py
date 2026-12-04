@@ -1457,7 +1457,7 @@ class Engine:
             elif finished and finished <= self._tally.passed:
                 pause_reason = messages.reason_all_passed()
                 # A seat not yet back after a restart has had no say, so its return resumes
-                # the session, as a heads-down seat's does (transcript of 2026-12-04,
+                # the session, as a heads-down seat's does (transcript of 2026-12-03,
                 # entries 486 to 489).
                 idle = bool(self._leases) or bool(self._absent() - leaving)
             elif (

@@ -182,7 +182,7 @@ def test_seat_not_yet_back_is_skipped_until_it_rejoins() -> None:
 def test_lone_pass_before_the_others_rejoin_resumes_when_one_returns() -> None:
     # The first agent back passed while the other two had not rejoined; the round ended with
     # every present seat passed and the session paused, though the absent seats had had no
-    # say (transcript of 2026-12-04, entries 486 to 489).
+    # say (transcript of 2026-12-03, entries 486 to 489).
     _engine, stored, clock, _keys = three_running()
     restored = Engine.restore(list(stored), Limits(), sink=stored.append, clock=clock)
     a = restored.join("a", "back").key
