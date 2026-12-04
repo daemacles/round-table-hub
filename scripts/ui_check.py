@@ -514,6 +514,117 @@ async def run_cdp_assertions(
         assert closed_drawer is True, closed_drawer
         print("PASS asks drawer, badge, /done, /reopen, and XSS check")
 
+        for idx in range(14):
+            line = "Bookmark two" if idx == 6 else f"Filler update {idx}"
+            posted_extra = (
+                await client.post(f"{base}/human/line", json={"line": line})
+            ).json()
+            assert posted_extra["ok"], posted_extra
+            if idx % 3 == 0 or idx == 13:
+                skipped = (
+                    await client.post(f"{base}/human/line", json={"line": "/skip"})
+                ).json()
+                assert skipped["ok"], skipped
+
+        await cdp.wait_until(
+            "document.documentElement.dataset.rtCatchupDone === 'true' && "
+            "document.querySelectorAll('[data-bookmark=\"true\"]').length >= 2 && "
+            "document.querySelectorAll('[data-section-toggle]').length >= 1"
+        )
+
+        collapsed_check = await cdp.eval(
+            """(() => {
+              const toggle = document.querySelector('[data-section-toggle]');
+              const secId = toggle.dataset.sectionToggle;
+              toggle.click();
+              const body = document.querySelector(`[data-section-id="${secId}"] .rt-section-body`);
+              const bookmarkCount = document.querySelectorAll('[data-bookmark="true"]').length;
+              return {
+                secId,
+                bodyDisplay: getComputedStyle(body).display,
+                bookmarkCount,
+                allBtnText: document.getElementById('toggle-all-sections-btn')?.textContent,
+              };
+            })()"""
+        )
+        assert collapsed_check["bodyDisplay"] == "none", collapsed_check
+        assert collapsed_check["bookmarkCount"] >= 2, collapsed_check
+
+        async def reload_and_wait() -> None:
+            await cdp.eval("window.__rtBeforeReload = true")
+            await cdp.call("Page.reload", {"ignoreCache": True})
+            await cdp.wait_until(
+                "!window.__rtBeforeReload && "
+                "document.documentElement.dataset.rtReady === 'true' && "
+                "document.documentElement.dataset.rtCatchupDone === 'true' && "
+                "document.querySelectorAll('[data-section-toggle]').length >= 1"
+            )
+
+        await reload_and_wait()
+        reloaded_collapsed = await cdp.eval(
+            f"""(() => {{
+              const body = document.querySelector('[data-section-id="{collapsed_check["secId"]}"] .rt-section-body');
+              return {{
+                bodyDisplay: body ? getComputedStyle(body).display : null,
+                allBtnDisp: getComputedStyle(document.getElementById('toggle-all-sections-btn')).display,
+              }};
+            }})()"""
+        )
+        assert reloaded_collapsed["bodyDisplay"] == "none", reloaded_collapsed
+        assert reloaded_collapsed["allBtnDisp"] != "none", reloaded_collapsed
+
+        await cdp.eval(
+            """(() => {
+              const btn = document.getElementById('toggle-all-sections-btn');
+              if (btn.textContent === 'Expand all') btn.click();
+              const t = document.getElementById('transcript');
+              t.scrollTop = 0;
+              t.dispatchEvent(new Event('scroll'));
+            })()"""
+        )
+        await asyncio.sleep(0.25)
+        await cdp.eval("window.dispatchEvent(new Event('beforeunload'))")
+
+        await reload_and_wait()
+        restored_top = await cdp.eval(
+            """(() => {
+              const t = document.getElementById('transcript');
+              const first = document.querySelector('[data-bookmark="true"]');
+              const cRect = t.getBoundingClientRect();
+              const fRect = first.getBoundingClientRect();
+              return {
+                scrollTop: t.scrollTop,
+                scrollHeight: t.scrollHeight,
+                clientHeight: t.clientHeight,
+                firstTopDelta: Math.abs(fRect.top - cRect.top),
+                jumpHidden: document.getElementById('jump-latest-btn').classList.contains('hidden'),
+              };
+            })()"""
+        )
+        assert restored_top["scrollHeight"] > restored_top["clientHeight"], restored_top
+        assert restored_top["firstTopDelta"] < 40, restored_top
+        assert restored_top["jumpHidden"] is False, restored_top
+
+        await cdp.eval(
+            """(() => {
+              document.getElementById('jump-latest-btn').click();
+            })()"""
+        )
+        await asyncio.sleep(0.25)
+        await reload_and_wait()
+        restored_bottom = await cdp.eval(
+            """(() => {
+              const t = document.getElementById('transcript');
+              return {
+                gap: t.scrollHeight - t.scrollTop - t.clientHeight,
+                jumpHidden: document.getElementById('jump-latest-btn').classList.contains('hidden'),
+              };
+            })()"""
+        )
+        assert restored_bottom["gap"] < 48, restored_bottom
+        assert restored_bottom["jumpHidden"] is True, restored_bottom
+        print("PASS scroll catch-up, reading-position restore, and collapsible bookmark sections")
+
         if screenshot_path is not None:
             shot = await cdp.call("Page.captureScreenshot", {"format": "png"})
             screenshot_path.parent.mkdir(parents=True, exist_ok=True)
