@@ -268,6 +268,8 @@ class Engine:
         self.restart_agreed = False
         # Reports whether fast-forward.sh is merging; the server supplies the real probe.
         self.merge_running: Callable[[], bool] = lambda: False
+        # Checks whether a pushed branch exists and leads main; the server wires git when available.
+        self.branch_check: tasks_mod.BranchCheck | None = None
         # True after a restore of a session that had started: the first agent to rejoin
         # resumes it, and seats not yet rejoined are skipped until they do (transcript of
         # 2026-12-03, entry 374).
@@ -483,7 +485,10 @@ class Engine:
         new_asks, to_close = self._check_ask_changes(asks or [], closes or [])
         try:
             new_tasks, updates = self._tasks.check(
-                seat.name, list(tasks or []), list(task_updates or [])
+                seat.name,
+                list(tasks or []),
+                list(task_updates or []),
+                branch_check=self.branch_check,
             )
         except tasks_mod.TaskError as exc:
             raise Refusal(f"{exc} Nothing was posted.") from exc

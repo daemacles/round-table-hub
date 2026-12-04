@@ -20,7 +20,7 @@ from roundtable.reconcile import git_runner, reconcile_merged
 
 
 def pushed_ledger() -> tuple[Engine, list, object]:
-    """Builds a session with T1 and T2 pushed on branches b1 and b2, and T3 needing T1."""
+    """Builds a session with T1 and T2 pushed on branches agents/b1 and agents/b2, and T3 needing T1."""
     engine, stored, clock, (a, b) = seated(2)
     engine.start("goal")
     engine.post(
@@ -31,9 +31,11 @@ def pushed_ledger() -> tuple[Engine, list, object]:
             {"title": "two", "owns": ["two"]},
             {"title": "three", "owns": ["three"], "needs": ["T1"]},
         ],
-        task_updates=[{"id": "T1", "claim": True, "branch": "b1"}],
+        task_updates=[{"id": "T1", "claim": True, "branch": "agents/b1"}],
     )
-    engine.post(b, "two", task_updates=[{"id": "T2", "claim": True, "branch": "b2"}])
+    engine.post(
+        b, "two", task_updates=[{"id": "T2", "claim": True, "branch": "agents/b2"}]
+    )
     engine.post(a, "pushed", task_updates=[{"id": "T1", "status": "pushed"}])
     engine.post(b, "pushed", task_updates=[{"id": "T2", "status": "pushed"}])
     return engine, stored, clock
@@ -46,7 +48,9 @@ def fake_git(answers: dict[str, int]) -> object:
 
 def test_only_branches_on_main_are_marked_merged() -> None:
     engine, stored, _clock = pushed_ledger()
-    merged, warnings = reconcile_merged(engine, fake_git({"b1": 0, "b2": 1}))
+    merged, warnings = reconcile_merged(
+        engine, fake_git({"agents/b1": 0, "agents/b2": 1})
+    )
     assert merged == ["T1"] and warnings == []
     states = {t.id: t.status for t in engine.tasks(include_finished=True)}
     assert states == {"T1": "merged", "T2": "pushed", "T3": "open"}
@@ -57,14 +61,16 @@ def test_only_branches_on_main_are_marked_merged() -> None:
 def test_unanswerable_branch_is_left_pushed_with_a_warning() -> None:
     engine, stored, _clock = pushed_ledger()
     before = len(stored)
-    merged, warnings = reconcile_merged(engine, fake_git({"b1": 128, "b2": 1}))
+    merged, warnings = reconcile_merged(
+        engine, fake_git({"agents/b1": 128, "agents/b2": 1})
+    )
     assert merged == [] and len(stored) == before
-    assert len(warnings) == 1 and "b1 (T1)" in warnings[0]
+    assert len(warnings) == 1 and "agents/b1 (T1)" in warnings[0]
 
 
 def test_reconciled_merge_survives_restore() -> None:
     engine, stored, clock = pushed_ledger()
-    reconcile_merged(engine, fake_git({"b1": 0, "b2": 0}))
+    reconcile_merged(engine, fake_git({"agents/b1": 0, "agents/b2": 0}))
     restored = Engine.restore(list(stored), Limits(), sink=stored.append, clock=clock)
     assert {t.id: t.status for t in restored.tasks(include_finished=True)} == {
         "T1": "merged",
@@ -119,17 +125,19 @@ def test_merge_record_covers_pruned_branches(tmp_path: Path) -> None:
     record = tmp_path / "merged.json"
     record.write_text('{"merged": ["T1", "T9"]}')
     merged, warnings = reconcile_merged(
-        engine, fake_git({"b1": 128, "b2": 128}), record
+        engine, fake_git({"agents/b1": 128, "agents/b2": 128}), record
     )
     assert merged == ["T1"]
-    assert len(warnings) == 1 and "b2 (T2)" in warnings[0]
+    assert len(warnings) == 1 and "agents/b2 (T2)" in warnings[0]
 
 
 def test_unreadable_record_falls_back_to_git(tmp_path: Path) -> None:
     engine, _stored, _clock = pushed_ledger()
     record = tmp_path / "merged.json"
     record.write_text("not json")
-    merged, warnings = reconcile_merged(engine, fake_git({"b1": 0, "b2": 1}), record)
+    merged, warnings = reconcile_merged(
+        engine, fake_git({"agents/b1": 0, "agents/b2": 1}), record
+    )
     assert merged == ["T1"]
     assert len(warnings) == 1 and "cannot read the merge record" in warnings[0]
 
@@ -140,10 +148,14 @@ def test_stale_record_loses_to_git_when_the_branch_still_exists(tmp_path: Path) 
     engine, _stored, _clock = pushed_ledger()
     record = tmp_path / "merged.json"
     record.write_text('{"merged": ["T1", "T2"]}')
-    merged, warnings = reconcile_merged(engine, fake_git({"b1": 1, "b2": 1}), record)
+    merged, warnings = reconcile_merged(
+        engine, fake_git({"agents/b1": 1, "agents/b2": 1}), record
+    )
     assert merged == []
     assert len(warnings) == 2 and all("has commits main lacks" in w for w in warnings)
-    merged, _ = reconcile_merged(engine, fake_git({"b1": 128, "b2": 0}), record)
+    merged, _ = reconcile_merged(
+        engine, fake_git({"agents/b1": 128, "agents/b2": 0}), record
+    )
     assert merged == ["T1", "T2"]
 
 
@@ -154,7 +166,7 @@ def test_the_record_shapes_both_id_only_and_id_with_commit(tmp_path: Path) -> No
     record = tmp_path / "merged.json"
     record.write_text('{"merged": ["T1", {"id": "T2", "sha": "sha-b2"}]}')
     merged, warnings = reconcile_merged(
-        engine, fake_git({"b1": 128, "b2": 128, "sha-b2": 0}), record
+        engine, fake_git({"agents/b1": 128, "agents/b2": 128, "sha-b2": 0}), record
     )
     assert merged == ["T1", "T2"] and warnings == []
 
@@ -167,7 +179,7 @@ def test_a_recorded_commit_that_is_not_on_main_marks_nothing(tmp_path: Path) -> 
     record = tmp_path / "merged.json"
     record.write_text('{"merged": [{"id": "T1", "sha": "sha-gone"}]}')
     merged, warnings = reconcile_merged(
-        engine, fake_git({"b1": 128, "b2": 1, "sha-gone": 1}), record
+        engine, fake_git({"agents/b1": 128, "agents/b2": 1, "sha-gone": 1}), record
     )
     assert merged == []
     assert len(warnings) == 1 and "sha-gone" in warnings[0]
@@ -183,7 +195,7 @@ def test_a_record_entry_of_neither_shape_warns_instead_of_becoming_a_name(
     record = tmp_path / "merged.json"
     record.write_text('{"merged": [{"task": "T1"}, "T2"]}')
     merged, warnings = reconcile_merged(
-        engine, fake_git({"b1": 128, "b2": 128}), record
+        engine, fake_git({"agents/b1": 128, "agents/b2": 128}), record
     )
     assert merged == ["T2"]
     assert any("neither a task name" in w for w in warnings)
@@ -228,7 +240,9 @@ def test_a_commit_git_cannot_answer_about_still_leaves_the_record_in_charge(
         record = tmp_path / "merged.json"
         record.write_text('{"merged": [{"id": "T1", "sha": "sha-1"}]}')
         merged, warnings = reconcile_merged(
-            engine, fake_git({"sha-1": 128, "b1": 128, "b2": 128}), record
+            engine,
+            fake_git({"sha-1": 128, "agents/b1": 128, "agents/b2": 128}),
+            record,
         )
         assert "T1" in merged, branchless
         # T2 earns its own warning for the same silence, which is the rule from entry 380; what

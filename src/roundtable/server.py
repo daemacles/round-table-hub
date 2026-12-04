@@ -36,6 +36,7 @@ from roundtable import restart_vote as rv
 from roundtable.console import Console
 from roundtable.engine import Engine, Refusal, TurnStatus
 from roundtable.human_commands import handle_line
+from roundtable.reconcile import pushed_branch_checker
 from roundtable.web import add_web_client
 
 # Longest hold of one human-client events request, in seconds. The human client is ours, so
@@ -74,8 +75,10 @@ TOOL_POST = (
     "to-do list until struck. Strike asks the human has done with closes, such as ['A3']. "
     "Split work into tasks with tasks=[{title, owns: [repository paths, folders ending in /], "
     "needs: [task names]}], and change them with task_updates=[{id, claim, release, "
-    "heads_down, status: pushed|merged|cancelled, branch, review: approve|changes, tip}]; "
-    "review another agent's pushed work with the commit name of the tip you reviewed. A claim "
+    "heads_down, add_owns: [extra paths], status: pushed|merged|cancelled, branch, "
+    "review: approve|changes, tip}]; branch names must start with agents/, status=pushed "
+    "verifies the branch exists with commits ahead of main, owns is append-only via add_owns, "
+    "and review names the commit tip you reviewed. A claim "
     "is refused while a needed task is unmerged or another active task owns an overlapping "
     "path. To restart the hub after landing work on main, post restart='propose' saying why; "
     "the other seats answer on their turns with restart='accept' or restart='object' and a "
@@ -156,7 +159,8 @@ class Hub:
         entries 382 and 384).
         """
         override = os.environ.get(rv.REPO_ENV)
-        lock = rv.merge_lock_path(Path(override) if override else Path.cwd())
+        repo = Path(override) if override else Path.cwd()
+        lock = rv.merge_lock_path(repo)
         if override and lock is None:
             why = (
                 f"{rv.REPO_ENV} is set to {override}, which is not a git repository, so the "
@@ -169,8 +173,11 @@ class Hub:
                 raise Refusal(f"{why} Nothing was posted.")
 
             self.engine.merge_running = refuse
+            self.engine.branch_check = lambda _branch: why
             return
         self.engine.merge_running = lambda: rv.merge_running(lock)
+        if lock is not None:
+            self.engine.branch_check = pushed_branch_checker(repo)
 
     # ----- Change notification ---------------------------------------------------------------
 
