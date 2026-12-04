@@ -1,0 +1,365 @@
+"""Tests for `scripts/task_order.py`, the merge-order and path-ownership rules of `fast-forward.sh`.
+
+The script is a standalone program, not an installed module, so it is imported by path. Ordering is
+a pure function over `(rows, ledger)`; only the ownership check needs a real repository, so most of
+this file never runs git.
+"""
+
+import importlib.util
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _load_module():
+    """Imports `scripts/task_order.py` by path and returns the module."""
+    spec = importlib.util.spec_from_file_location(
+        "task_order", _ROOT / "scripts" / "task_order.py"
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["task_order"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+task_order = _load_module()
+
+
+def git(repo: Path, *args: str) -> str:
+    """Runs git in `repo` with a fixed identity and returns its stdout."""
+    out = subprocess.run(
+        ["git", "-c", "user.name=test", "-c", "user.email=test@example", *args],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return out.stdout
+
+
+def ledger(*tasks: dict) -> dict[str, dict]:
+    """Builds a ledger from task dicts, keyed by id, as `load_tasks` would return it."""
+    return {str(t["id"]): t for t in tasks}
+
+
+def decisions(
+    rows: list[str],
+    tasks: dict[str, dict] | None,
+    check_owns: bool = False,
+    repo: Path = Path("."),
+) -> list[tuple[str, str | None]]:
+    """Runs `order` over branch names dated by their position and returns its decisions."""
+    dated = [(b, str(1_700_000_000 + i)) for i, b in enumerate(rows)]
+    return task_order.order(dated, tasks, check_owns, "main", repo)
+
+
+def commit_on(repo: Path, branch: str, path: str, content: str) -> None:
+    """Commits `content` at `path` on `branch`, creating the branch off main if it is new."""
+    if branch in git(repo, "branch", "--list", branch):
+        git(repo, "checkout", "-q", branch)
+    else:
+        git(repo, "checkout", "-q", "-b", branch)
+    target = repo / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content)
+    git(repo, "add", "--", path)
+    git(repo, "commit", "-q", "-m", f"work on {branch}")
+
+
+# ----- Ordering ----------------------------------------------------------------------------------
+
+
+def test_no_ledger_keeps_commit_date_order() -> None:
+    assert decisions(["agents/a", "agents/b"], None) == [
+        ("agents/a", None),
+        ("agents/b", None),
+    ]
+
+
+def test_child_merges_after_the_task_it_needs() -> None:
+    # The child is the older commit, so only the ledger can put the parent first.
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/parent", "status": "pushed", "needs": []},
+        {"id": "T2", "branch": "agents/child", "status": "pushed", "needs": ["T1"]},
+    )
+    assert [b for b, _ in decisions(["agents/child", "agents/parent"], tasks)] == [
+        "agents/parent",
+        "agents/child",
+    ]
+
+
+def test_need_already_on_main_does_not_hold_the_child() -> None:
+    # T1 is merged, so its branch is not in this run and must not block T2.
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/gone", "status": "merged", "needs": []},
+        {"id": "T2", "branch": "agents/child", "status": "pushed", "needs": ["T1"]},
+    )
+    assert decisions(["agents/child"], tasks) == [("agents/child", None)]
+
+
+def test_unfinished_and_cancelled_tasks_are_held_with_a_reason() -> None:
+    tasks = ledger(
+        {
+            "id": "T1",
+            "branch": "agents/half_done",
+            "status": "claimed",
+            "needs": [],
+        },
+        {"id": "T2", "branch": "agents/dead", "status": "cancelled", "needs": []},
+    )
+    held = dict(decisions(["agents/half_done", "agents/dead"], tasks))
+    assert "claimed" in held["agents/half_done"]
+    assert "cancelled" in held["agents/dead"]
+
+
+def test_already_merged_task_is_not_merged_a_second_time() -> None:
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/late", "status": "merged", "needs": []}
+    )
+    held = dict(decisions(["agents/late"], tasks))
+    assert "already merged" in held["agents/late"]
+
+
+def test_unrecognized_status_holds_the_branch() -> None:
+    # The hub writes these statuses. If it renames one, the safe failure is a held branch the
+    # operator sees, not work landing on main before it is ready.
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/new", "status": "in_review", "needs": []}
+    )
+    held = dict(decisions(["agents/new"], tasks))
+    assert "unknown status" in held["agents/new"]
+
+
+def test_child_waits_when_its_dependency_is_not_landing() -> None:
+    # T2 is pushed, but T1 is still claimed, so T2 would land on top of work that is not there.
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/base", "status": "claimed", "needs": []},
+        {"id": "T2", "branch": "agents/child", "status": "pushed", "needs": ["T1"]},
+    )
+    held = dict(decisions(["agents/base", "agents/child"], tasks))
+    assert "needs T1" in held["agents/child"]
+
+
+def test_a_hold_propagates_to_the_tasks_that_need_it() -> None:
+    # T3 needs T2, which needs the still-claimed T1, so all three must wait for T1.
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/base", "status": "claimed", "needs": []},
+        {"id": "T2", "branch": "agents/mid", "status": "pushed", "needs": ["T1"]},
+        {"id": "T3", "branch": "agents/leaf", "status": "pushed", "needs": ["T2"]},
+    )
+    held = dict(decisions(["agents/base", "agents/mid", "agents/leaf"], tasks))
+    assert "needs T1" in held["agents/mid"]
+    assert "needs T2" in held["agents/leaf"]
+
+
+def test_merged_dependency_does_not_hold_the_child() -> None:
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/gone", "status": "merged", "needs": []},
+        {"id": "T2", "branch": "agents/child", "status": "pushed", "needs": ["T1"]},
+    )
+    assert decisions(["agents/child"], tasks) == [("agents/child", None)]
+
+
+def test_unknown_need_does_not_block_or_crash() -> None:
+    # Agents write the ledger, so a typo in `needs` must not freeze every merge behind it.
+    tasks = ledger(
+        {"id": "T2", "branch": "agents/child", "status": "pushed", "needs": ["T99"]}
+    )
+    assert decisions(["agents/child"], tasks) == [("agents/child", None)]
+
+
+def test_cycle_degrades_to_commit_date_order(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/a", "status": "pushed", "needs": ["T2"]},
+        {"id": "T2", "branch": "agents/b", "status": "pushed", "needs": ["T1"]},
+    )
+    rows = decisions(["agents/a", "agents/b"], tasks)
+    assert rows == [("agents/a", None), ("agents/b", None)]
+    assert "cycle" in capsys.readouterr().out
+
+
+def test_a_parent_already_on_main_does_not_hold_the_child(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The ledger is written after the fact, so T1 can still say pushed after its branch landed.
+    commit_on(repo, "agents/base", "src/base.py", "landed\n")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "--no-ff", "-m", "land T1", "agents/base")
+    commit_on(repo, "agents/child", "src/child.py", "built on it\n")
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/base", "status": "pushed", "needs": []},
+        {"id": "T2", "branch": "agents/child", "status": "pushed", "needs": ["T1"]},
+    )
+    assert decisions(["agents/child"], tasks, repo=repo) == [("agents/child", None)]
+    assert "already on main" in capsys.readouterr().out
+
+
+def test_an_abandoned_dependency_says_so(repo: Path) -> None:
+    # A cancelled parent never lands, so the child is held indefinitely and the reason has to show
+    # why, or the operator hunts for a stuck build instead of a task that was dropped.
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/dead", "status": "cancelled", "needs": []},
+        {"id": "T2", "branch": "agents/child", "status": "pushed", "needs": ["T1"]},
+    )
+    held = dict(decisions(["agents/child"], tasks, repo=repo))
+    assert "T1 (cancelled)" in held["agents/child"]
+
+
+def test_a_vanished_parent_ref_is_reported_as_unknown(repo: Path) -> None:
+    # git answers "not an ancestor" and "no such ref" differently; the second is not a fact about main.
+    assert task_order.is_on_main("agents/nothing-here", "main", repo) is None
+    assert task_order.is_on_main("main", "main", repo) is True
+
+
+def test_two_tasks_on_one_branch_are_judged_together(repo: Path) -> None:
+    # The engine does not make branch names unique, so one branch can carry two tasks. Its owns is
+    # the union, and either task being unfinished holds the whole branch.
+    commit_on(repo, "agents/pair", "src/a.py", "T1 work\n")
+    commit_on(repo, "agents/pair", "src/b.py", "T2 work\n")
+    pair = ledger(
+        {
+            "id": "T1",
+            "branch": "agents/pair",
+            "status": "pushed",
+            "needs": [],
+            "owns": ["src/a.py"],
+        },
+        {
+            "id": "T2",
+            "branch": "agents/pair",
+            "status": "pushed",
+            "needs": [],
+            "owns": ["src/b.py"],
+        },
+    )
+    assert decisions(["agents/pair"], pair, check_owns=True, repo=repo) == [
+        ("agents/pair", None)
+    ]
+
+    half = ledger(
+        {
+            "id": "T1",
+            "branch": "agents/pair",
+            "status": "pushed",
+            "needs": [],
+            "owns": ["src/a.py"],
+        },
+        {
+            "id": "T2",
+            "branch": "agents/pair",
+            "status": "claimed",
+            "needs": [],
+            "owns": ["src/b.py"],
+        },
+    )
+    held = dict(decisions(["agents/pair"], half, check_owns=True, repo=repo))
+    assert "T2 is claimed" in held["agents/pair"]
+
+    narrow = ledger(
+        {
+            "id": "T1",
+            "branch": "agents/pair",
+            "status": "pushed",
+            "needs": [],
+            "owns": ["src/a.py"],
+        }
+    )
+    held = dict(decisions(["agents/pair"], narrow, check_owns=True, repo=repo))
+    assert "src/b.py" in held["agents/pair"]
+
+
+# ----- Ownership -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("changed", "owns", "covered"),
+    [
+        ("src/a.py", ["src/a.py"], True),
+        ("src/a.py", ["src/b.py"], False),
+        ("src/pkg/a.py", ["src/pkg/"], True),
+        # A directory entry is a prefix of a path, not of a name that merely starts with it.
+        ("src/pkg_extra/a.py", ["src/pkg/"], False),
+        ("src/a.py", ["src/"], True),
+    ],
+)
+def test_is_covered_matches_files_and_directory_prefixes(
+    changed: str, owns: list[str], covered: bool
+) -> None:
+    assert task_order.is_covered(changed, owns) is covered
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    """A repository on `main` with one commit, for tests that need a real diff."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    (root / "README.md").write_text("base\n")
+    git(root, "add", "README.md")
+    git(root, "commit", "-q", "-m", "base")
+    return root
+
+
+def test_check_owns_holds_a_branch_that_strayed(repo: Path) -> None:
+    commit_on(repo, "agents/stray", "unclaimed.py", "surprise\n")
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/stray", "status": "pushed", "owns": ["claimed/"]}
+    )
+    held = dict(decisions(["agents/stray"], tasks, check_owns=True, repo=repo))
+    assert "unclaimed.py" in held["agents/stray"]
+
+
+def test_check_owns_allows_work_inside_declared_paths(repo: Path) -> None:
+    commit_on(repo, "agents/tidy", "claimed/work.py", "as declared\n")
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/tidy", "status": "pushed", "owns": ["claimed/"]}
+    )
+    assert decisions(["agents/tidy"], tasks, check_owns=True, repo=repo) == [
+        ("agents/tidy", None)
+    ]
+
+
+def test_ownership_is_only_checked_when_asked(repo: Path) -> None:
+    commit_on(repo, "agents/stray", "unclaimed.py", "surprise\n")
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/stray", "status": "pushed", "owns": ["claimed/"]}
+    )
+    assert decisions(["agents/stray"], tasks, check_owns=False, repo=repo) == [
+        ("agents/stray", None)
+    ]
+
+
+def test_unreadable_diff_is_reported_but_does_not_hold(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A branch whose base ref is missing is merged anyway, but the operator is told the check ran.
+    commit_on(repo, "agents/any", "src/a.py", "work\n")
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/any", "status": "pushed", "owns": ["other/"]}
+    )
+    assert task_order.order(
+        [("agents/any", "1")], tasks, True, "no-such-ref", repo
+    ) == [("agents/any", None)]
+    assert "treating its paths as in scope" in capsys.readouterr().out
+
+
+# ----- Ledger reading ----------------------------------------------------------------------------
+
+
+def test_missing_or_broken_ledger_falls_back_without_failing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert task_order.load_tasks(tmp_path / "nope.json") is None
+    broken = tmp_path / "tasks.json"
+    broken.write_text('{"tasks": [trunca')
+    assert task_order.load_tasks(broken) is None
+    broken.write_text('{"tasks": []}')
+    assert task_order.load_tasks(broken) is None
+    assert capsys.readouterr().out.count("commit-date order") == 3
