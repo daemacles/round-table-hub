@@ -14,7 +14,14 @@ from pathlib import Path
 
 import anyio
 import pytest
-from conftest import Agent, HubProcess, _answers_as_ours, _own_session, start_hub, stop_hub
+from conftest import (
+    Agent,
+    HubProcess,
+    _answers_as_ours,
+    _own_session,
+    start_hub,
+    stop_hub,
+)
 
 pytestmark = pytest.mark.anyio
 
