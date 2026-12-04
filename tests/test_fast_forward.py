@@ -629,7 +629,11 @@ def test_a_wide_markdown_line_undoes_the_merge(repo: Path) -> None:
     out = run(repo)
     assert out.returncode == 1, out.stdout + out.stderr
     assert "docs/note.md:1" in out.stdout + out.stderr
-    assert "md-wrap: allow" in out.stdout + out.stderr
+    # The gate's own hint, pinned to the line that carries it: the checker's report also names
+    # `md-wrap: allow`, so a phrase found anywhere in the output proves nothing. The hint is
+    # printed by the shell, where an unquoted backtick runs a command instead (meta-log row 24).
+    assert "written with `md-wrap: allow`" in out.stderr, out.stderr
+    assert "command not found" not in out.stderr, out.stderr
     # Like the test gate, the run reports a finding and leaves the undo to the operator; what it
     # must not do is tell the hub the task landed (transcript of 2026-12-03, entry 379).
     assert "git reset --hard" in out.stdout + out.stderr

@@ -308,7 +308,7 @@ main() {
         echo "Checking markdown line width on what this run merged..."
         if ! "${py[@]}" scripts/check_md_wrap.py --diff "$start"; then
             echo "Rewrap each line named above to the limit, or mark one that is correct as" \
-                "written with `md-wrap: allow`. To undo every merge: git reset --hard $start" >&2
+                "written with \`md-wrap: allow\`. To undo every merge: git reset --hard $start" >&2
             echo "No merge record was written, so nothing needs undoing there." >&2
             return 1
         fi
