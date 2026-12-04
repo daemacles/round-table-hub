@@ -134,6 +134,54 @@ def outside_scope(branch: str, owns: list[str], main_ref: str, repo: Path) -> li
     return [f for f in out.split("\n") if f and not is_covered(f, owns)]
 
 
+def _group_by_branch(by_id: dict[str, dict]) -> dict[str, list[dict]]:
+    """Groups ledger tasks by the branch they were pushed to, keeping every task on a shared branch.
+
+    The engine does not require branch names to be unique, so one branch can carry two tasks. Judging
+    such a branch by one of them would be wrong twice over: the other task's paths would read as
+    strays, and its unfinished status would be invisible.
+
+    Args:
+        by_id: The whole ledger, keyed by task id.
+
+    Returns:
+        Branch to its tasks, in ledger order. Tasks with no branch yet are left out.
+    """
+    grouped: dict[str, list[dict]] = {}
+    for task in by_id.values():
+        branch = task.get("branch")
+        if branch:
+            grouped.setdefault(str(branch), []).append(task)
+    return grouped
+
+
+def _status_hold(task: dict) -> str | None:
+    """Returns why this task blocks its branch from landing, or `None` when it does not.
+
+    Args:
+        task: One ledger entry.
+    """
+    status = str(task.get("status", "open"))
+    tid = str(task.get("id"))
+    if status in READY_STATUSES:
+        return None
+    if status in MERGED_STATUSES:
+        return f"{tid} is already merged"
+    if status in BUSY_STATUSES:
+        return f"{tid} is {status}; not landing it"
+    return f"{tid} has unknown status {status!r}"
+
+
+def _ids(tasks: list[dict]) -> str:
+    """Returns the task ids as a phrase, so a reason names every task it covers."""
+    return " and ".join(str(task.get("id")) for task in tasks)
+
+
+def _needs_all(tasks: list[dict]) -> list[str]:
+    """Returns every task id that any of these tasks needs."""
+    return [need for task in tasks for need in _needs(task)]
+
+
 def order(
     rows: list[tuple[str, str]],
     by_id: dict[str, dict] | None,
@@ -154,27 +202,22 @@ def order(
         `(branch, None)` for each branch to merge, in merge order, and `(branch, reason)` for each
         to leave alone. Branches under `agents/wip/` are already excluded by the caller.
     """
-    by_branch = (
-        {t.get("branch"): t for t in by_id.values() if t.get("branch")} if by_id else {}
-    )
+    by_branch = _group_by_branch(by_id) if by_id else {}
 
     decisions: list[tuple[str, str | None]] = []
     eligible: list[str] = []
     for branch, _date in rows:
-        task = by_branch.get(branch)
-        if task is None:
+        tasks = by_branch.get(branch)
+        if not tasks:
             eligible.append(branch)
             continue
-        status = str(task.get("status", "open"))
-        tid = str(task.get("id"))
-        if status in MERGED_STATUSES:
-            decisions.append((branch, f"{tid} is already merged"))
-        elif status in BUSY_STATUSES:
-            decisions.append((branch, f"{tid} is {status}; not landing it"))
-        elif status not in READY_STATUSES:
-            decisions.append((branch, f"{tid} has unknown status {status!r}"))
-        elif check_owns and task.get("owns"):
-            offenders = outside_scope(branch, list(task["owns"]), main_ref, repo)
+        holds = [hold for hold in (_status_hold(t) for t in tasks) if hold]
+        if holds:
+            decisions.append((branch, "; ".join(holds)))
+        elif check_owns:
+            owns = [path for task in tasks for path in task.get("owns") or []]
+            ids = " and ".join(str(task.get("id")) for task in tasks)
+            offenders = outside_scope(branch, owns, main_ref, repo) if owns else []
             if offenders:
                 shown = ", ".join(offenders[:5]) + (
                     ", ..." if len(offenders) > 5 else ""
@@ -182,7 +225,7 @@ def order(
                 decisions.append(
                     (
                         branch,
-                        f"{tid} changed {len(offenders)} file(s) outside its owns: {shown}",
+                        f"{ids} changed {len(offenders)} file(s) outside their owns: {shown}",
                     )
                 )
             else:
@@ -239,7 +282,7 @@ def is_on_main(branch: str, main_ref: str, repo: Path) -> bool | None:
 
 def _unsatisfied(
     eligible: list[str],
-    by_branch: dict[str, dict],
+    by_branch: dict[str, list[dict]],
     by_id: dict[str, dict] | None,
     landing: set[str],
     main_ref: str,
@@ -267,12 +310,11 @@ def _unsatisfied(
     held: list[tuple[str, str]] = []
     already_landed: set[str] = set()
     for branch in eligible:
-        task = by_branch.get(branch)
-        if task is None:
+        tasks = by_branch.get(branch)
+        if not tasks:
             continue
-        tid = str(task.get("id"))
         waiting_on = []
-        for parent in _needs(task):
+        for parent in _needs_all(tasks):
             if parent not in (by_id or {}):
                 continue
             entry = by_id[parent]
@@ -292,14 +334,16 @@ def _unsatisfied(
             held.append(
                 (
                     branch,
-                    f"{tid} needs {', '.join(waiting_on)}, which is not landing this run",
+                    f"{_ids(tasks)} needs {', '.join(waiting_on)}, not landing this run",
                 )
             )
     return held
 
 
 def topo(
-    branches: list[str], by_branch: dict[str, dict], by_id: dict[str, dict] | None
+    branches: list[str],
+    by_branch: dict[str, list[dict]],
+    by_id: dict[str, dict] | None,
 ) -> list[tuple[str, str | None]]:
     """Sorts branches so every task lands after the tasks it needs.
 
@@ -320,7 +364,7 @@ def topo(
     waits = {
         b: [
             by_id[parent]["branch"]
-            for parent in _needs(by_branch[b])
+            for parent in _needs_all(by_branch[b])
             if parent in (by_id or {})
             and (by_id or {})[parent].get("branch") in position
         ]

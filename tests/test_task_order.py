@@ -59,8 +59,11 @@ def decisions(
 
 
 def commit_on(repo: Path, branch: str, path: str, content: str) -> None:
-    """Creates `branch` off main and commits `content` at `path` on it."""
-    git(repo, "checkout", "-q", "-b", branch)
+    """Commits `content` at `path` on `branch`, creating the branch off main if it is new."""
+    if branch in git(repo, "branch", "--list", branch):
+        git(repo, "checkout", "-q", branch)
+    else:
+        git(repo, "checkout", "-q", "-b", branch)
     target = repo / path
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content)
@@ -213,6 +216,63 @@ def test_a_vanished_parent_ref_is_reported_as_unknown(repo: Path) -> None:
     # git answers "not an ancestor" and "no such ref" differently; the second is not a fact about main.
     assert task_order.is_on_main("agents/nothing-here", "main", repo) is None
     assert task_order.is_on_main("main", "main", repo) is True
+
+
+def test_two_tasks_on_one_branch_are_judged_together(repo: Path) -> None:
+    # The engine does not make branch names unique, so one branch can carry two tasks. Its owns is
+    # the union, and either task being unfinished holds the whole branch.
+    commit_on(repo, "agents/pair", "src/a.py", "T1 work\n")
+    commit_on(repo, "agents/pair", "src/b.py", "T2 work\n")
+    pair = ledger(
+        {
+            "id": "T1",
+            "branch": "agents/pair",
+            "status": "pushed",
+            "needs": [],
+            "owns": ["src/a.py"],
+        },
+        {
+            "id": "T2",
+            "branch": "agents/pair",
+            "status": "pushed",
+            "needs": [],
+            "owns": ["src/b.py"],
+        },
+    )
+    assert decisions(["agents/pair"], pair, check_owns=True, repo=repo) == [
+        ("agents/pair", None)
+    ]
+
+    half = ledger(
+        {
+            "id": "T1",
+            "branch": "agents/pair",
+            "status": "pushed",
+            "needs": [],
+            "owns": ["src/a.py"],
+        },
+        {
+            "id": "T2",
+            "branch": "agents/pair",
+            "status": "claimed",
+            "needs": [],
+            "owns": ["src/b.py"],
+        },
+    )
+    held = dict(decisions(["agents/pair"], half, check_owns=True, repo=repo))
+    assert "T2 is claimed" in held["agents/pair"]
+
+    narrow = ledger(
+        {
+            "id": "T1",
+            "branch": "agents/pair",
+            "status": "pushed",
+            "needs": [],
+            "owns": ["src/a.py"],
+        }
+    )
+    held = dict(decisions(["agents/pair"], narrow, check_owns=True, repo=repo))
+    assert "src/b.py" in held["agents/pair"]
 
 
 # ----- Ownership -------------------------------------------------------------------------------
