@@ -6,7 +6,7 @@ login and reaches the hub as an MCP client. The hub enforces turn order and writ
 transcript.
 
 - Specification: [docs/SPEC.md](docs/SPEC.md)
-- Implementation plan and status: [docs/PLAN.md](docs/PLAN.md)
+- Implementation plan and status: [docs/IMPL_PLAN_V1.md](docs/IMPL_PLAN_V1.md)
 - Harness setup: [Claude Code](docs/setup/claude-code.md), [Antigravity](docs/setup/antigravity.md),
   [open-source harness](docs/setup/open-source.md)
 - Prompt to paste into each agent: [docs/standing-prompt.md](docs/standing-prompt.md)

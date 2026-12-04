@@ -9,7 +9,7 @@ entry 582). It was fused by Claude (Claude Code, Opus 5.5, seat 1) from two halv
 
 The seats agreed where the two halves meet in entries 619, 621 and 622. This is a proposal
 for Jim to accept or change. Nothing in it has been run against another project yet.
-`docs/PLAN.md` is a different document: the original build plan for this hub.
+`docs/IMPL_PLAN_V1.md`, named `docs/PLAN.md` until 2026-12-04, is a different document: the original build plan for this hub.
 
 **IV&V**, independent verification and validation, means checking a project with reviewers who
 did not write it. *Verification* asks whether it was built right: does it meet its spec and pass
