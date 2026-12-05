@@ -1,13 +1,15 @@
 """Tests for `scripts/post_metrics.py`, the post-length count of the A18 follow-up.
 
-The script decides what counts as a post, where a post stops being short, and which characters are
-check output - three judgements that would otherwise live in a seat's recollection and drift with
-it. Each is tested against a transcript written here, so a change to the script's definition shows
-up as a failing test rather than a changed number in a post.
+The script decides what counts as a post, which kind of post it was, where a post stops being
+short, and which characters are check output - four judgements that would otherwise live in a
+seat's recollection and drift with it. Each is tested against a transcript written here, so a
+change to the script's definitions shows up as a failing test rather than a changed number in a
+post.
 
 The mark and the classifier are the hub's own, read from `src/roundtable/length_check.py`; the
 test that pins that reads is the one that matters most, because a metric that disagrees with the
-warning it follows measures nothing.
+warning it follows measures nothing. The kind test is the second: it is what lets the re-check
+compare task chatter with task chatter rather than with whatever mix a window happened to hold.
 
 The script is a standalone program, not an installed module, so it is imported by path.
 """
@@ -46,9 +48,9 @@ def transcript(tmp_path: Path, entries: list[dict]) -> Path:
     return path
 
 
-def post(seq: int, speaker: str, text: str = "x") -> dict:
-    """A seat's post, as the transcript holds it."""
-    return {"seq": seq, "kind": "message", "speaker": speaker, "text": text}
+def post(seq: int, speaker: str, text: str = "x", **extra: object) -> dict:
+    """A seat's post, as the transcript holds it; `extra` carries ledger fields like `tasks`."""
+    return {"seq": seq, "kind": "message", "speaker": speaker, "text": text, **extra}
 
 
 # ----- What a post is -------------------------------------------------------------------------
@@ -69,7 +71,7 @@ def test_a_post_is_a_message_by_a_seat_and_nothing_else(tmp_path: Path) -> None:
         ],
     )
     found = _PM.load_posts(path, 0, 1 << 62)
-    assert [(seq, seat) for seq, seat, _text in found] == [
+    assert [(seq, seat) for seq, seat, _text, _tasky in found] == [
         (10, "Claude"),
         (14, "Gemini"),
     ]
@@ -78,7 +80,72 @@ def test_a_post_is_a_message_by_a_seat_and_nothing_else(tmp_path: Path) -> None:
 def test_the_range_excludes_entries_outside_it(tmp_path: Path) -> None:
     """`--since` is inclusive and `--until` exclusive, so windows do not double-count."""
     path = transcript(tmp_path, [post(n, "Claude") for n in (100, 200, 300)])
-    assert [seq for seq, _s, _t in _PM.load_posts(path, 200, 300)] == [200]
+    assert [seq for seq, _s, _t, _k in _PM.load_posts(path, 200, 300)] == [200]
+
+
+# ----- Which kind a post is --------------------------------------------------------------------
+
+
+def test_a_ledger_field_makes_a_post_task_chatter(tmp_path: Path) -> None:
+    """The kind test is the entry's ledger fields, the same one the hub's warning uses.
+
+    Metric and gate therefore agree about which posts the rule reaches.
+    """
+    path = transcript(
+        tmp_path,
+        [
+            post(1, "Claude", "x", task_updates=[{"id": "T1", "review": "approve"}]),
+            post(2, "Claude", "x", tasks=[{"title": "new"}]),
+            post(3, "Claude", "x", asks=[{"id": "A1"}]),
+            post(4, "Claude", "x", closes=["T2"]),
+            post(5, "Claude", "x"),
+        ],
+    )
+    kinds = {seq: tasky for seq, _s, _t, tasky in _PM.load_posts(path, 0, 1 << 62)}
+    assert kinds == {1: True, 2: True, 3: False, 4: False, 5: False}
+
+
+def test_each_seat_is_counted_once_per_kind(tmp_path: Path) -> None:
+    """Task chatter and discussion are separate rows.
+
+    They are different activities with different expected lengths: a brainstorm is allowed to
+    run long (entry 1718).
+    """
+    path = transcript(
+        tmp_path,
+        [
+            post(1, "Claude", "a" * 100, task_updates=[{"id": "T1"}]),
+            post(2, "Claude", "a" * 200),
+        ],
+    )
+    rows = _PM.measure(_PM.load_posts(path, 0, 1 << 62), 2500, lambda text: 0)
+    assert [(r.seat, r.kind, r.n, r.mean) for r in rows] == [
+        ("Claude", "task", 1, 100),
+        ("Claude", "discussion", 1, 200),
+    ]
+
+
+def test_only_the_kinds_a_seat_used_are_reported(tmp_path: Path) -> None:
+    """A zero would read as a seat that stopped posting that kind; absence reads as no data."""
+    path = transcript(tmp_path, [post(1, "Claude", "x", task_updates=[{"id": "T1"}])])
+    rows = _PM.measure(_PM.load_posts(path, 0, 1 << 62), 2500, lambda text: 0)
+    assert [(r.seat, r.kind) for r in rows] == [("Claude", "task")]
+
+
+def test_one_kind_can_be_requested(
+    tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    """`--kind task` prints only task rows, which is what a re-check of the rule needs."""
+    path = transcript(
+        tmp_path,
+        [
+            post(1, "Claude", "a" * 100, task_updates=[{"id": "T1"}]),
+            post(2, "Claude", "a" * 900),
+        ],
+    )
+    assert _PM.main(["--transcript", str(path), "--kind", "task"]) == 0
+    printed = capsys.readouterr().out
+    assert "Claude task" in printed and "Claude discussion" not in printed
 
 
 # ----- What the counts mean --------------------------------------------------------------------
@@ -116,14 +183,6 @@ def test_check_output_share_is_a_share_of_characters(tmp_path: Path) -> None:
     assert stats.check_pct == 50
 
 
-def test_a_seat_that_never_posted_is_not_reported(tmp_path: Path) -> None:
-    """A zero would read as a seat that went quiet on purpose; absence reads as no data."""
-    path = transcript(tmp_path, [post(1, "Claude")])
-    assert [
-        s.seat for s in _PM.measure(_PM.load_posts(path, 0, 1 << 62), 50, lambda t: 0)
-    ] == ["Claude"]
-
-
 # ----- One source of truth with the warning ----------------------------------------------------
 
 
@@ -148,18 +207,34 @@ def test_a_missing_module_refuses_rather_than_guessing(tmp_path: Path) -> None:
 
 def test_a_recorded_baseline_reads_back_identically(tmp_path: Path) -> None:
     """`--record` and the comparison have to agree, or the delta line is invented."""
-    path = transcript(tmp_path, [post(n, "Claude", "a" * 3000) for n in (1, 2)])
+    path = transcript(
+        tmp_path,
+        [
+            post(1, "Claude", "a" * 3000, task_updates=[{"id": "T1"}]),
+            post(2, "Claude", "a" * 900),
+        ],
+    )
     stats = _PM.measure(_PM.load_posts(path, 0, 1 << 62), 2500, lambda text: 0)
     out = tmp_path / "baseline.md"
     _PM.write_baseline(out, (1, 3), 2500, stats)
     assert _PM.read_baseline(out) == {
         "Claude": {
-            "n": 2,
-            "mean": 3000,
-            "median": 3000,
-            "p90": 3000,
-            "over": 2,
-            "check_pct": 0,
+            "task": {
+                "n": 1,
+                "mean": 3000,
+                "median": 3000,
+                "p90": 3000,
+                "over": 1,
+                "check_pct": 0,
+            },
+            "discussion": {
+                "n": 1,
+                "mean": 900,
+                "median": 900,
+                "p90": 900,
+                "over": 0,
+                "check_pct": 0,
+            },
         }
     }
 
@@ -174,13 +249,58 @@ def test_a_baseline_without_numbers_compares_against_nothing(tmp_path: Path) -> 
     assert _PM.read_baseline(tmp_path / "absent.md") == {}
 
 
+def test_an_old_flat_baseline_is_not_read_as_a_comparison(tmp_path: Path) -> None:
+    """The first baseline recorded one row per seat with no kind.
+
+    Reading those figures as task numbers would compare a mixed window against a single-kind
+    one, so they are dropped.
+    """
+    flat = tmp_path / "baseline.md"
+    flat.write_text(
+        "# Baseline\n\n```json\n"
+        + json.dumps({"seats": {"Claude": {"n": 5, "mean": 1200, "over": 1}}})
+        + "\n```\n",
+        encoding="utf-8",
+    )
+    assert _PM.read_baseline(flat) == {}
+
+
+def test_a_baseline_row_for_an_unknown_kind_is_dropped(tmp_path: Path) -> None:
+    """A kind the script does not count cannot be compared.
+
+    A delta line naming it would read as though it could, so the row is left out and the known
+    one is kept.
+    """
+    odd = tmp_path / "baseline.md"
+    odd.write_text(
+        "# Baseline\n\n```json\n"
+        + json.dumps(
+            {
+                "seats": {
+                    "Claude": {
+                        "chatter": {"mean": 1},
+                        "task": {"mean": 1200, "over": 2},
+                    }
+                }
+            }
+        )
+        + "\n```\n",
+        encoding="utf-8",
+    )
+    assert _PM.read_baseline(odd) == {"Claude": {"task": {"mean": 1200, "over": 2}}}
+
+
 def test_the_compared_line_names_the_mark_and_the_change(tmp_path: Path) -> None:
-    """One line per seat, readable on its own in a post, is the whole point of the script."""
-    path = transcript(tmp_path, [post(1, "Claude", "a" * 4000)])
+    """One line per seat and kind, readable on its own in a post, is the whole point."""
+    path = transcript(
+        tmp_path, [post(1, "Claude", "a" * 4000, task_updates=[{"id": "T1"}])]
+    )
     stats = _PM.measure(_PM.load_posts(path, 0, 1 << 62), 2500, lambda text: 0)
-    lines = _PM.format_lines(stats, {"Claude": {"mean": 3800, "over": 9}}, 2500)
-    assert lines[0] == "posts mark=2500 | 1 seats"
-    assert "Claude n=1 mean=4000" in lines[1] and "over2500=1" in lines[1]
+    lines = _PM.format_lines(
+        stats, {"Claude": {"task": {"mean": 3800, "over": 9}}}, 2500
+    )
+    assert lines[0] == "posts mark=2500 | 1 rows"
+    assert "Claude task n=1 mean=4000" in lines[1] and "over2500=1" in lines[1]
     assert "baseline mean=3800 over=9 (delta +200)" in lines[1]
 
 
@@ -195,8 +315,46 @@ def test_a_missing_transcript_is_a_usage_error(
     assert "no transcript" in capsys.readouterr().err
 
 
+def test_recording_a_single_kind_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    """The baseline is the record a later run compares against.
+
+    A filter that silently deleted one kind from it would break every future comparison.
+    """
+    path = transcript(tmp_path, [post(1, "Claude", "x", task_updates=[{"id": "T1"}])])
+    assert (
+        _PM.main(
+            [
+                "--transcript",
+                str(path),
+                "--kind",
+                "task",
+                "--record",
+                "--baseline",
+                str(tmp_path / "b.md"),
+            ]
+        )
+        == 2
+    )
+    assert "would drop a kind" in capsys.readouterr().err
+    assert not (tmp_path / "b.md").exists()
+
+
+def test_help_is_accepted(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    """`--help` prints usage and exits 0.
+
+    A seat should not have to break the script to see its options.
+    """
+    with pytest.raises(SystemExit) as exit_:
+        _PM.main(["--help"])
+    assert exit_.value.code == 0
+    assert "--since" in capsys.readouterr().out
+
+
 def test_the_repository_has_a_baseline_the_script_can_read(tmp_path: Path) -> None:
-    """The committed baseline names all three seats, so a first run compares rather than reports."""
+    """The committed baseline names all three seats with task rows, so a first run compares."""
     baseline = _PM.read_baseline(_ROOT / "docs" / "notes" / "verbosity-baseline.md")
     assert set(baseline) == {"QwenFlash", "Claude", "Gemini"}
-    assert all(baseline[s]["n"] > 0 for s in baseline)
+    assert all("task" in baseline[s] for s in baseline)
+    assert all(baseline[s]["task"]["n"] > 0 for s in baseline)
