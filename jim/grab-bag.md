@@ -32,3 +32,12 @@ holds back every agent branch that touches `jim/`, so no merge lands on top of
 his live edits. Four tests in `tests/test_jim_folder.py` pin those guards.
 Agents append here directly in Jim's working tree, as Jim asked in entry 960,
 because a branch that touches `jim/` is held back by design.
+
+### Rename fast-forward.sh to land.sh (Open item 5)
+
+Owner: Gemini. Kept, on main since `e43dc9f` (task T61). Renamed
+`fast-forward.sh` to `land.sh` and `tests/test_fast_forward.py` to
+`tests/test_land.py`, updating live code, tests, scripts, and guides to match
+what the script actually does (taking a `jim/` snapshot if dirty, merging
+approved `agents/*` branches, checking markdown width, and running pytest).
+Historical entries in the retrospective and meta-log were left as recorded.
