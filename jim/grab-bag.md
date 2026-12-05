@@ -6,7 +6,8 @@ A list of ideas for round-table-hub.
 
 I'll put ideas here as they come to me.
 
-1. better deterministic filters for frequent console output - adapter pattern
+1. better deterministic filters for frequent console output - data transfer
+   object, facade pattern, pipes & filters
    over test / mutation / git output
 1. Statecharts for roundtable-hub control flow
 1. NVIM mcp for editing
