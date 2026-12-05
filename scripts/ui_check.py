@@ -1389,7 +1389,7 @@ async def run_cdp_assertions(
         assert target_info and target_info["collapsed"], target_info
         tseq = target_info["seq"]
         ref_line = (
-            f"See #{tseq} and issue#{tseq} and `#1` and "
+            f"See #{tseq} and issue#{tseq} and `#{tseq}` and "
             f"http://127.0.0.1:8765/ui/#{tseq} and #99999"
         )
         ref_posted = (await client.post(f"{base}/human/line", json={"line": ref_line})).json()
@@ -1401,6 +1401,17 @@ async def run_cdp_assertions(
         )
         anchor_check = await cdp.eval(
             f"""(() => {{
+              const tr = document.getElementById('transcript');
+              const jumpBtn = document.getElementById('jump-latest-btn');
+              if (jumpBtn && !jumpBtn.classList.contains('hidden')) {{
+                jumpBtn.click();
+              }} else {{
+                tr.scrollTop = tr.scrollHeight;
+                tr.dispatchEvent(new Event('scroll'));
+              }}
+              const jumpBtnHiddenBeforeClick = Boolean(
+                jumpBtn && jumpBtn.classList.contains('hidden')
+              );
               const links = document.querySelectorAll('#transcript a[data-seq-link="{tseq}"]');
               const bad = document.querySelector('#transcript a[data-seq-link="99999"]');
               const target = document.getElementById('{tseq}');
@@ -1410,8 +1421,9 @@ async def run_cdp_assertions(
                 '[data-section-id="{target_info["sectionId"]}"] .rt-section-body'
               );
               const tRect = target.getBoundingClientRect();
-              const cRect = document.getElementById('transcript').getBoundingClientRect();
+              const cRect = tr.getBoundingClientRect();
               return {{
+                jumpBtnHiddenBeforeClick,
                 linkCount: links.length,
                 hasBadLink: Boolean(bad),
                 targetId: target ? target.id : null,
@@ -1422,6 +1434,7 @@ async def run_cdp_assertions(
               }};
             }})()"""
         )
+        assert anchor_check["jumpBtnHiddenBeforeClick"] is True, anchor_check
         assert anchor_check["linkCount"] == 1, anchor_check
         assert anchor_check["hasBadLink"] is False, anchor_check
         assert anchor_check["targetId"] == str(tseq), anchor_check
@@ -1429,6 +1442,30 @@ async def run_cdp_assertions(
         assert anchor_check["hashAfterClick"] == f"#{tseq}", anchor_check
         assert anchor_check["expandedAfterClick"] is True, anchor_check
         assert anchor_check["inView"] is True, anchor_check
+
+        # Jumping upward leaves the reader away from the bottom, so a newly appended entry
+        # must not yank the scroll position back to the end (QwenFlash, #945).
+        after_line = f"after jump stays put {tseq}"
+        after_posted = (await client.post(f"{base}/human/line", json={"line": after_line})).json()
+        assert after_posted["ok"], after_posted
+        await client.post(f"{base}/human/line", json={"line": "/skip"})
+        await cdp.wait_until(
+            f"document.getElementById('transcript').textContent.includes({after_line!r})"
+        )
+        hold_check = await cdp.eval(
+            f"""(() => {{
+              const target = document.getElementById('{tseq}');
+              const tRect = target.getBoundingClientRect();
+              const cRect = document.getElementById('transcript').getBoundingClientRect();
+              const jumpBtn = document.getElementById('jump-latest-btn');
+              return {{
+                inView: tRect.top >= cRect.top - 2 && tRect.top < cRect.bottom,
+                jumpBtnVisible: Boolean(jumpBtn && !jumpBtn.classList.contains('hidden')),
+              }};
+            }})()"""
+        )
+        assert hold_check["inView"] is True, hold_check
+        assert hold_check["jumpBtnVisible"] is True, hold_check
 
         # Loading /ui/#seq directly must jump to that entry on initial catch-up, overriding
         # any cached bottom reading position.
