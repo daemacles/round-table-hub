@@ -189,6 +189,25 @@
         </div>
       </section>
 
+      <!-- Alerts -->
+      <section id="sidebar-section-alerts" aria-labelledby="alerts-heading" class="border-t border-slate-800 pt-3.5 space-y-2.5">
+        <button type="button" data-sidebar-toggle="alerts" aria-expanded="true" aria-controls="sidebar-body-alerts" class="w-full flex items-center gap-1.5 text-left cursor-pointer group">
+          <span data-sidebar-chevron="alerts" aria-hidden="true" class="text-slate-500 group-hover:text-slate-300 text-[11px] font-mono">▾</span>
+          <h2 id="alerts-heading" class="text-xs font-semibold uppercase tracking-wider text-slate-400 group-hover:text-slate-200">Alerts</h2>
+        </button>
+        <div id="sidebar-body-alerts" data-sidebar-body="alerts" class="space-y-2">
+          <label class="flex items-start gap-2 text-xs text-slate-300 cursor-pointer select-none">
+            <input id="alerts-chime" type="checkbox" class="mt-0.5 rounded border-slate-600 bg-slate-950 text-indigo-500">
+            <span>Chime when the session pauses or a new ask opens</span>
+          </label>
+          <label class="flex items-start gap-2 text-xs text-slate-300 cursor-pointer select-none">
+            <input id="alerts-notify" type="checkbox" class="mt-0.5 rounded border-slate-600 bg-slate-950 text-indigo-500">
+            <span>Desktop notification for the same two events</span>
+          </label>
+          <p id="alerts-notify-note" class="text-[11px] text-slate-500"></p>
+        </div>
+      </section>
+
       <!-- Limits / Settings -->
       <section id="sidebar-section-limits" aria-labelledby="limits-heading" class="border-t border-slate-800 pt-3.5 space-y-2.5">
         <button type="button" data-sidebar-toggle="limits" aria-expanded="true" aria-controls="sidebar-body-limits" class="w-full flex items-center gap-1.5 text-left cursor-pointer group">

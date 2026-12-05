@@ -4,7 +4,8 @@ Starts a temporary `roundtable-hub` process on an ephemeral port, opens `/ui/` i
 Chrome over the Chrome DevTools Protocol, waits deterministically for hydration and lazy
 Mermaid rendering to finish, verifies Markdown, KaTeX, Mermaid node labels, XSS sanitization,
 lazy Mermaid loading, the roster badge for every seat state and the order those badges win
-in, and 1-20 line composer resizing, and optionally saves a PNG screenshot.
+in, the chime and desktop notification for a pause and a new ask, and 1-20 line composer
+resizing, and optionally saves a PNG screenshot.
 
 Run via:
     uv run --with websockets python scripts/ui_check.py [--screenshot PATH]
@@ -33,6 +34,56 @@ VENDOR_ASSETS = (
     "/ui/static/vendor/katex/katex.min.js",
     "/ui/static/vendor/katex/katex.min.css",
     "/ui/static/vendor/mermaid.min.js",
+)
+
+# Headless Chrome has no audio to hear and no notification permission to grant, so the alert
+# scenario counts oscillator nodes and Notification constructions instead. `requestPermission`
+# moves `permission` to granted the way a browser does, because the page re-reads it rather
+# than trusting the click. A page reload clears these stubs along with every other value.
+ALERT_STUB_JS = """(() => {
+  window.__audioNodes = 0;
+  window.__desktopNotes = [];
+  window.__notifAsked = false;
+  class FakeAudioContext {
+    constructor() { this.state = 'running'; this.destination = {}; }
+    get currentTime() { return 0; }
+    resume() { return Promise.resolve(); }
+    createOscillator() {
+      window.__audioNodes += 1;
+      return {
+        type: 'sine',
+        frequency: {},
+        connect() { return this; },
+        start() {},
+        stop() {},
+      };
+    }
+    createGain() {
+      return {
+        gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} },
+        connect() { return this; },
+      };
+    }
+  }
+  window.AudioContext = FakeAudioContext;
+  window.webkitAudioContext = FakeAudioContext;
+  class FakeNotification {
+    constructor(title, options) {
+      window.__desktopNotes.push({ title, body: (options || {}).body });
+    }
+    static requestPermission() {
+      window.__notifAsked = true;
+      this.permission = 'granted';
+      return Promise.resolve('granted');
+    }
+  }
+  FakeNotification.permission = 'default';
+  window.Notification = FakeNotification;
+})()"""
+
+ALERT_COUNT_JS = (
+    "({nodes: window.__audioNodes, notes: window.__desktopNotes.length,"
+    " last: window.__desktopNotes[window.__desktopNotes.length - 1]})"
 )
 
 TEST_PAYLOAD = """### Rendered Heading
@@ -150,6 +201,74 @@ class CdpClient:
         raise TimeoutError(f"timed out waiting for: {expression}")
 
 
+async def pause_session_and_wait(client: httpx.AsyncClient, base: str, cdp: CdpClient) -> None:
+    """Pause the temporary hub and wait for the page to show it, forcing a turn boundary.
+
+    A pause asked for while a seat holds the token takes effect only at the next boundary,
+    so a human skip follows it; with no holder the pause is already in effect and a skip
+    would be refused.
+
+    Args:
+        client: HTTP client pointed at the temporary hub.
+        base: Base HTTP URL of the temporary hub, without a trailing slash.
+        cdp: Chrome DevTools Protocol client for the page under test.
+
+    Raises:
+        AssertionError: The hub refused the pause or the forced boundary.
+        TimeoutError: The page did not show the paused state.
+    """
+    paused = (await client.post(f"{base}/human/line", json={"line": "/pause"})).json()
+    assert paused["ok"], paused
+    if (await client.get(f"{base}/status")).json().get("pause_pending"):
+        forced = (await client.post(f"{base}/human/line", json={"line": "/skip"})).json()
+        assert forced["ok"], forced
+    await cdp.wait_until("document.getElementById('state-badge')?.textContent === 'paused'")
+
+
+async def resume_session_and_wait(client: httpx.AsyncClient, base: str, cdp: CdpClient) -> None:
+    """Resume the paused temporary hub with a human line and wait for the page to show it.
+
+    Args:
+        client: HTTP client pointed at the temporary hub.
+        base: Base HTTP URL of the temporary hub, without a trailing slash.
+        cdp: Chrome DevTools Protocol client for the page under test.
+
+    Raises:
+        AssertionError: The hub refused the line.
+        TimeoutError: The page did not show the running state.
+    """
+    resumed = (
+        await client.post(
+            f"{base}/human/line", json={"line": "resume after the alert test"}
+        )
+    ).json()
+    assert resumed["ok"], resumed
+    await cdp.wait_until("document.getElementById('state-badge')?.textContent === 'running'")
+
+
+async def reload_page_and_wait(cdp: CdpClient) -> None:
+    """Reload the page and wait for the app that boots afterwards, not the one left behind.
+
+    For a moment after `Page.reload` the previous document is still in place, so the markers
+    the boot sets read as ready and a wait on them alone can pass against a page that has not
+    reloaded yet. A value set on the outgoing `window` goes away with it, which marks the swap.
+
+    Args:
+        cdp: Chrome DevTools Protocol client for the page under test.
+
+    Raises:
+        TimeoutError: The page did not reload and hydrate within 30 seconds.
+    """
+    await cdp.eval("window.__uiCheckBeforeReload = true")
+    await cdp.call("Page.reload", {"ignoreCache": True})
+    await cdp.wait_until("window.__uiCheckBeforeReload === undefined", timeout_s=30.0)
+    await cdp.wait_until(
+        "document.documentElement?.dataset?.rtReady === 'true' && "
+        "document.getElementById('conn-label')?.textContent === 'connected'",
+        timeout_s=30.0,
+    )
+
+
 def wait_for_http(url: str, timeout_s: float = 10.0) -> None:
     """Wait until an HTTP endpoint responds with status 200.
 
@@ -255,6 +374,7 @@ async def run_cdp_assertions(
             "asks",
             "roster",
             "controls",
+            "alerts",
             "limits",
         ], controls_check
         assert controls_check["hasControls"] is True, controls_check
@@ -1080,6 +1200,154 @@ async def run_cdp_assertions(
             is None
         )
         print("PASS offline outbox queue, multi-tab sync, 4xx refusal, reload FIFO flush, session isolation, and XSS check")
+
+        # The chime and desktop notification fire on the edge into `paused` and when an ask
+        # opens, and each is switchable on its own. The state changes themselves are the
+        # hub's own, driven over HTTP; only the browser's audio and permission APIs are
+        # replaced, by the counters in ALERT_STUB_JS.
+        defaults = await cdp.eval(
+            """(() => ({
+              chime: document.getElementById('alerts-chime').checked,
+              notify: document.getElementById('alerts-notify').checked,
+              note: document.getElementById('alerts-notify-note').textContent,
+              stored: localStorage.getItem('rt:alerts'),
+            }))()"""
+        )
+        assert defaults["chime"] is True, defaults
+        assert defaults["notify"] is False, defaults
+        assert defaults["stored"] is None, defaults
+        assert defaults["note"], defaults
+
+        await cdp.eval(ALERT_STUB_JS)
+        await pause_session_and_wait(client, base, cdp)
+        first_pause = await cdp.eval(ALERT_COUNT_JS)
+        assert first_pause["nodes"] > 0, first_pause
+        assert first_pause["notes"] == 0, first_pause
+
+        await cdp.eval("document.getElementById('alerts-notify').click()")
+        await cdp.wait_until(
+            "window.__notifAsked === true && "
+            "document.getElementById('alerts-notify').checked === true"
+        )
+        stored_notify = await cdp.eval("localStorage.getItem('rt:alerts')")
+        assert json.loads(stored_notify) == {"chime": True, "notify": True}, stored_notify
+
+        # A remembered toggle has to survive a reload, which clears the stubs along with
+        # every other page value, so they go back in before the alerts are checked again.
+        await reload_page_and_wait(cdp)
+        restored = await cdp.eval(
+            """(() => ({
+              chime: document.getElementById('alerts-chime').checked,
+              notify: document.getElementById('alerts-notify').checked,
+            }))()"""
+        )
+        assert restored == {"chime": True, "notify": True}, restored
+        await cdp.eval(ALERT_STUB_JS)
+        # The reloaded page read the real permission, which headless Chrome denies, so the
+        # toggle is cycled to ask again, this time of the stub that grants it.
+        await cdp.eval(
+            """(() => {
+              document.getElementById('alerts-notify').click();
+              document.getElementById('alerts-notify').click();
+            })()"""
+        )
+        await cdp.wait_until(
+            "window.__notifAsked === true && "
+            "document.getElementById('alerts-notify').checked === true"
+        )
+        after_reload = await cdp.eval(ALERT_COUNT_JS)
+        assert after_reload["nodes"] == 0, after_reload
+        assert after_reload["notes"] == 0, after_reload
+
+        await resume_session_and_wait(client, base, cdp)
+        await pause_session_and_wait(client, base, cdp)
+        second_pause = await cdp.eval(ALERT_COUNT_JS)
+        assert second_pause["nodes"] > after_reload["nodes"], (after_reload, second_pause)
+        assert second_pause["notes"] == 1, second_pause
+
+        await resume_session_and_wait(client, base, cdp)
+        await cdp.eval("document.getElementById('alerts-chime').click()")
+
+        # A human line cannot open an ask and the test agents from the asks scenario have
+        # left, so this one arrives in a rewritten status, the way the roster fixture does.
+        # The behaviour under test is the page noticing an id it had not seen open.
+        await cdp.eval(
+            """(() => {
+              const real = window.fetch.bind(window);
+              window.__extraAsk = {
+                id: 'A7',
+                status: 'open',
+                text: 'alert when an ask opens',
+                by: 'jim',
+                seq: 1,
+              };
+              window.__realFetch = real;
+              window.fetch = async (input, init) => {
+                const res = await real(input, init);
+                if (!window.__extraAsk) return res;
+                const url = typeof input === 'string' ? input : (input && input.url) || '';
+                if (!/\\/(status|human\\/events)($|\\?)/.test(url)) return res;
+                const body = await res.json();
+                const status = body.asks ? body : body.status;
+                if (status && Array.isArray(status.asks)) status.asks.push(window.__extraAsk);
+                return new Response(JSON.stringify(body), {
+                  status: res.status,
+                  headers: { 'content-type': 'application/json' },
+                });
+              };
+            })()"""
+        )
+        asks_before = await cdp.eval(
+            "document.querySelectorAll('#asks-open-list [data-ask-id]').length"
+        )
+        for note in ("ask alert nudge 1", "ask alert nudge 2"):
+            nudged = (await client.post(f"{base}/human/line", json={"line": note})).json()
+            assert nudged["ok"], nudged
+            await asyncio.sleep(1.0)
+        await cdp.wait_until(
+            "document.querySelector('#asks-open-list [data-ask-id=\"A7\"]') !== null",
+            timeout_s=60.0,
+        )
+        new_ask = await cdp.eval(ALERT_COUNT_JS)
+        assert new_ask["nodes"] == second_pause["nodes"], new_ask
+        assert new_ask["notes"] == 2, new_ask
+        assert new_ask["last"]["title"].startswith("New ask "), new_ask
+        assert "alert when an ask opens" in new_ask["last"]["body"], new_ask
+
+        # Drop the fabricated ask and the fetch shim, then leave the page and the stored
+        # preference as a fresh load would find them, with no browser API stubbed.
+        await cdp.eval(
+            """(() => {
+              window.__extraAsk = null;
+              window.fetch = window.__realFetch;
+              delete window.__extraAsk;
+              delete window.__realFetch;
+            })()"""
+        )
+        for note in ("ask alert cleared 1", "ask alert cleared 2"):
+            cleared = (await client.post(f"{base}/human/line", json={"line": note})).json()
+            assert cleared["ok"], cleared
+            await asyncio.sleep(1.0)
+        await cdp.wait_until(
+            "document.querySelectorAll('#asks-open-list [data-ask-id]').length === "
+            f"{asks_before}",
+            timeout_s=60.0,
+        )
+        await cdp.eval(
+            """(() => {
+              document.getElementById('alerts-chime').click();
+              document.getElementById('alerts-notify').click();
+              delete window.AudioContext;
+              delete window.webkitAudioContext;
+              delete window.Notification;
+            })()"""
+        )
+        stored_reset = await cdp.eval("localStorage.getItem('rt:alerts')")
+        assert json.loads(stored_reset) == {"chime": True, "notify": False}, stored_reset
+        print(
+            "PASS alert chime and desktop notification on pause and on a new ask, "
+            f"with both switches: {first_pause} -> {second_pause} -> {new_ask}"
+        )
 
         if screenshot_path is not None:
             shot = await cdp.call("Page.captureScreenshot", {"format": "png"})

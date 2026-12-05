@@ -39,6 +39,13 @@ validation stays in human_commands.py.
 - Settings panel (collapsible side panel): each limit with its value, default
   and help; edit sends /set; also /pause, /resume, /skip, /end buttons with a
   confirm on /end.
+- Alerts section: a WebAudio chime, and an optional desktop notification, for
+  the two events the table waits on while nobody is looking — the session
+  entering `paused`, and an ask opening. The chime is on by default;
+  notifications stay off until the browser grants permission, which is asked
+  for inside the toggle's own click because a browser ignores the request
+  otherwise. Both choices persist in localStorage under `rt:alerts`, global
+  across sessions like the sidebar preferences.
 - Roster list with each seat and whether it is the holder. Each seat's badge is
   the first state the hub knows it is in: `vacant` (no key since a restart),
   `your turn`, `leaving`, `heads down` while a heartbeat lease is live,
