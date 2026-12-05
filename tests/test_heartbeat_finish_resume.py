@@ -81,7 +81,7 @@ def test_a_seat_that_does_not_own_a_pushed_task_is_refused_the_lease() -> None:
 
     # `heartbeat` is callable without the token, which is what lets a seat that is not the
     # holder ask for a spell - so the ownership rule is the only thing that can refuse it.
-    with pytest.raises(Refusal, match="have not claimed T1"):
+    with pytest.raises(Refusal, match="T1 is claimed by a, not you"):
         engine.heartbeat(b, "T1")
 
 
@@ -98,7 +98,7 @@ def test_a_finished_task_gives_no_lease_even_to_its_owner() -> None:
     engine.post(a, "landed", task_updates=[{"id": "T1", "status": "merged"}])
     engine.post(b, "", kind="pass")
 
-    with pytest.raises(Refusal, match="have not claimed T1"):
+    with pytest.raises(Refusal, match="T1 is merged"):
         engine.heartbeat(a, "T1")
 
 
@@ -165,7 +165,7 @@ def test_a_cancelled_task_gives_no_lease_even_to_its_owner() -> None:
     engine.post(b, "", kind="pass")
     engine.post(a, "dropped", task_updates=[{"id": "T1", "status": "cancelled"}])
 
-    with pytest.raises(Refusal, match="have not claimed T1"):
+    with pytest.raises(Refusal, match="T1 is cancelled"):
         engine.heartbeat(a, "T1")
 
 
@@ -180,7 +180,7 @@ def test_a_post_that_finishes_its_task_cannot_also_take_a_spell_on_it() -> None:
     engine.post(a, "x", tasks=[{"title": "x", "owns": ["x"], "claim": True}])
     engine.post(b, "", kind="pass")
 
-    with pytest.raises(Refusal, match="have not claimed T1"):
+    with pytest.raises(Refusal, match="This post sets T1 finished"):
         engine.post(
             a,
             "landed and resting",
@@ -192,3 +192,32 @@ def test_a_post_that_finishes_its_task_cannot_also_take_a_spell_on_it() -> None:
 
     assert engine.heads_down_until("a") is None
     assert engine.tasks()[0].status == "claimed"
+
+
+def test_a_refusal_names_the_case_and_advises_only_where_it_fits() -> None:
+    """Each refusal says which case it is; only the open one says *claim it first*.
+
+    The one string this replaces told the owner of a pushed task it had not claimed the task
+    it owns, and told a seat whose task merged to claim it again - advice that sends a fresh
+    session off to change the ledger for nothing (`#1332`, `#1337`).
+    """
+    engine, _stored, _clock, (a, b) = started(2)
+    engine.post(a, "x", tasks=[{"title": "x", "owns": ["x"]}])
+
+    # Open: claiming is the step that unlocks the spell, so the advice belongs here.
+    with pytest.raises(Refusal, match="T1 is not claimed yet") as open_case:
+        engine.heartbeat(b, "T1")
+    assert "task_updates=" in str(open_case.value)
+
+    engine.post(b, "", kind="pass")
+    engine.post(a, "mine", task_updates=[{"id": "T1", "claim": True}])
+    engine.post(b, "y")
+
+    # Someone else's: names who holds it, and does not tell the asker to claim anything.
+    with pytest.raises(Refusal, match="T1 is claimed by a, not you") as other_case:
+        engine.heartbeat(b, "T1")
+    assert "task_updates=" not in str(other_case.value)
+
+    # A name that matches no task says so, rather than reaching for claim advice.
+    with pytest.raises(Refusal, match="There is no T77 in the ledger"):
+        engine.heartbeat(a, "T77")

@@ -492,11 +492,52 @@ def refuse_all_heads_down() -> str:
     )
 
 
-def refuse_not_claimed(raw_id: str) -> str:
-    """Returns the refusal for heads-down work on a task the agent has not claimed."""
+def refuse_lease_no_task(raw_id: str) -> str:
+    """Returns the refusal when a heads-down request names nothing in the ledger."""
     return (
-        f"You have not claimed {raw_id}, or it is no longer claimed. Claim it in a post with "
-        "task_updates=[{'id': ..., 'claim': true}] first."
+        f"There is no {raw_id or 'task'} in the ledger, so there is nothing to go heads down "
+        "on. Name a task that exists, or open one in a post with tasks=[...]."
+    )
+
+
+def refuse_lease_open(task_id: str) -> str:
+    """Returns the refusal when the task is open: claiming it is the step that unlocks this."""
+    return (
+        f"{task_id} is not claimed yet. Claim it in a post with task_updates=[{{'id': "
+        f"'{task_id}', 'claim': true}}], then ask for the spell."
+    )
+
+
+def refuse_lease_not_yours(task_id: str, holder: str) -> str:
+    """Returns the refusal when another seat holds the task.
+
+    A spell takes a seat out of the rotation, so letting anyone start one on someone else's
+    task would quiet the wrong seat.
+    """
+    return (
+        f"{task_id} is claimed by {holder}, not you. A heads-down spell takes the seat doing "
+        f"the work out of the turn order, so only {holder} can ask for one on {task_id}."
+    )
+
+
+def refuse_lease_finished(task_id: str, status: str) -> str:
+    """Returns the refusal for a task whose work is over.
+
+    Deliberately does not tell the seat to claim the task: the work is finished, and advice
+    to re-claim it sends a seat off to change the ledger for nothing.
+    """
+    return (
+        f"{task_id} is {status}, so a heads-down spell has nothing left to protect. Move on "
+        "to your next task."
+    )
+
+
+def refuse_lease_closing(task_id: str) -> str:
+    """Returns the refusal when the same post finishes the task it asks to be leased."""
+    return (
+        f"This post sets {task_id} finished, so it cannot also take a heads-down spell on it: "
+        "the sweep that clears spells on finished work runs just after the ledger change is "
+        "written, and would leave the spell standing on work that is over."
     )
 
 

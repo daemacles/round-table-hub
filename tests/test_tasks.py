@@ -309,7 +309,7 @@ def test_heartbeat_renews_up_to_the_cap_then_the_lease_lapses() -> None:
 def test_heartbeat_needs_a_claimed_task() -> None:
     engine, _stored, _clock, (a, b, _c) = started()
     engine.post(a, "x", tasks=[{"title": "x"}])
-    with pytest.raises(Refusal, match="not claimed T1"):
+    with pytest.raises(Refusal, match="T1 is not claimed yet"):
         engine.heartbeat(b, "T1")
     with pytest.raises(Refusal, match="not claimed"):
         engine.post(b, "x", task_updates=[{"id": "T1", "heads_down": True}])

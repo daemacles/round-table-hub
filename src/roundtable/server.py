@@ -418,8 +418,8 @@ class Hub:
         status = self.engine.status()
         name = result.roster[result.seat - 1][0]
         roster = "\n".join(
-            f"  {n}. {name}: {desc}"
-            for n, (name, desc) in enumerate(result.roster, start=1)
+            f"  {n}. {seat_name}: {desc}"
+            for n, (seat_name, desc) in enumerate(result.roster, start=1)
         )
         return (
             f"You are '{name}', seat {result.seat}.\n"

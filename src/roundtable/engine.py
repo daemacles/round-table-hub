@@ -1111,6 +1111,34 @@ class Engine:
         lease = self._leases.get(name)
         return (lease.task, lease.until) if lease else None
 
+    def _lease_refusal(self, name: str, task_id: str, task: tasks_mod.Task | None) -> str:
+        """Returns why this seat may not take a heads-down spell on a task, or empty text.
+
+        Both doors ask the same question - `heartbeat` on its own, and the `heads_down` a post
+        carries - so both answer with the same words. Each case says what it is rather than
+        offering advice that fits only one of them: telling the owner of a pushed task it has
+        not claimed it, or telling a seat whose task merged to claim it again, sends the seat
+        to change the ledger for nothing.
+
+        Args:
+            name: The seat asking for the spell.
+            task_id: The normalized task id, or empty when the caller named nothing.
+            task: That task's ledger entry, or `None` when the id names nothing.
+
+        Returns:
+            The refusal text, or empty text when the spell is allowed: the seat holds the
+            task and it is `claimed` or `pushed`.
+        """
+        if task is None:
+            return messages.refuse_lease_no_task(task_id)
+        if task.claimed_by is None:
+            return messages.refuse_lease_open(task_id)
+        if task.claimed_by != name:
+            return messages.refuse_lease_not_yours(task_id, task.claimed_by)
+        if task.status not in tasks_mod.ACTIVE:
+            return messages.refuse_lease_finished(task_id, task.status)
+        return ""
+
     def heartbeat(self, key: str, raw_task: str, finished: bool = False) -> str:
         """Starts, renews or ends an agent's heads-down spell on a task it owns.
 
@@ -1137,20 +1165,20 @@ class Engine:
             everyone was heads down, resumes it.
 
         Raises:
-            Refusal: The key is unknown, the session has ended, the agent does not own the
-                task, the task is finished, or the lease has reached its renewal cap.
+            Refusal: The key is unknown, the session has ended, the task gives no grounds
+                for a spell (`_lease_refusal` names which), or the lease has reached its
+                renewal cap.
         """
         seat = self._seat_by_key(key)
         if self._state is State.ENDED:
             raise Refusal(messages.refuse_ended())
         task_id = tasks_mod.normalize_id(raw_task)
         task = self._tasks.get(task_id) if task_id else None
-        if (
-            task is None
-            or task.claimed_by != seat.name
-            or task.status not in tasks_mod.ACTIVE
-        ):
-            raise Refusal(messages.refuse_not_claimed(raw_task))
+        refusal = self._lease_refusal(seat.name, task_id, task)
+        if refusal:
+            raise Refusal(refusal)
+        # A refusal names every way a task can fail to qualify, so reaching here means the
+        # task exists and this seat holds it.
         lease = self._leases.get(seat.name)
         if finished:
             if lease is None:
@@ -1246,8 +1274,10 @@ class Engine:
                 and task.claimed_by == name
                 and task.status in tasks_mod.ACTIVE
             )
-            if task_id in closing or not (holds or task_id in claiming):
-                raise Refusal(messages.refuse_not_claimed(str(raw.get("id"))))
+            if task_id in closing:
+                raise Refusal(messages.refuse_lease_closing(task_id))
+            if not (holds or task_id in claiming):
+                raise Refusal(self._lease_refusal(name, task_id, task))
             wanted.append(task_id)
         wanted += [s["id"] for s in opened if s.get("heads_down")]
         return wanted[-1:]
