@@ -720,9 +720,12 @@ def entries_header(entries: list[Entry], label: str = "New entries", follows: st
             plans from, so a cut read loses them as easily as it loses an entry.
 
     Returns:
-        One line with no trailing newline, as `New entries: 3 (#1208-#1212); asks and tasks
-        below`. One entry gives no range, and no entries still gives a count, because zero
-        is the answer the reader needs rather than a line that could be skipped.
+        One line with no trailing newline, as `New entries: 3 (#1208-#1210); asks and tasks
+        below`. The span names the first and last entry, and the entries between them are
+        always in the delivery too - `engine.py` hands a seat a slice of the transcript
+        rather than a filtered list - so the count and the span agree. One entry gives no
+        range, and no entries still gives a count, because zero is the answer the reader
+        needs rather than a line that could be skipped.
     """
     if not entries:
         head = f"{label}: 0"

@@ -46,8 +46,8 @@ def task(**overrides: Any) -> dict[str, Any]:
 
 def test_delivery_header_names_the_count_and_the_range_it_covers() -> None:
     """A delivery says how many entries follow and which numbers, so a cut read shows it."""
-    page = [entry(seq=1208), entry(seq=1209), entry(seq=1212)]
-    assert messages.entries_header(page) == "New entries: 3 (#1208-#1212)"
+    page = [entry(seq=1208), entry(seq=1209), entry(seq=1210)]
+    assert messages.entries_header(page) == "New entries: 3 (#1208-#1210)"
 
 
 def test_delivery_header_names_the_blocks_that_follow_the_entries() -> None:
@@ -60,7 +60,7 @@ def test_delivery_header_names_the_blocks_that_follow_the_entries() -> None:
     assert (
         messages.entries_header(page, follows="asks and tasks")
         == "New entries: 2 (#1208-#1209); asks and tasks below"
-    )
+    )  # the order is the reading order: asks prints first
     assert (
         messages.entries_header(page, follows="tasks") == "New entries: 2 (#1208-#1209); tasks below"
     )

@@ -266,6 +266,34 @@ async def test_a_turn_delivery_leads_with_the_entries_it_holds(hub: HubProcess) 
         assert page_lines[0].startswith(f"Entries: {len(page_entries)} (#"), page
 
 
+async def test_a_turn_carrying_both_blocks_names_them_in_reading_order(hub: HubProcess) -> None:
+    """Asks before tasks in the header, because asks before tasks is where they are printed.
+
+    A header that promised the two blocks in the wrong order would be the same kind of
+    small untruth as one that promised a block which is not there.
+    """
+    async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
+        await a.join()
+        await b.join()
+        hub.human("/start lead")
+        await a.wait_until("your_turn")
+
+        ok, reply = await a.call(
+            "post",
+            key=a.key,
+            text="one ask and one task",
+            asks=["pick a colour"],
+            tasks=[{"title": "later work", "owns": ["src/x.py"]}],
+        )
+        assert ok, reply
+        text = await b.wait_until("your_turn")
+        assert text.index("Open asks for the human") < text.index(
+            "Tasks not yet merged:"
+        ), text
+        header = next(line for line in text.splitlines() if line.startswith("New entries: "))
+        assert header.endswith("; asks and tasks below"), text
+
+
 async def test_a_turn_that_carries_the_ledger_says_so_before_the_entries(hub: HubProcess) -> None:
     """The unmerged tasks come after the entries, so the first line names them.
 
