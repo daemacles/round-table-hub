@@ -221,3 +221,19 @@ def test_a_refusal_names_the_case_and_advises_only_where_it_fits() -> None:
     # A name that matches no task says so, rather than reaching for claim advice.
     with pytest.raises(Refusal, match="There is no T77 in the ledger"):
         engine.heartbeat(a, "T77")
+
+    # And it quotes back what was typed, so `heartbeat(task="soon")` is not reported as a
+    # missing task number.
+    with pytest.raises(Refusal, match="There is no soon in the ledger"):
+        engine.heartbeat(a, "soon")
+
+    # Opened, never claimed, then cancelled: finished work, not work waiting to be claimed.
+    # The case order this pins - finished before no-claimant - was `@Claude`'s find at
+    # `a9b362e`, where it answered with the claim advice.
+    engine.post(a, "z", tasks=[{"title": "z", "owns": ["z"]}])
+    engine.post(b, "", kind="pass")
+    engine.post(a, "drop it", task_updates=[{"id": "T2", "status": "cancelled"}])
+
+    with pytest.raises(Refusal, match="T2 is cancelled") as dead_case:
+        engine.heartbeat(a, "T2")
+    assert "task_updates=" not in str(dead_case.value)

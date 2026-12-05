@@ -1111,7 +1111,9 @@ class Engine:
         lease = self._leases.get(name)
         return (lease.task, lease.until) if lease else None
 
-    def _lease_refusal(self, name: str, task_id: str, task: tasks_mod.Task | None) -> str:
+    def _lease_refusal(
+        self, name: str, typed: str, task_id: str | None, task: tasks_mod.Task | None
+    ) -> str:
         """Returns why this seat may not take a heads-down spell on a task, or empty text.
 
         Both doors ask the same question - `heartbeat` on its own, and the `heads_down` a post
@@ -1122,7 +1124,10 @@ class Engine:
 
         Args:
             name: The seat asking for the spell.
-            task_id: The normalized task id, or empty when the caller named nothing.
+            typed: What the caller wrote for the task, kept so a name that is not a task id
+                is quoted back rather than reported as a missing task.
+            task_id: The normalized task id, or `None` when the caller wrote something that
+                is not one.
             task: That task's ledger entry, or `None` when the id names nothing.
 
         Returns:
@@ -1130,13 +1135,16 @@ class Engine:
             task and it is `claimed` or `pushed`.
         """
         if task is None:
-            return messages.refuse_lease_no_task(task_id)
-        if task.claimed_by is None:
-            return messages.refuse_lease_open(task_id)
+            return messages.refuse_lease_no_task(typed)
+        # Finished first: a task that was opened, never claimed and then cancelled has no
+        # claimant, and the advice for an unclaimed task is to claim it - which is the advice
+        # this task exists to stop giving for work that is over.
+        if task.status in (tasks_mod.MERGED, tasks_mod.CANCELLED):
+            return messages.refuse_lease_finished(task.id, task.status)
+        if task.claimed_by is None or task.status == tasks_mod.OPEN:
+            return messages.refuse_lease_open(task.id)
         if task.claimed_by != name:
-            return messages.refuse_lease_not_yours(task_id, task.claimed_by)
-        if task.status not in tasks_mod.ACTIVE:
-            return messages.refuse_lease_finished(task_id, task.status)
+            return messages.refuse_lease_not_yours(task.id, task.claimed_by)
         return ""
 
     def heartbeat(self, key: str, raw_task: str, finished: bool = False) -> str:
@@ -1174,7 +1182,7 @@ class Engine:
             raise Refusal(messages.refuse_ended())
         task_id = tasks_mod.normalize_id(raw_task)
         task = self._tasks.get(task_id) if task_id else None
-        refusal = self._lease_refusal(seat.name, task_id, task)
+        refusal = self._lease_refusal(seat.name, raw_task.strip(), task_id, task)
         if refusal:
             raise Refusal(refusal)
         # A refusal names every way a task can fail to qualify, so reaching here means the
@@ -1277,7 +1285,9 @@ class Engine:
             if task_id in closing:
                 raise Refusal(messages.refuse_lease_closing(task_id))
             if not (holds or task_id in claiming):
-                raise Refusal(self._lease_refusal(name, task_id, task))
+                raise Refusal(
+                    self._lease_refusal(name, str(raw.get("id", "")).strip(), task_id, task)
+                )
             wanted.append(task_id)
         wanted += [s["id"] for s in opened if s.get("heads_down")]
         return wanted[-1:]
