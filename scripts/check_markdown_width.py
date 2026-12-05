@@ -8,7 +8,11 @@ space. These lines are never findings, because wrapping them would change what t
 
     - a table row, and anything inside a fenced code block;
     - a heading, a link definition, a line of HTML, and the frontmatter at the top of a file;
-    - a line with no space to break at: a long link or a long piece of inline code.
+    - a line with no space to break at: a long link or a long piece of inline code. A link
+      too long for any line counts as one piece, label included, so it is never split.
+
+Such a prose line is decided when the file is read, and `--fix` does not change the answer:
+it passes, and the run names it as passed, so no line over the limit goes by without a word.
 
 Which files are checked: `.md` files that git tracks, plus untracked ones git does not ignore.
 In a directory that is not in a git repository, every `.md` file outside dot-folders. Three
@@ -22,14 +26,16 @@ kinds of file are left out:
 
 What `--fix` does: it joins each paragraph or list item that holds a finding and fills it
 again to the limit, keeping its indentation and its list marker. It never breaks inside
-inline code or a link's address. It leaves a block alone, and still reports it, when the
+inline code, a link's address, or a link too long for any line. It leaves a block alone, and still reports it, when the
 block's indentation is irregular or a line ends with a forced line break. Fix those by hand.
 
 Usage:
     python3 scripts/check_markdown_width.py [--fix] [--width N] [DIR]
         DIR defaults to the current directory, N to 80.
 
-Prints one line per finding. Exit codes: 0 no findings; 1 findings, or findings that `--fix`
+Prints one line per finding. A run with no findings prints how many files it read, or
+`markdown width: no files to check` when it read none, so a check that read nothing cannot be
+taken for one that passed. Exit codes: 0 no findings; 1 findings, or findings that `--fix`
 could not repair; 2 the directory does not exist. Requires Python 3.9 or newer; git is used
 when the directory is in a repository.
 
@@ -59,17 +65,51 @@ _STANDALONE = re.compile(r"^\s*(#{1,6}\s|\||<|\[[^\]]+\]:\s|(?:[-*_]\s*){3,}$|={
 _RISKY_START = re.compile(r"^([-*+>]|#{1,6}|\d+[.)])$")
 
 
-def _words(text: str) -> list[str]:
+def _unfittable_links(text: str, room: int) -> set[int]:
+    """Finds the spaces inside the labels of links that are too long for any line.
+
+    Args:
+        text: One block's text on a single line.
+        room: The columns a line has for text, after its indentation.
+
+    Returns:
+        The index of each space that lies in the label of a link `[label](address)` longer
+        than `room`. Such a link stays over the limit however it is broken, so breaking its
+        label would only split the link over two lines.
+    """
+    kept: set[int] = set()
+    at = text.find("](")
+    while at != -1:
+        start, depth = at - 1, 1                    # walk back to the label's opening bracket
+        while start >= 0:
+            depth += {"]": 1, "[": -1}.get(text[start], 0)
+            if not depth:
+                break
+            start -= 1
+        end, depth = at + 2, 1                      # and forward to the address's closing bracket
+        while end < len(text) and depth:
+            depth += {"(": 1, ")": -1}.get(text[end], 0)
+            end += 1
+        if start >= 0 and not depth and end - start > room:
+            kept.update(i for i in range(start, at) if text[i] == " ")
+        at = text.find("](", at + 2)
+    return kept
+
+
+def _words(text: str, room: int) -> list[str]:
     """Splits text at the spaces where a line may be broken.
 
     Args:
         text: One block's text on a single line.
+        room: The columns a line has for text, after its indentation.
 
     Returns:
         The pieces between breakable spaces. A space inside inline code, or inside the
-        address of a link, is not breakable, so such a span stays in one piece.
+        address of a link, is not breakable, so such a span stays in one piece. Neither is a
+        space from `_unfittable_links`.
     """
     words, current, in_code, depth = [], "", False, 0
+    kept = _unfittable_links(text, room)
     i = 0
     while i < len(text):
         ch = text[i]
@@ -84,7 +124,7 @@ def _words(text: str) -> list[str]:
             depth += 1
         elif not in_code and depth and ch == ")":
             depth -= 1
-        if ch == " " and not in_code and not depth:
+        if ch == " " and not in_code and not depth and i not in kept:
             if current:
                 words.append(current)
             current = ""
@@ -212,7 +252,27 @@ def _wrappable(line: str, width: int) -> bool:
     """Says whether a line is over the limit and has a space it could be broken at."""
     if len(line) <= width:
         return False
-    return len(_words(line[len(_lead(line)[0]):])) > 1
+    first, rest = _lead(line)
+    return len(_words(line[len(first):], width - len(rest))) > 1
+
+
+def passed_lines(text: str, label: str, width: int = DEFAULT_WIDTH) -> list[str]:
+    """Lists the prose lines that are over the limit and pass because nothing can shorten them.
+
+    Args:
+        text: The whole file.
+        label: The file's path as it should appear in the messages.
+        width: The limit in columns.
+
+    Returns:
+        One message per line, in file order. These are not findings. They are named so that
+        a line over the limit is never passed without a word. Lines outside prose, such as
+        table rows and code, are not listed.
+    """
+    lines = text.split("\n")
+    return [f"{label}:{k + 1}: line is {len(lines[k])} columns; passed, it has no place to break"
+            for start, end, prose in _blocks(lines) if prose
+            for k in range(start, end) if len(lines[k]) > width and not _wrappable(lines[k], width)]
 
 
 def check_text(text: str, label: str, width: int = DEFAULT_WIDTH) -> list[str]:
@@ -265,7 +325,7 @@ def fix_text(text: str, width: int = DEFAULT_WIDTH) -> str:
             out += block
             continue
         body = " ".join([block[0][len(first):].strip(), *(line.strip() for line in block[1:])])
-        out += _fill(_words(body), first, rest, width)
+        out += _fill(_words(body, width - len(rest)), first, rest, width)
     return "\n".join(out)
 
 
@@ -369,12 +429,15 @@ def main(argv: list[str]) -> int:
         print(f"check_markdown_width: not a directory: {root}", file=sys.stderr)
         return 2
     findings: list[str] = []
+    passed: list[str] = []          # lines over the limit that nothing can shorten; not findings
     fixed = 0
+    checked = 0                     # files read as text; unreadable files do not count
     for rel in files_to_check(root):
         try:
             text = (root / rel).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
+        checked += 1
         if fix:
             new = fix_text(text, width)
             if new != text:
@@ -382,6 +445,9 @@ def main(argv: list[str]) -> int:
                 fixed += 1
                 text = new
         findings += check_text(text, rel.as_posix(), width)
+        passed += passed_lines(text, rel.as_posix(), width)
+    if passed:
+        print("\n".join(passed))
     if fix and fixed:
         print(f"rewrapped {fixed} file(s)")
     if findings:
@@ -390,7 +456,11 @@ def main(argv: list[str]) -> int:
                 else "Run again with --fix to rewrap them.")
         print(f"{len(findings)} line(s) over {width} columns. {hint}")
         return 1
-    print("markdown width: no findings")
+    if not checked:
+        print("markdown width: no files to check")
+    else:
+        over = f"; {len(passed)} line(s) over {width} columns passed" if passed else ""
+        print(f"markdown width: no findings ({checked} file{'' if checked == 1 else 's'}{over})")
     return 0
 
 

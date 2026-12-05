@@ -11,7 +11,9 @@ NAME is a real-looking folder name. A placeholder is not a finding: `/home/user`
 
 Which files are checked: the files git tracks, plus untracked files git does not ignore. In a
 directory that is not in a git repository, every file outside dot-folders. Files that are not
-UTF-8 text are skipped.
+UTF-8 text are skipped. So are the files the dexiotites installer owns, which a project must
+not edit: the paths in the `files` table of `.dexiotites.json`. Every check script the
+installer ships leaves those files out in the same way.
 
 Two ways to accept a path that is correct as written, such as a container's own home folder:
 
@@ -22,7 +24,9 @@ Two ways to accept a path that is correct as written, such as a container's own 
 Usage:
     python3 scripts/check_portable_paths.py [DIR]        (default: the current directory)
 
-Prints one line per finding. Exit codes: 0 no findings; 1 findings; 2 the directory does not
+Prints one line per finding. A run with no findings prints how many files it read, or
+`portable paths: no files to check` when it read none, so a check that read nothing cannot be taken
+for one that passed. Exit codes: 0 no findings; 1 findings; 2 the directory does not
 exist. Requires Python 3.9 or newer; git is used when the directory is in a repository.
 
 Installed by the dexiotites installer and replaced on update: do not edit this copy.
@@ -31,6 +35,7 @@ Installed by the dexiotites installer and replaced on update: do not edit this c
 from __future__ import annotations
 
 import fnmatch
+import json
 import re
 import subprocess
 import sys
@@ -43,6 +48,7 @@ _HOME_PATH = re.compile(r"(?<![\w.}\\-])(/home/|/Users/|[A-Za-z]:[\\/]+Users[\\/
 _PLACEHOLDERS = {"user", "username", "users", "name", "you", "me", "example", "shared", "public"}
 ALLOW_MARK = "portable-paths: allow"
 IGNORE_FILE = ".portable-paths-ignore"
+MANIFEST = ".dexiotites.json"
 
 
 def check_text(text: str, label: str) -> list[str]:
@@ -82,6 +88,24 @@ def ignore_patterns(root: Path) -> list[str]:
     return [line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")]
 
 
+def installed_files(root: Path) -> set[str]:
+    """Lists the files the dexiotites installer owns in a project.
+
+    Args:
+        root: The checked directory, which may hold a `.dexiotites.json` manifest.
+
+    Returns:
+        The paths in the manifest's `files` table, relative to `root`. Empty when there is no
+        manifest or it cannot be read.
+    """
+    try:
+        manifest = json.loads((root / MANIFEST).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    files = manifest.get("files") if isinstance(manifest, dict) else None
+    return set(files) if isinstance(files, dict) else set()
+
+
 def files_to_check(root: Path) -> list[Path]:
     """Lists the files to check below a directory, in a stable order.
 
@@ -90,8 +114,9 @@ def files_to_check(root: Path) -> list[Path]:
 
     Returns:
         Paths relative to `root`: the files git tracks or would add, or every file outside
-        dot-folders when `root` is not in a git repository. Files matching a pattern from
-        `ignore_patterns` are left out, and so is the ignore file itself.
+        dot-folders when `root` is not in a git repository. Files from `installed_files`
+        and files matching a pattern from `ignore_patterns` are left out, and so is the
+        ignore file itself.
     """
     try:
         listed = subprocess.run(
@@ -105,11 +130,11 @@ def files_to_check(root: Path) -> list[Path]:
     else:
         paths = [p.relative_to(root) for p in root.rglob("*")
                  if not any(part.startswith(".") for part in p.relative_to(root).parts[:-1])]
-    skip = ignore_patterns(root)
+    skip, owned = ignore_patterns(root), installed_files(root)
 
     def wanted(path: Path) -> bool:
         name = path.as_posix()
-        if name == IGNORE_FILE or not (root / path).is_file() or (root / path).is_symlink():
+        if name == IGNORE_FILE or name in owned or not (root / path).is_file() or (root / path).is_symlink():
             return False
         for pattern in skip:
             if pattern.endswith("/") and name.startswith(pattern):
@@ -135,7 +160,7 @@ def main(argv: list[str]) -> int:
         print(f"check_portable_paths: not a directory: {root}", file=sys.stderr)
         return 2
     findings: list[str] = []
-    checked = 0
+    checked = 0                     # files read as text; binary and unreadable files do not count
     for rel in files_to_check(root):
         try:
             text = (root / rel).read_text(encoding="utf-8")
@@ -149,14 +174,10 @@ def main(argv: list[str]) -> int:
               f"setting in a local config file. A path that is correct as written takes "
               f"`{ALLOW_MARK}` on its line.")
         return 1
-    # Local patch, pending the upstream commit (A19): dexiotites @ 75fa8a8 collapsed these two
-    # lines into one "no findings", which is row 44's defect returning in the installer's own copy.
-    # A reinstall replaces this file, so the upstream fix is the one that has to stick.
-    if checked == 0:
+    if not checked:
         print("portable paths: no files to check")
-        return 0
-    noun = "file" if checked == 1 else "files"
-    print(f"portable paths: no findings ({checked} {noun})")
+    else:
+        print(f"portable paths: no findings ({checked} file{'' if checked == 1 else 's'})")
     return 0
 
 

@@ -188,8 +188,11 @@ good enough, whether a milestone is met.
   finds them reliably, so those rules rest on review. A project that wants a
   secret scan should add a maintained scanner.
 
-- The Markdown check skips files the dexiotites installer owns, and files listed
-  in `.markdown-width-ignore`. With `--fix` it rewraps the lines it reports.
+- The Markdown check skips files listed in `.markdown-width-ignore`. With
+  `--fix` it rewraps the lines it reports. A prose line it cannot shorten, such
+  as one long link, passes and is named in the output.
+- Neither script checks a file the dexiotites installer owns. Each prints how
+  many files it read, or `no files to check` when it read none.
 
 The other sections have no mechanical gate. The project's own checks enforce
 section 2, and review enforces the rest.

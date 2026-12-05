@@ -1,6 +1,6 @@
 {
   "source": "https://github.com/daemacles/dexiotites",
-  "commit": "75fa8a88d9e84713e8a06d271c59f0570cf583e7",
+  "commit": "a476a417d3fe9ae88cefe2a542ec553870e69ae7",
   "skills": [
     "annotate-code",
     "distill-lessons",
@@ -28,8 +28,8 @@
     ".agents/skills/sync-skills-repo/scripts/sync_classify.py": "b86e320b6067f0aaad0cf7a7e13bd51455fb8621607aa0b45871bf9141af9422",
     ".agents/skills/write-retrospective/SKILL.md": "492c9277cef0bd138fa92220a245371b6a499e38e334c262a94980c74ea809b0",
     "docs/COMMENTING.md": "0503ceb1b3326e6ddf857cf5753b09b4b275590878bc8d51e39080f29d3d9b3e",
-    "docs/SOFTWARE-ENGINEERING.md": "9dddec5ff42a16aa243d87cf442999e9f99ffcbfd5542ad39f8a22be561feb4c",
-    "scripts/check_markdown_width.py": "4280d17b4471a25004ebd95e577d18814a4f1f4dcd7038caee8c358c4797479f",
-    "scripts/check_portable_paths.py": "b731ff77eb10e38e160e888481244447f0ee0cb2b4773e42a96547aef76cf429"
+    "docs/SOFTWARE-ENGINEERING.md": "26f7a064e3cf0fd1445980adeedf95324f86d767f80276508e8db1eea693464d",
+    "scripts/check_markdown_width.py": "92b352990d95621c55b2b82acfccf4d87896443e407a9dca79484332168abd92",
+    "scripts/check_portable_paths.py": "44a300b7a9ab20f5f968659554158b092ef034e8df0ff02f44291c87b4287bb1"
   }
 }
