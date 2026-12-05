@@ -403,8 +403,10 @@ def order(
                 decisions.append(
                     (
                         branch,
-                        "no task in the ledger names this branch, so nothing has reviewed it; "
-                        "declare a task, or pass --allow-unreviewed",
+                        (
+                            "no task in the ledger names this branch, so nothing has reviewed it; "
+                            "declare a task, or pass --allow-unreviewed"
+                        ),
                     )
                 )
                 continue
