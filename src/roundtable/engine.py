@@ -269,7 +269,7 @@ class Engine:
         self._proposal: rv.Proposal | None = None
         # Set when the seats agreed to restart; the server then stops and re-executes the hub.
         self.restart_agreed = False
-        # Reports whether fast-forward.sh is merging; the server supplies the real probe.
+        # Reports whether land.sh is merging; the server supplies the real probe.
         self.merge_running: Callable[[], bool] = lambda: False
         # Checks whether a pushed branch exists and leads main; the server wires git when available.
         self.branch_check: tasks_mod.BranchCheck | None = None
@@ -819,16 +819,28 @@ class Engine:
             On a timeout, records the event and moves the token on. Drops a seat that has
             timed out too many times in a row from the rotation until it asks for its turn
             again. Records each lapsed heads-down lease and returns its agent to the
-            rotation.
+            rotation, resuming a session that paused only because everyone else had
+            nothing to add or was heads down.
         """
         now = self._clock()
+        lapsed = False
         for name, lease in list(self._leases.items()):
             if lease.until <= now:
                 del self._leases[name]
+                lapsed = True
                 self._system(
                     messages.ev_lease_expired(name, lease.task),
                     {"type": "lease_expired", "name": name, "task": lease.task},
                 )
+        # A lapse returns a seat just as finishing does, so it wakes an idle pause the same
+        # way; otherwise the table sits paused with nobody due to speak (meta-log row 31).
+        if lapsed and self._state is State.PAUSED and self._idle_pause:
+            try:
+                self.resume()
+            except Refusal:
+                # Every seat is still heads down, absent or dropped; the next lapse or
+                # rejoin tries again.
+                pass
         if (
             self._deadline is None
             or self._clock() < self._deadline
