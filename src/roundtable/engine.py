@@ -1127,7 +1127,12 @@ class Engine:
                 return messages.heartbeat_not_heads_down()
             self._end_lease(seat.name, record=True)
             if self._state is State.PAUSED and self._idle_pause:
-                self.resume()
+                try:
+                    self.resume()
+                except Refusal:
+                    # The spell did end; only the resume failed, because no seat can take
+                    # the token yet. The next finish, lapse or rejoin tries again.
+                    pass
             return messages.heartbeat_finished()
         now = self._clock()
         if lease is None or lease.task != task.id:
