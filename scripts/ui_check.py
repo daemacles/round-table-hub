@@ -8,7 +8,7 @@ in, the chime and desktop notification for a pause and a new ask, and 1-20 line 
 resizing, and optionally saves a PNG screenshot.
 
 Run via:
-    uv run --with websockets python scripts/ui_check.py [--screenshot PATH]
+    uv run python scripts/ui_check.py [--screenshot PATH]
 """
 
 import argparse

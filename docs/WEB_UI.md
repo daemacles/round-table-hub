@@ -15,8 +15,26 @@ change it on `agents/<topic>` branches, which another seat reviews before
   serves it by default; `--no-web` turns it off; the console prints the URL at
   startup.
 - Frontend: one static page, vanilla JS, no build at runtime. Tailwind is
-  compiled ahead of time with the standalone CLI (pytailwindcss, dev dependency)
-  into a committed app.css, so the hub needs no Node and no network.
+  compiled ahead of time with the standalone CLI (`pytailwindcss`, in the `dev`
+  dependency group) into a committed app.css, so the hub needs no Node and no
+  network. The CLI downloads the Tailwind binary the first time it runs, so a
+  worktree with no network fails there with a download error rather than at
+  some later, unexplained step.
+
+## Checking a change to the client
+
+Three gates, all runnable from a worktree once `uv sync` has installed the
+`dev` group, which includes `websockets` for `ui_check.py` and
+`pytailwindcss` for the CSS builder:
+
+```
+node --check src/roundtable/web/static/<file>.js
+uv run python scripts/build_web_css.py     # rewrites app.css; commit any diff
+uv run python scripts/ui_check.py          # headless Chrome against a live hub
+```
+
+`ui_check.py` needs Chrome and the hub's own port free, so it is the slowest of
+the three and the only one that exercises the page for real.
 
 ## Routes (contract between backend and frontend)
 | Route | Owner | Returns |

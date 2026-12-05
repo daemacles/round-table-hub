@@ -25,7 +25,9 @@ build-backend = "uv_build"
 dev = [
     "anyio>=4.16.0",
     "jsonschema>=4.26.0",
+    "pytailwindcss>=0.4.2",
     "pytest>=9.2.0",
     "pytest-xdist>=3.8.0",
     "ruff>=0.17.6",
+    "websockets>=17.4",
 ]
