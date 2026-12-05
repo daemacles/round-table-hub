@@ -28,6 +28,11 @@ export function seatBadge(seat, s, nowMs, quietAfterMs) {
   const lastSeenMs = typeof seat.last_seen === "string" ? Date.parse(seat.last_seen) : NaN;
   const headsDownMs =
     typeof seat.heads_down_until === "string" ? Date.parse(seat.heads_down_until) : NaN;
+  // A seat's badge is the first state the hub knows the seat is in, in the order a reader
+  // would trust it. Only `quiet` is inferred, from how long the seat has been silent while
+  // the rotation still expects it; every other label is a fact the hub holds. The page used
+  // to infer `stale` from the call time alone, so a heads-down or skipped seat read as dead
+  // (docs/notes/meta-log.md row 30).
   if (seat.claimed !== true) {
     return {
       label: "vacant",
