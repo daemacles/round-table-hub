@@ -1366,6 +1366,96 @@ async def run_cdp_assertions(
             f"switches, and defaults handed back: {first_pause} -> {second_pause} -> {new_ask}"
         )
 
+        # 12. Message anchors (/ui/#seq) and clickable #seq references in chat prose:
+        # prose #N links jump to that entry (expanding collapsed sections), while inline
+        # code, URL fragments, and out-of-range #seq numbers stay unlinked, and loading
+        # /ui/#N scrolls straight to that entry instead of the bottom.
+        target_info = await cdp.eval(
+            """(() => {
+              const sec = document.querySelector('#transcript [data-section-id]');
+              if (!sec) return null;
+              const entry = sec.querySelector('[data-seq]');
+              if (!entry) return null;
+              const body = sec.querySelector('.rt-section-body');
+              const toggle = sec.querySelector('[data-section-toggle]');
+              if (body && !body.classList.contains('hidden') && toggle) toggle.click();
+              return {
+                seq: Number(entry.dataset.seq),
+                sectionId: sec.dataset.sectionId,
+                collapsed: Boolean(body && body.classList.contains('hidden')),
+              };
+            })()"""
+        )
+        assert target_info and target_info["collapsed"], target_info
+        tseq = target_info["seq"]
+        ref_line = (
+            f"See #{tseq} and issue#{tseq} and `#1` and "
+            f"http://127.0.0.1:8765/ui/#{tseq} and #99999"
+        )
+        ref_posted = (await client.post(f"{base}/human/line", json={"line": ref_line})).json()
+        assert ref_posted["ok"], ref_posted
+        # Active agents hold the turn token, so a human line queues until a turn boundary.
+        await client.post(f"{base}/human/line", json={"line": "/skip"})
+        await cdp.wait_until(
+            f"document.querySelector('#transcript a[data-seq-link=\"{tseq}\"]') !== null"
+        )
+        anchor_check = await cdp.eval(
+            f"""(() => {{
+              const links = document.querySelectorAll('#transcript a[data-seq-link="{tseq}"]');
+              const bad = document.querySelector('#transcript a[data-seq-link="99999"]');
+              const target = document.getElementById('{tseq}');
+              const perm = target ? target.querySelector('[data-seq-anchor="{tseq}"]') : null;
+              links[0].click();
+              const secBody = document.querySelector(
+                '[data-section-id="{target_info["sectionId"]}"] .rt-section-body'
+              );
+              const tRect = target.getBoundingClientRect();
+              const cRect = document.getElementById('transcript').getBoundingClientRect();
+              return {{
+                linkCount: links.length,
+                hasBadLink: Boolean(bad),
+                targetId: target ? target.id : null,
+                permHref: perm ? perm.getAttribute('href') : null,
+                hashAfterClick: window.location.hash,
+                expandedAfterClick: Boolean(secBody && !secBody.classList.contains('hidden')),
+                inView: tRect.top >= cRect.top - 2 && tRect.top < cRect.bottom,
+              }};
+            }})()"""
+        )
+        assert anchor_check["linkCount"] == 1, anchor_check
+        assert anchor_check["hasBadLink"] is False, anchor_check
+        assert anchor_check["targetId"] == str(tseq), anchor_check
+        assert anchor_check["permHref"] == f"#{tseq}", anchor_check
+        assert anchor_check["hashAfterClick"] == f"#{tseq}", anchor_check
+        assert anchor_check["expandedAfterClick"] is True, anchor_check
+        assert anchor_check["inView"] is True, anchor_check
+
+        # Loading /ui/#seq directly must jump to that entry on initial catch-up, overriding
+        # any cached bottom reading position.
+        await cdp.eval(
+            f"""(() => {{
+              const tr = document.getElementById('transcript');
+              tr.scrollTop = tr.scrollHeight;
+              tr.dispatchEvent(new Event('scroll'));
+              window.history.replaceState(null, '', '/ui/#{tseq}');
+            }})()"""
+        )
+        await reload_page_and_wait(cdp)
+        nav_check = await cdp.eval(
+            f"""(() => {{
+              const target = document.getElementById('{tseq}');
+              const tRect = target.getBoundingClientRect();
+              const cRect = document.getElementById('transcript').getBoundingClientRect();
+              return {{
+                hash: window.location.hash,
+                inView: tRect.top >= cRect.top - 2 && tRect.top < cRect.bottom,
+              }};
+            }})()"""
+        )
+        assert nav_check["hash"] == f"#{tseq}", nav_check
+        assert nav_check["inView"] is True, nav_check
+        print(f"PASS message anchors (/ui/#{tseq}) and clickable #seq jump links")
+
         if screenshot_path is not None:
             shot = await cdp.call("Page.captureScreenshot", {"format": "png"})
             screenshot_path.parent.mkdir(parents=True, exist_ok=True)

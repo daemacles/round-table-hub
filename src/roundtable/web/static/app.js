@@ -133,6 +133,8 @@
     collapsedSections: new Set(),
     sections: new Map(),
     currentSectionId: null,
+    highlightTarget: null,
+    highlightTimer: null,
   };
 
   const els = {
@@ -660,8 +662,77 @@
     return section;
   }
 
+  function parseHashSeq(hashStr = window.location.hash) {
+    if (typeof hashStr !== "string") return null;
+    const match = /^#(\d+)$/.exec(hashStr.trim());
+    if (!match) return null;
+    const seq = Number(match[1]);
+    return Number.isSafeInteger(seq) && seq >= 1 ? seq : null;
+  }
+
+  function expandSectionContaining(target) {
+    const secEl = target.closest("[data-section-id]");
+    if (!secEl) return;
+    const sec = state.sections.get(secEl.dataset.sectionId);
+    if (sec && state.collapsedSections.has(sec.id)) {
+      state.collapsedSections.delete(sec.id);
+      applySectionCollapsed(sec, false);
+      saveCollapsedSections();
+      updateToggleAllSectionsBtn();
+    }
+  }
+
+  function flashJumpTarget(target) {
+    if (state.highlightTimer) {
+      clearTimeout(state.highlightTimer);
+      state.highlightTimer = null;
+    }
+    if (state.highlightTarget && state.highlightTarget !== target) {
+      state.highlightTarget.style.outline = "";
+      state.highlightTarget.style.outlineOffset = "";
+    }
+    state.highlightTarget = target;
+    target.style.outline = "2px solid rgb(129 140 248)";
+    target.style.outlineOffset = "2px";
+    state.highlightTimer = setTimeout(() => {
+      if (state.highlightTarget) {
+        state.highlightTarget.style.outline = "";
+        state.highlightTarget.style.outlineOffset = "";
+        state.highlightTarget = null;
+      }
+      state.highlightTimer = null;
+    }, 1600);
+  }
+
+  // Bare numbers are valid HTML ids but invalid CSS selectors, so always query by
+  // `[data-seq=...]` rather than `#<seq>`.
+  function jumpToSeq(seq, { updateHash = false, highlight = true } = {}) {
+    if (!Number.isSafeInteger(seq) || seq < 1) return false;
+    const target = els.transcript.querySelector(`[data-seq="${seq}"]`);
+    if (!target) return false;
+    expandSectionContaining(target);
+    withSuppressedScroll(() => {
+      const cRect = els.transcript.getBoundingClientRect();
+      const tRect = target.getBoundingClientRect();
+      els.transcript.scrollTop += tRect.top - cRect.top - 12;
+    });
+    state.autoScroll = isNearBottom();
+    els.jumpLatestBtn.classList.toggle("hidden", state.autoScroll);
+    saveReadingPositionNow();
+    if (highlight) flashJumpTarget(target);
+    if (updateHash && window.location.hash !== `#${seq}`) {
+      window.history.pushState(null, "", `#${seq}`);
+    }
+    return true;
+  }
+
   function restoreReadingPosition() {
     state.initialCatchupDone = true;
+    const hashSeq = parseHashSeq();
+    if (hashSeq && jumpToSeq(hashSeq)) {
+      document.documentElement.dataset.rtCatchupDone = "true";
+      return;
+    }
     const raw = state.sessionKey ? storageGet(readPosKey()) : null;
     if (raw) {
       try {
@@ -669,16 +740,7 @@
         if (saved && saved.mode === "seq" && Number.isFinite(saved.seq)) {
           const target = els.transcript.querySelector(`[data-seq="${saved.seq}"]`);
           if (target) {
-            const secEl = target.closest("[data-section-id]");
-            if (secEl) {
-              const sec = state.sections.get(secEl.dataset.sectionId);
-              if (sec && state.collapsedSections.has(sec.id)) {
-                state.collapsedSections.delete(sec.id);
-                applySectionCollapsed(sec, false);
-                saveCollapsedSections();
-                updateToggleAllSectionsBtn();
-              }
-            }
+            expandSectionContaining(target);
             withSuppressedScroll(() => {
               const cRect = els.transcript.getBoundingClientRect();
               const tRect = target.getBoundingClientRect();
@@ -963,6 +1025,80 @@
     }
   }
 
+  function maxKnownSeq() {
+    const serverLast =
+      state.status && typeof state.status.last_seq === "number" ? state.status.last_seq : 0;
+    return Math.max(state.lastSeq, serverLast);
+  }
+
+  // Turn `#123` prose references into clickable in-page jump links, skipping code blocks,
+  // existing links (including URLs like `.../ui/#851`), math, and out-of-range numbers.
+  function renderSeqLinksInDom(container) {
+    const seqRe = /(?<![A-Za-z0-9_/])#(\d+)(?![A-Za-z0-9_])/g;
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    const targets = [];
+    let node = walker.nextNode();
+    while (node) {
+      const parent = node.parentElement;
+      if (
+        parent &&
+        !parent.closest("code, pre, a, .katex, .rt-mermaid-box, .rt-mention, .rt-seq-link")
+      ) {
+        seqRe.lastIndex = 0;
+        if (seqRe.test(node.nodeValue)) {
+          targets.push(node);
+        }
+      }
+      node = walker.nextNode();
+    }
+
+    const upper = maxKnownSeq();
+    for (const textNode of targets) {
+      const value = textNode.nodeValue;
+      const frag = document.createDocumentFragment();
+      let lastIdx = 0;
+      let changed = false;
+      seqRe.lastIndex = 0;
+      let match = seqRe.exec(value);
+      while (match) {
+        const seq = Number(match[1]);
+        const valid = Number.isSafeInteger(seq) && seq >= 1 && (state.seenSeqs.has(seq) || seq <= upper);
+        if (valid) {
+          if (match.index > lastIdx) {
+            frag.appendChild(document.createTextNode(value.slice(lastIdx, match.index)));
+          }
+          const link = el(
+            "a",
+            "rt-seq-link font-mono text-indigo-300 underline",
+            match[0]
+          );
+          link.setAttribute("href", `#${seq}`);
+          link.dataset.seqLink = String(seq);
+          frag.appendChild(link);
+          lastIdx = match.index + match[0].length;
+          changed = true;
+        }
+        match = seqRe.exec(value);
+      }
+      if (!changed) continue;
+      if (lastIdx < value.length) {
+        frag.appendChild(document.createTextNode(value.slice(lastIdx)));
+      }
+      textNode.parentNode.replaceChild(frag, textNode);
+    }
+  }
+
+  function makeSeqMetaSpan(seq, round, cls) {
+    const span = el("span", cls);
+    const anchor = el("a", "text-slate-400 underline", `#${seq}`);
+    anchor.setAttribute("href", `#${seq}`);
+    anchor.dataset.seqAnchor = String(seq);
+    anchor.title = `Link to #${seq}`;
+    span.appendChild(anchor);
+    span.appendChild(document.createTextNode(` r${round}`));
+    return span;
+  }
+
   function highlightAgentCallouts(container) {
     const human = humanName();
     const escapedHuman = escapeRegExp(human);
@@ -1006,6 +1142,7 @@
       container.classList.add("whitespace-pre-wrap");
       container.textContent = String(rawText ?? "");
       renderMentionsInDom(container, mentions);
+      renderSeqLinksInDom(container);
       return container;
     }
 
@@ -1037,6 +1174,7 @@
     renderMathTokens(container, mathBlocks);
     hydrateMermaidBlocks(container, shouldScroll);
     renderMentionsInDom(container, mentions);
+    renderSeqLinksInDom(container);
     if (!isHuman) {
       highlightAgentCallouts(container);
     }
@@ -1086,8 +1224,10 @@
         "div",
         "flex items-baseline gap-2 px-2.5 py-1 rounded text-xs text-slate-400 bg-slate-900/50 border border-slate-800/70"
       );
-      row.appendChild(el("span", "font-mono text-slate-500 shrink-0", `#${entry.seq} r${entry.round}`));
-      row.appendChild(el("span", "italic break-words min-w-0 flex-1", entry.text));
+      row.appendChild(makeSeqMetaSpan(entry.seq, entry.round, "font-mono text-slate-500 shrink-0"));
+      const sysText = el("span", "italic break-words min-w-0 flex-1", entry.text);
+      renderSeqLinksInDom(sysText);
+      row.appendChild(sysText);
       if (timeText) row.appendChild(makeTimeSpan("font-mono text-[11px] text-slate-600 shrink-0"));
       entryNode = row;
     } else if (entry.kind === "pass") {
@@ -1099,7 +1239,7 @@
         "div",
         "flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-md bg-slate-900/70 border border-slate-800 text-xs"
       );
-      row.appendChild(el("span", "font-mono text-slate-500", `#${entry.seq} r${entry.round}`));
+      row.appendChild(makeSeqMetaSpan(entry.seq, entry.round, "font-mono text-slate-500"));
       row.appendChild(el("span", `px-1.5 py-0.5 rounded border font-semibold ${speakerCls}`, entry.speaker));
       row.appendChild(el("span", "italic text-slate-400", "passes"));
       if (entry.done) {
@@ -1110,6 +1250,7 @@
       if (entry.text) {
         const passText = el("span", "text-slate-300 break-words", entry.text);
         renderMentionsInDom(passText, entry.mentions);
+        renderSeqLinksInDom(passText);
         row.appendChild(passText);
       }
       if (timeText) row.appendChild(makeTimeSpan("ml-auto font-mono text-[11px] text-slate-600"));
@@ -1129,7 +1270,7 @@
         `rounded-lg border border-slate-800 border-l-4 ${style.border} bg-slate-900/90 px-3.5 py-2.5 shadow-sm`
       );
       const head = el("div", "flex flex-wrap items-center gap-2 mb-1.5 text-xs");
-      head.appendChild(el("span", "font-mono text-slate-500", `#${entry.seq} r${entry.round}`));
+      head.appendChild(makeSeqMetaSpan(entry.seq, entry.round, "font-mono text-slate-500"));
       head.appendChild(el("span", `px-2 py-0.5 rounded border font-semibold ${style.badge}`, entry.speaker));
       if (entry.done) {
         head.appendChild(
@@ -1148,6 +1289,7 @@
       entryNode = card;
     }
 
+    entryNode.id = String(entry.seq);
     entryNode.dataset.seq = String(entry.seq);
     if (isHumanMessage) {
       entryNode.dataset.bookmark = "true";
@@ -2456,6 +2598,17 @@
     });
 
     window.addEventListener("beforeunload", saveReadingPositionNow);
+    window.addEventListener("hashchange", () => {
+      const seq = parseHashSeq();
+      if (seq) jumpToSeq(seq);
+    });
+    els.transcript.addEventListener("click", (e) => {
+      const link = e.target.closest("a[data-seq-link], a[data-seq-anchor]");
+      if (!link) return;
+      e.preventDefault();
+      const seq = Number(link.dataset.seqLink || link.dataset.seqAnchor);
+      jumpToSeq(seq, { updateHash: true });
+    });
 
     els.toggleSettingsBtn.addEventListener("click", () => {
       setSidebarOpen(!state.sidebarOpen);
