@@ -99,13 +99,22 @@ class GitSummary:
     ok: bool
 
 
+# Pytest exit codes that mean a mutation run never judged the mutant, so it is not killed:
+# 0 tests passed (the mutant survived), 2 interrupted, which is what a collection error
+# returns, 3 internal error, 4 usage error, 5 no tests collected, and 127 no pytest. A
+# mutant that breaks collection used to count as killed under exit 2, a false proof a
+# reviewer read as a verdict (transcript entries 1989 and 2072; LESSONS.md, report 2).
+BROKEN_RUN_CODES = frozenset({0, 2, 3, 4, 5, 127})
+
+
 @dataclass(frozen=True)
 class MutationResult:
     """Filtered outcome of a copy-aside mutation run against tests.
 
     Attributes:
         path: Repository-relative path of the mutated file.
-        killed: Whether the test run exited non-zero under the mutation.
+        killed: Whether tests ran and failed under the mutation; a run that never judged
+            it, with an exit code in `BROKEN_RUN_CODES`, is not a kill.
         code: Pytest exit code produced while the mutation was active.
         failed: Filtered test failure lines identifying which tests caught the change.
         summary: Single-line pytest verdict for the mutation run.
@@ -529,8 +538,7 @@ def run_mutation(
     after_sha = hashlib.sha256(target.read_bytes()).hexdigest()
     restored = after_sha == original_sha
     summary, failed = filter_pytest_output(out, code)
-    # Usage, collection-less, or missing-executable errors are broken test runs, not killed mutants.
-    killed = code not in (0, 3, 4, 5, 127) and "No module named pytest" not in out
+    killed = code not in BROKEN_RUN_CODES and "No module named pytest" not in out
     return MutationResult(
         path=rel_path,
         killed=killed,
