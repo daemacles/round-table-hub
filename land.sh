@@ -27,6 +27,9 @@
 #   ./land.sh --tasks PATH
 #                                the hub's task ledger to order merges by (see scripts/task_order.py)
 #
+# Each outstanding branch is reported for the test expectations it removes - test functions deleted
+# or renamed, and assertions that no longer hold - before anything merges, for whoever reviews to
+# read (scripts/check_test_expectations.py). It holds nothing back and fails nothing.
 # Branches under agents/wip/ are never merged, so an agent can share unfinished work there.
 # `--only agents/<name>` merges just the named branches, which is how one agent lands its own task
 # without landing someone else's unreviewed work; `--prune` then deletes only what that run merged.
@@ -250,6 +253,17 @@ main() {
             [[ "$kind" == skip ]] && echo "  $name  ($reason)"
         done
     fi
+    # A branch that edits the very test that would object to its code leaves the next reviewer with
+    # a green suite that was asked a different question, so what a branch takes away from the tests
+    # is printed here, before anything merges (docs/notes/meta-log.md, row 42). It is a report: the
+    # script exits 0 with findings, and whether a removed expectation was a mistake or the point of
+    # the task is the reviewer's to judge and ask about.
+    if [[ -f scripts/check_test_expectations.py ]] && git rev-parse --verify --quiet main >/dev/null; then
+        for b in "${order[@]+"${order[@]}"}"; do
+            "${py[@]}" scripts/check_test_expectations.py --against main --head "$b" || true
+        done
+    fi
+
     if ((dry_run)); then
         return 0
     fi
