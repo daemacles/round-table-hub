@@ -515,6 +515,12 @@ async def run_cdp_assertions(
         assert any(url.endswith("/alerts.js") for url in cdp.guard.script_urls), (
             f"alerts.js module response not recorded by browser guard: {sorted(cdp.guard.script_urls)}"
         )
+        assert any(url.endswith("/tasks.js") for url in cdp.guard.script_urls), (
+            f"tasks.js module response not recorded by browser guard: {sorted(cdp.guard.script_urls)}"
+        )
+        assert any(url.endswith("/asks.js") for url in cdp.guard.script_urls), (
+            f"asks.js module response not recorded by browser guard: {sorted(cdp.guard.script_urls)}"
+        )
         assert await cdp.eval("Boolean(window.mermaid)") is False, (
             "mermaid.min.js loaded eagerly without any mermaid block"
         )
