@@ -96,10 +96,11 @@ TOOL_READ = (
     "time; it does not affect your turn."
 )
 TOOL_HEARTBEAT = (
-    "Go heads down on a task you have claimed, renew that, or end it. While heads down you are "
-    "passed over in the turn order, so long work does not time out your turns. Callable at any "
-    "time. Call it again before the time it gives you to renew, and with finished=true when "
-    "you are done; then call wait_for_turn."
+    "Go heads down on a task you own that is claimed or pushed, renew that, or end it. While "
+    "heads down you are passed over in the turn order, so long work does not time out your "
+    "turns. Callable at any time. A pushed task counts so review fixes on a tip you have sent "
+    "can go heads down too. Call it again before the time it gives you to renew, and with "
+    "finished=true when you are done; then call wait_for_turn."
 )
 TOOL_LEAVE = (
     "Leave the discussion for good. Your seat is removed at the next turn boundary."

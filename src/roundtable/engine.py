@@ -1094,10 +1094,16 @@ class Engine:
         return lease.until if lease else None
 
     def heartbeat(self, key: str, raw_task: str, finished: bool = False) -> str:
-        """Starts, renews or ends an agent's heads-down spell on a task it has claimed.
+        """Starts, renews or ends an agent's heads-down spell on a task it owns.
 
         While heads down, the agent is passed over in the rotation, so long work does not
         time out its turns. Allowed at any time, with or without the token.
+
+        The task may be `claimed` or `pushed`. A pushed task is the one that needs the spell
+        most: a seat fixing review comments on a tip it has already pushed is doing long work
+        in the open rotation, and was refused the lease row 41 of `docs/notes/meta-log.md`
+        tells it to take (`docs/notes/meta-log.md`, row 46). A finished task - `merged` or
+        `cancelled` - has no work left to protect, so it still refuses.
 
         Args:
             key: The agent's key from `join`.
@@ -1113,8 +1119,8 @@ class Engine:
             everyone was heads down, resumes it.
 
         Raises:
-            Refusal: The key is unknown, the session has ended, the agent has not claimed
-                the task, or the lease has reached its renewal cap.
+            Refusal: The key is unknown, the session has ended, the agent does not own the
+                task, the task is finished, or the lease has reached its renewal cap.
         """
         seat = self._seat_by_key(key)
         if self._state is State.ENDED:
@@ -1124,7 +1130,7 @@ class Engine:
         if (
             task is None
             or task.claimed_by != seat.name
-            or task.status != tasks_mod.CLAIMED
+            or task.status not in (tasks_mod.CLAIMED, tasks_mod.PUSHED)
         ):
             raise Refusal(messages.refuse_not_claimed(raw_task))
         lease = self._leases.get(seat.name)
