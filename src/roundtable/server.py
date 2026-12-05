@@ -150,19 +150,19 @@ class Hub:
         # Says whether a quoted hash names a commit; None, outside a git repository, skips
         # the check (docs/notes/meta-log.md, row 33).
         self.commit_exists: hc.CommitExists | None = None
-        self._watch_merges()
+        # Set by `_watch_merges`; without one there is no store to read a merge record from.
+        self.repo: Path | None = None
         self.port = port
         self._changed = asyncio.Event()
         self._stopping = False
         self.tasks_file = tasks_file
-        # Set by `use_repository`; without one there is no store to read a merge record from.
-        self.repo: Path | None = None
         self._record: tuple[tuple[int, int], dict[str, str | None]] | None = None
         self._verified: dict[str, str] = {}
         # The task-list version last written to the tasks file; -1 forces the first write.
         self._tasks_written = -1
-        self._write_tasks_file()
         self.mcp = MCPServer(name="roundtable", instructions=messages.RULES)
+        self._watch_merges()
+        self._write_tasks_file()
         self._register_tools()
         self._register_routes()
 

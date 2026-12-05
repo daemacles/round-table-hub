@@ -417,3 +417,33 @@ def test_the_hub_remembers_nothing_git_could_not_confirm(
     assert hub._landed_commits(["T1"]) == {}
     assert hub._landed_commits(["T1"]) == {}
     assert len(calls) == 2
+
+
+def test_hub_init_keeps_the_repository_set_by_watch_merges(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Starting a hub inside a repository keeps its git store wired for tail lookups."""
+    from roundtable import restart_vote as rv
+    from roundtable.console import Console
+    from roundtable.server import Hub
+
+    _run, record = landed_repo(tmp_path)
+    on_main = subprocess.run(
+        ["git", "-C", str(tmp_path), "rev-parse", "main"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    record.write_text(f'{{"merged": [{{"id": "T1", "sha": "{on_main}"}}]}}')
+    monkeypatch.setenv(rv.REPO_ENV, str(tmp_path))
+    engine, _stored, _clock, _keys = seated(1)
+    hub = Hub(
+        engine,
+        Console(lambda: False),
+        port=0,
+        web=False,
+        tasks_file=tmp_path / "tasks.json",
+    )
+    assert hub.repo == tmp_path
+    assert hub.commit_exists is not None
+    assert hub._landed_commits(["T1"]) == {"T1": on_main}
