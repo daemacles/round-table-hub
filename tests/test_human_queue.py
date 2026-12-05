@@ -16,24 +16,12 @@ dying. `Engine.restore` is the restart, as in `tests/test_engine.py`.
 """
 
 import pytest
+from test_engine import FakeClock
 
 from roundtable import cli, hub_ports
 from roundtable.engine import Engine, QueuedMessage, TurnStatus
 from roundtable.entry import Entry
 from roundtable.limits import Limits
-
-
-class FakeClock:
-    """A clock that only moves when the test advances it, in seconds."""
-
-    def __init__(self, start: float = 1_800_000_000.0) -> None:
-        self.now = start
-
-    def __call__(self) -> float:
-        return self.now
-
-    def advance(self, seconds: float) -> None:
-        self.now += seconds
 
 
 class DeadProcess(Exception):
