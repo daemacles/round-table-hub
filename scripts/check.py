@@ -544,7 +544,7 @@ def run_mutation(
 def _run_gates(
     repo: Path, base: str, skip_pytest: bool, jobs: int
 ) -> tuple[GateResult, ...]:
-    """Executes the six project finish gates in a target repository directory."""
+    """Executes the seven project finish gates in a target repository directory."""
     env = _child_env(repo)
     ruff = _ruff_cmd(repo)
     specs: list[tuple[str, list[str]]] = [
@@ -557,6 +557,15 @@ def _run_gates(
             [
                 sys.executable,
                 str(_tool_script(repo, "check_md_wrap.py")),
+                "--diff",
+                base,
+            ],
+        ),
+        (
+            "md-tables",
+            [
+                sys.executable,
+                str(_tool_script(repo, "check_md_tables.py")),
                 "--diff",
                 base,
             ],

@@ -150,16 +150,16 @@ commit.
 
 | # | Check | Phase | How |
 |---|---|---|---|
-| 1 Join | 2 | engine + e2e |
-| 2 Refusal | 2, 3 | engine + e2e |
-| 3 Alternation | 2, 3 | engine + e2e |
-| 4 Interjection | 2, 3 | engine + e2e |
-| 5 Pause | 2, 3 | engine + e2e |
-| 6 Timeout | 2, 3 | fake clock; e2e with a 1 s timeout |
-| 7 End | 2, 3 | engine + e2e |
-| 8 Durability | 3 | subprocess kill -9 |
-| 9 Long wait | 5 | Jim + me, real harnesses |
-| 10 Live session | 5 | Jim + me, real harnesses |
+| 1 | Join | 2 | engine + e2e |
+| 2 | Refusal | 2, 3 | engine + e2e |
+| 3 | Alternation | 2, 3 | engine + e2e |
+| 4 | Interjection | 2, 3 | engine + e2e |
+| 5 | Pause | 2, 3 | engine + e2e |
+| 6 | Timeout | 2, 3 | fake clock; e2e with a 1 s timeout |
+| 7 | End | 2, 3 | engine + e2e |
+| 8 | Durability | 3 | subprocess kill -9 |
+| 9 | Long wait | 5 | Jim + me, real harnesses |
+| 10 | Live session | 5 | Jim + me, real harnesses |
 
 ## Risks
 
