@@ -1,4 +1,8 @@
-"""Tests for `scripts/check_test_expectations.py`, the report of expectations a change removes.
+"""Tests for `scripts/check_test_expectations.py`, the report of checks a change removes.
+
+Two kinds are covered: the expectations a branch takes out of the test files, and the gates it takes
+out of `land.sh`. Both are read from a real repository, because both are a claim about a branch's own
+diff rather than about the tree it sits in.
 
 Every case is a real repository: the script's job is to tell what a branch took away from the tests
 against what the branch point held, and only git history decides that. The base is taken as the
@@ -269,3 +273,185 @@ def test_a_test_file_that_does_not_parse_yields_nothing(in_repo) -> None:
     repo = in_repo(_one("test_fine", "    assert value == 1"))
     head = _work(repo, {"tests/test_a.py": "def broken(:\n    pass\n"})
     assert _findings(repo, head) == []
+
+
+_LAND = """#!/usr/bin/env bash
+ruff=(uv run python -m ruff check)
+test_cmd=("${py[@]}" -m pytest -q -n 12)
+if ! "${py[@]}" scripts/check_md_wrap.py --diff "$start"; then
+    exit 1
+fi
+if ! "${ruff[@]}" .; then
+    exit 1
+fi
+if ! "${ruff[@]}" --select D .; then
+    exit 1
+fi
+if ! "${test_cmd[@]}"; then
+    exit 1
+fi
+echo "Done."
+"""
+
+
+# Each block of the fixture gate, named so a test can delete or weaken one the way a branch would.
+_MD_WRAP = 'if ! "${py[@]}" scripts/check_md_wrap.py --diff "$start"; then\n    exit 1\nfi\n'
+_TEST_RUN = 'if ! "${test_cmd[@]}"; then\n    exit 1\nfi\n'
+_LINT = 'if ! "${ruff[@]}" .; then\n    exit 1\nfi\n'
+_DOC_LINT = 'if ! "${ruff[@]}" --select D .; then\n    exit 1\nfi\n'
+# The weakenings a reviewer would ask about, written as the branch would write them: still valid
+# bash, because a fixture that does not parse would pass a test for the wrong reason.
+_COMMENTED_LINT = '# if ! "${ruff[@]}" --select D .; then\n#     exit 1\n# fi\n'
+_WEAKENED_LINT = 'if ! "${ruff[@]}" . || true; then\n    exit 1\nfi\n'
+# A gate shaped like the real one: the suite command is built in an indented branch and run from a
+# nested `if`, where a reader that only understood column 0 would lose sight of both lines.
+_NESTED_ASSIGN = '    test_cmd=("${py[@]}" -m pytest -q -n 12)\n'
+_NESTED_RUN = 'if ((run_tests)); then\n    if ! "${test_cmd[@]}"; then\n        exit 1\n    fi\nfi\n'
+_NESTED = _LAND.replace(
+    'test_cmd=("${py[@]}" -m pytest -q -n 12)\n', _NESTED_ASSIGN
+).replace(_TEST_RUN, _NESTED_RUN)
+
+
+def _without(land: str, gate: str) -> str:
+    """Returns `land` with the whole `gate` block deleted, which is how a branch removes a check."""
+    assert gate in land
+    return land.replace(gate, "")
+
+
+def _gate_repo(tmp_path: Path, land: str) -> Path:
+    """Makes a repository whose first commit holds `land` as `land.sh` beside one test."""
+    repo = tmp_path / "repo"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "tests" / "test_a.py").write_text(_KEEP)
+    (repo / "land.sh").write_text(land)
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "base")
+    return repo
+
+
+@pytest.fixture
+def in_gate_repo(tmp_path, monkeypatch):
+    """Chdirs into a repository holding a merge gate, because the script's git calls need one."""
+
+    def build(land: str = _LAND) -> Path:
+        repo = _gate_repo(tmp_path, land)
+        monkeypatch.chdir(repo)
+        return repo
+
+    return build
+
+
+def _gate_findings(repo: Path, head: str) -> list[str]:
+    """Returns the merge-gate findings for `head` against the commit it was cut from."""
+    base = git(repo, "merge-base", "main", head).strip()
+    return checks.gate_report(base, head, checks.DEFAULT_SCOPE)
+
+
+def test_a_check_deleted_from_the_merge_gate_is_reported(in_gate_repo) -> None:
+    # The gate is the file whose weakening disables the checks that would catch it, and `land.sh`
+    # runs the copy bash read before the merge, so this print is the only look anyone gets.
+    repo = in_gate_repo()
+    head = _work(repo, {"land.sh": _without(_LAND, _MD_WRAP)})
+    (finding,) = _gate_findings(repo, head)
+    assert finding.startswith("land.sh: this check no longer runs:")
+    assert "scripts/check_md_wrap.py" in finding
+
+
+def test_a_gate_commented_out_is_reported(in_gate_repo) -> None:
+    repo = in_gate_repo()
+    head = _work(repo, {"land.sh": _LAND.replace(_DOC_LINT, _COMMENTED_LINT)})
+    (finding,) = _gate_findings(repo, head)
+    assert "--select D" in finding
+
+
+def test_the_test_run_is_found_through_the_array_it_is_built_in(in_gate_repo) -> None:
+    # The suite is run as `"${test_cmd[@]}"`, a line with no check word in it, so reading only for
+    # `pytest` would let a branch delete the run and say nothing.
+    repo = in_gate_repo()
+    head = _work(repo, {"land.sh": _without(_LAND, _TEST_RUN)})
+    (finding,) = _gate_findings(repo, head)
+    assert "test_cmd" in finding
+
+
+def test_a_gate_told_to_ignore_failure_reads_as_removed_and_replaced(in_gate_repo) -> None:
+    repo = in_gate_repo()
+    head = _work(repo, {"land.sh": _LAND.replace(_LINT, _WEAKENED_LINT)})
+    findings = _gate_findings(repo, head)
+    joined = "\n".join(findings)
+    assert "this check no longer runs: if ! \"${ruff[@]}\" ." in joined
+    assert "may be a rewrite" in joined and "|| true" in joined
+
+
+def test_a_gate_that_was_only_re_spaced_is_not_reported(in_gate_repo) -> None:
+    # A reviewer asks what stopped running, so a gate that merely gained spaces is not an answer.
+    repo = in_gate_repo()
+    respaced = _LAND.replace(_LINT, _LINT.replace('"${ruff[@]}" .', '"${ruff[@]}"    .'))
+    head = _work(repo, {"land.sh": respaced})
+    assert _gate_findings(repo, head) == []
+
+
+def test_a_gate_that_only_moved_or_was_reindented_is_not_reported(in_gate_repo) -> None:
+    repo = in_gate_repo()
+    moved = _LAND.replace(_LINT, _LINT.replace("\n", "\n    ").rstrip() + "\n")
+    head = _work(repo, {"land.sh": moved})
+    assert _gate_findings(repo, head) == []
+
+
+def test_a_gate_nested_in_an_if_is_still_counted(in_gate_repo) -> None:
+    # `land.sh` builds the suite command inside an indented branch and runs it from a nested `if`, so
+    # a reader that only recognised column 0 would let a branch delete the run without a word.
+    repo = in_gate_repo(_NESTED)
+    head = _work(repo, {"land.sh": _without(_NESTED, _NESTED_RUN)})
+    (finding,) = _gate_findings(repo, head)
+    assert "test_cmd" in finding
+
+
+def test_re_tuning_a_command_is_not_a_finding(in_gate_repo) -> None:
+    # The arrays that hold a command are read to learn which lines run a check, not counted as
+    # checks: a branch that retunes `-n 12` changes how the suite runs, not whether it runs.
+    repo = in_gate_repo()
+    head = _work(repo, {"land.sh": _LAND.replace("-m pytest -q -n 12", "-m pytest -q -n 4")})
+    assert _gate_findings(repo, head) == []
+
+
+def test_a_change_to_the_gate_that_touches_no_check_is_quiet(in_gate_repo) -> None:
+    repo = in_gate_repo()
+    head = _work(repo, {"land.sh": _LAND.replace('echo "Done."', 'echo "Merged."')})
+    assert _gate_findings(repo, head) == []
+
+
+def test_the_default_scope_reaches_the_merge_gate(in_gate_repo, capsys) -> None:
+    # `land.sh` names no paths when it calls this script, so what the report covers is decided here.
+    repo = in_gate_repo()
+    head = _work(repo, {"land.sh": _without(_LAND, _MD_WRAP)})
+    assert checks.main(["--diff", "main", "--head", head, "--strict"]) == 1
+    out = capsys.readouterr().out
+    assert "merge gates: 1 finding" in out and "Merge gates" in out
+
+
+def test_both_kinds_of_removal_print_their_own_report(in_repo, capsys) -> None:
+    # A reviewer reads one run's output for a whole branch, so the two kinds have to be told apart
+    # there rather than guessed from the order of the lines.
+    repo = in_repo(_one("test_gone", "    assert value == 1"))
+    (repo / "land.sh").write_text(_LAND)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "a merge gate")
+    head = _work(
+        repo,
+        {"tests/test_a.py": _KEEP, "land.sh": _without(_LAND, _TEST_RUN)},
+    )
+    assert checks.main(["--against", "main", "--head", head, "--strict"]) == 1
+    out = capsys.readouterr().out
+    assert "test expectations: 1 finding" in out and "merge gates: 1 finding" in out
+
+
+def test_a_gate_removed_on_main_is_not_blamed_on_the_branch(in_gate_repo, capsys) -> None:
+    repo = in_gate_repo()
+    head = _work(repo, {"tests/test_a.py": _KEEP + "\n# a note\n"})
+    git(repo, "checkout", "-q", "main")
+    (repo / "land.sh").write_text(_without(_LAND, _MD_WRAP))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "main dropped a gate")
+    assert checks.main(["--against", "main", "--head", head, "--strict"]) == 0
+    assert "checks: nothing removed" in capsys.readouterr().out
