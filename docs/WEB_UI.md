@@ -30,11 +30,13 @@ Three gates, all runnable from a worktree once `uv sync` has installed the
 ```
 node --check src/roundtable/web/static/<file>.js
 uv run python scripts/build_web_css.py     # rewrites app.css; commit any diff
-uv run python scripts/ui_check.py          # headless Chrome against a live hub
+uv run python scripts/ui_check.py          # headless Chrome, own hub
 ```
 
-`ui_check.py` needs Chrome and the hub's own port free, so it is the slowest of
-the three and the only one that exercises the page for real.
+`ui_check.py` needs Chrome. It starts its own `roundtable-hub` on a free port
+against a temporary transcript directory, so it runs beside a live hub without
+disturbing it, and it is the slowest of the three and the only one that
+exercises the page for real.
 
 ## Routes (contract between backend and frontend)
 | Route | Owner | Returns |
