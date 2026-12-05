@@ -176,6 +176,12 @@ failed merge run exposed a test that passed only on a timestamp tie (entry 433),
 and a reported failed run led to a 15 s wasted wait in a restart test (entries
 463 and 467).
 
+Read the *result*, not the noise. The grep above is not only a shortcut: one
+seat's own session store showed test-runner progress and warnings accounting for
+a third of everything its context admitted, 628 KB over 329 runs (row 48 of
+`docs/notes/meta-log.md`). The verdict has to be read whole and never inferred;
+the progress chatter does not have to be admitted at all.
+
 **Verify, don't recall.** Two wrong claims in one night were remembered facts: a
 merge flag read as fast-forward only, and the wrong test file named as the slow
 one. Reading the code settled each in seconds (entries 464 and 470).
