@@ -21,7 +21,7 @@ import datetime
 import json
 import os
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -32,10 +32,10 @@ from mcp.server.subscriptions import ListenHandler
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from roundtable import entry_check as ec
 from roundtable import hash_check as hc
 from roundtable import length_check as lc
 from roundtable import messages, reconcile
+from roundtable import post_checks as pc
 from roundtable import restart_vote as rv
 from roundtable import tasks as tasks_mod
 from roundtable.console import Console
@@ -130,6 +130,7 @@ class Hub:
         port: int,
         web: bool = True,
         tasks_file: Path | None = None,
+        post_checks: Sequence[pc.PostCheck] | None = None,
     ) -> None:
         """Builds the MCP server and HTTP routes around an engine.
 
@@ -140,6 +141,9 @@ class Hub:
             web: Whether to serve the browser client at /ui as well.
             tasks_file: Where to keep a copy of the task list for tools that run while the
                 hub is stopped, such as land.sh; `None` keeps none.
+            post_checks: What to check each post against, in the order the reply reads.
+                `None` uses `post_checks.default_checks`, which is what every real hub
+                runs; a test passes its own list to see the reply without a repository.
         """
         self.web = web
         self.restart_requested = False
@@ -151,6 +155,12 @@ class Hub:
         # Says whether a quoted hash names a commit; None, outside a git repository, skips
         # the check (docs/notes/meta-log.md, row 33).
         self.commit_exists: hc.CommitExists | None = None
+        # What every post is checked against, in reply order. The git question is read
+        # when a post arrives rather than captured here, because the runner chooses the
+        # repository after building the hub.
+        self.post_checks: tuple[pc.PostCheck, ...] = tuple(
+            post_checks if post_checks is not None else pc.default_checks(self._read_commits)
+        )
         # Set by `_watch_merges`; without one there is no store to read a merge record from.
         self.repo: Path | None = None
         self.port = port
@@ -304,6 +314,15 @@ class Hub:
         except TimeoutError:
             pass
 
+    def _read_commits(self) -> hc.CommitExists | None:
+        """Returns the git question for this hub's repository, or `None` outside one.
+
+        Read at post time so a runner that sets `commit_exists` after building the hub
+        is still answered; a hub with no repository gets no hash check rather than a
+        phantom one.
+        """
+        return self.commit_exists
+
     def _call(self, fn: Any, *args: Any, **kwargs: Any) -> Any:
         """Runs one engine method for an agent and wakes waiters afterwards.
 
@@ -369,22 +388,17 @@ class Hub:
                 task_updates,
                 restart,
             )
-            unresolved = (
-                hc.unresolved_hashes(text, self.commit_exists)
-                if self.commit_exists
-                else []
-            )
             task_post = bool(tasks or task_updates)
             # The post has been accepted, so the key is known and names its seat.
             name = self.engine.turn_context(key)["name"]
             note = lc.long_post_note(name, seq, text, task_post)
             if note:
                 self._call(self.engine.note_long_post, name, seq, note)
+            # That note goes to every seat through the transcript rather than into this
+            # reply, so it is deliberately not one of the reply checks below.
+            facts = pc.PostFacts(seq=seq, text=text, task_post=task_post)
             notes = messages.ReplyNotes(
-                unresolved=unresolved,
-                future=ec.future_entries(text, seq),
-                long_post=lc.long_post_warning(text, task_post=task_post),
-                chars=len(text),
+                warnings=pc.collect(self.post_checks, facts), chars=len(text)
             )
             return messages.next_after_post(seq, notes)
 

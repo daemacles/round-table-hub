@@ -157,9 +157,11 @@ def test_a_ref_walk_that_fails_warns_about_nothing(
 def test_the_reply_names_unresolved_hashes_and_is_unchanged_without_them() -> None:
     plain = messages.next_after_post(7)
     assert messages.next_after_post(7, messages.ReplyNotes()) == plain
-    warned = messages.next_after_post(7, messages.ReplyNotes(unresolved=["badc0de"]))
+    warned = messages.next_after_post(
+        7, messages.ReplyNotes(warnings=[messages.warn_unresolved(["badc0de"])])
+    )
     assert warned.startswith(plain)
-    assert "`badc0de`" in warned
+    assert "\nWarning: `badc0de`" in warned
     # The warning has to name what to do about a hash that is not this repository's,
     # or a seat told to "read its hash from git" answers by asking for a parser change.
     assert "repo@hash" in warned

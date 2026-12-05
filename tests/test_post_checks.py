@@ -1,0 +1,101 @@
+"""Tests for the post checks as callables, without a hub or a repository.
+
+Step 1b of the 1.x refactor brief. These are the checks a seat's reply is built from,
+tested at the level they now live at: each is a function from a post's facts to the one
+line it wants to say, and the hub holds the list. The hub-level behaviour - that a real
+post gets these lines in this order - is `tests/test_post_path.py`'s; what is pinned
+here is each check's own silence and the order the default list gives.
+"""
+
+from pathlib import Path
+
+from test_tasks import started
+
+from roundtable import length_check as lc
+from roundtable import post_checks as pc
+from roundtable.console import Console
+from roundtable.hash_check import CommitExists
+from roundtable.server import Hub
+
+KNOWN = "deadbeefcafe1234"
+FAKE = "badc0de"
+
+
+def checker() -> CommitExists:
+    """Returns a git answer that knows one commit and no others."""
+    return lambda sha: sha == KNOWN
+
+
+def facts(text: str, seq: int = 10, task_post: bool = True) -> pc.PostFacts:
+    """Builds the facts for one post."""
+    return pc.PostFacts(seq=seq, text=text, task_post=task_post)
+
+
+def test_the_hash_check_names_only_what_the_repository_does_not_reach() -> None:
+    check = pc.hash_warnings(checker)
+    warning = check(facts(f"landed `{KNOWN}`, then `{FAKE}`"))
+    assert warning is not None
+    assert f"`{FAKE}`" in warning
+    assert KNOWN not in warning
+
+
+def test_the_hash_check_says_nothing_when_no_repository_is_configured() -> None:
+    # A hub outside a git repository cannot answer the question, and a check that cannot
+    # answer stays silent rather than naming every hash as missing (meta-log row 33).
+    assert pc.hash_warnings(lambda: None)(facts(f"landed at `{FAKE}`")) is None
+
+
+def test_the_entry_check_names_citations_the_transcript_cannot_hold_yet() -> None:
+    check = pc.entry_warnings()
+    warning = check(facts("as `#12` said, and `#10` is this post", seq=10))
+    assert warning is not None
+    assert "#10" in warning and "#12" in warning
+    assert check(facts("as `#9` said, one entry before this", seq=10)) is None
+
+
+def test_the_length_check_reaches_task_posts_and_leaves_discussion_alone() -> None:
+    prose = "y" * (lc.WARN_CHARS + 40)
+    check = pc.length_warnings()
+    assert check(facts(prose, task_post=True)) is not None
+    assert check(facts(prose, task_post=False)) is None
+    assert check(facts("short and true", task_post=True)) is None
+
+
+def test_a_post_with_nothing_to_say_gets_no_empty_warning() -> None:
+    warnings = pc.collect(pc.default_checks(lambda: checker()), facts("a plain note", seq=10))
+    assert warnings == []
+
+
+def test_the_default_list_orders_hashes_then_citations_then_length() -> None:
+    prose = "y" * (lc.WARN_CHARS + 40)
+    text = f"landed `{FAKE}` as `#44` said, and this post goes on: {prose}"
+    warnings = pc.collect(pc.default_checks(checker), facts(text, seq=10))
+
+    assert len(warnings) == 3
+    assert f"`{FAKE}`" in warnings[0]
+    assert "#44" in warnings[1]
+    assert f"{len(text):,} characters" in warnings[2]
+
+
+def test_a_hub_runs_the_checks_it_was_given_and_the_defaults_otherwise(
+    tmp_path: Path,
+) -> None:
+    """The seam step 1 exists for: what every post is checked against is chosen at the hub.
+
+    A caller that replaces the list gets its own lines in the reply, and a hub built
+    without one still runs the three defaults in order. Neither half is provable from the
+    hub tests, which always start a real hub from the command line.
+    """
+    seen: list[str] = []
+
+    def note(facts: pc.PostFacts) -> str:
+        seen.append(facts.text)
+        return "noted"
+
+    engine, _stored, _clock, _seats = started()
+    hub = Hub(engine, Console(tmp_path / "console.log"), port=0, web=False, post_checks=[note])
+    one = pc.PostFacts(seq=1, text="a post", task_post=False)
+
+    assert [check(one) for check in hub.post_checks] == ["noted"]
+    assert seen == ["a post"]
+    assert len(Hub(engine, Console(tmp_path / "other.log"), port=0, web=False).post_checks) == 3

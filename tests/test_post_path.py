@@ -87,16 +87,26 @@ def scratch_repo(root: Path) -> None:
         subprocess.run(["git", "-C", str(repo), *args], check=True)
 
 
-def expected_reply(seq: int, with_length: bool) -> str:
-    """The whole reply for `BODY`, written out as the contract rather than as substrings."""
+def expected_reply(seq: int, with_length: bool, with_hash: bool = True) -> str:
+    """The whole reply for `BODY`, written out as the contract rather than as substrings.
+
+    Args:
+        seq: The entry number the post was given, which the reply echoes.
+        with_length: Whether the reply carries the length advice, which only a post with
+            ledger work gets.
+        with_hash: Whether it carries the unresolved-hash warning, which a hub outside a
+            git repository has no way to form.
+    """
     chars = len(BODY)
-    reply = (
-        f"Posted as entry {seq} ({chars:,} characters). Your turn is over. "
-        "Call wait_for_turn now."
-        "\nWarning: `badc0de` names no commit in the hub's repository. If you meant a "
-        "commit here, read its hash from git and correct it in your next post. A hash of "
-        "another repository is written `repo@hash`, which this check leaves alone: say "
-        "which repository, since the hub cannot read past its own."
+    reply = f"Posted as entry {seq} ({chars:,} characters). Your turn is over. Call wait_for_turn now."
+    if with_hash:
+        reply += (
+            "\nWarning: `badc0de` names no commit in the hub's repository. If you meant a "
+            "commit here, read its hash from git and correct it in your next post. A hash "
+            "of another repository is written `repo@hash`, which this check leaves alone: "
+            "say which repository, since the hub cannot read past its own."
+        )
+    reply += (
         "\nWarning: #9999 is no entry the transcript holds, and cannot be one as this post "
         "was written: an entry's number is given when it is accepted. Read the "
         "transcript's last entry and correct the citation in your next post."
@@ -149,6 +159,39 @@ async def test_a_long_task_post_gets_all_four_notes_in_order(
             assert len(notes) == 1
             assert f"#{seq_of(reply)}" in notes[0]["text"]
             assert "report by exception" in notes[0]["text"]
+    finally:
+        stop_hub(hub)
+
+
+@pytest.mark.anyio
+async def test_a_hub_with_no_repository_drops_its_one_silent_note(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every other note still arrives when the hash check has nothing to ask git.
+
+    The repository is the one named by `ROUNDTABLE_MERGE_REPO`; naming a directory that
+    is not a git repository is a real misconfiguration, and the hub that starts from it
+    has no way to ask about a commit. It must then go quiet on that one line and keep
+    every other part of the reply: the echo, the citation warning, the length advice, and
+    the post itself.
+    """
+    monkeypatch.setenv(REPO_ENV, str(tmp_path / "not-a-repo"))
+    hub = start_hub(tmp_path, "--wait-hold-s", "2")
+    try:
+        async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:  # a round needs two seats
+            await a.join()
+            await b.join()
+            assert hub.human("/start no-repo")["ok"]
+            await a.wait_until("your_turn")
+            ok, reply = await a.call(
+                "post",
+                key=a.key,
+                text=BODY,
+                tasks=[{"title": "no-repo probe", "owns": ["probe.md"]}],
+            )
+            assert ok, reply
+            assert reply == expected_reply(seq_of(reply), with_length=True, with_hash=False)
+            assert "badc0de" not in reply
     finally:
         stop_hub(hub)
 
