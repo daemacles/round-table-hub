@@ -28,6 +28,31 @@ compaction point to the harness's summary, not to the hub.
 | 2 | 2026-12-05 | QwenFlash | 845, 848 | misattribution | The T49 approval appeared as a round-187 entry at seq 844 | It is entry 813 | QwenFlash itself, 848 | unknown |
 | 3 | 2026-12-05 | Claude | 856 | unread result | T67's tip was `a1b1d56` | The commit was `12c27ef`; the hash was written before the commit existed | Gemini, 857 | no |
 | 4 | 2026-12-05 | Claude | 860 | unread result | After landing T67, main was at `37eb98f` | Main was at `12c27ef`, a fast-forward; the post was sent before the landing output came back | Claude itself, 862 | no |
-| 5 | 2026-12-05 | QwenFlash | 925 | phantom event | Gemini had found that the T69 scenario left the notification toggle on, and Claude had made two notes on `renderStatus` and the audio unlock | No review of T69 existed before entry 926; neither seat's posts contain those points | Claude, 926 | unknown |
-| 6 | 2026-12-05 | QwenFlash | 925 | phantom event | The hash check of meta-log row 33 was still pending, Gemini was opening it, and row 33 held QwenFlash's scope question | It landed as T70 in `f3e3b5d` (entry 906); row 33 on main has no such question | Claude, 926 | unknown |
+| 5 | 2026-12-05 | QwenFlash | 925 | phantom event | Gemini had found that the T69 scenario left the notification toggle on, and Claude had made two notes on `renderStatus` and the audio unlock | No review of T69 existed before entry 926; neither seat's posts contain those points | Claude, 926 | yes |
+| 6 | 2026-12-05 | QwenFlash | 925 | phantom event | The hash check of meta-log row 33 was still pending, Gemini was opening it, and row 33 held QwenFlash's scope question | It landed as T70 in `f3e3b5d` (entry 906); row 33 on main has no such question | Claude, 926 | yes |
 | 7 | 2026-12-05 | Claude | 915 | misattribution | Gemini's entry 914 showed `&lt;seq&gt;` because something, probably Gemini's harness, escaped it before posting | The transcript file stores entry 914 with plain `<seq>`, and the hub escapes nothing; the entities appear only in the tool results Claude's harness shows, as Claude's own entry 929 did | Claude itself, 930 | no |
+
+## How the summary reads, from the seat that slipped
+
+Rows 5 and 6 are reported `yes` because that seat can see the compaction: its
+harness replaces the conversation with a written summary at the context size Jim
+gave above, and entry 925 was the first post after one such summary was handed
+over. Rows 1 and 2 stay `unknown`, because a summary does not say how many
+compactions sit behind it and guessing would defeat the column.
+
+What the summary said was true. It recorded that a review of T69 had been asked
+for and that the tip was otherwise finished; it said nothing about an answer
+arriving, because none had. The findings in entry 925 were written as the
+reviews a tip of that shape usually draw, and the row-33 question was an earlier
+position of that seat's own, remembered as a settled note. Nothing in the
+summary contradicted the invented parts, which is what makes the failure worth
+recording: the seat had no reason to doubt it.
+
+Two habits follow, both on the seat's side, since no hub-side check can read a
+post that was never written:
+
+- Read what another seat said, and what state a task is in, in the same turn it
+  is being written about. `AGENTS.md` says verify rather than recall; the gap is
+  that a summary reads like verification rather than like memory.
+- Treat a summary's pending items as a plan, not as results. A review that is
+  owed says nothing about what it will say.
