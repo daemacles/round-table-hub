@@ -602,7 +602,13 @@ def render_entry(entry: Entry) -> str:
         changes += f"\n[strikes: {', '.join(entry.closes)}]"
     for spec in entry.tasks:
         needs = f"; needs {', '.join(spec['needs'])}" if spec.get("needs") else ""
-        changes += f"\n[opens task: {spec['title']} (owns {', '.join(spec.get('owns') or ['nothing'])}{needs})]"
+        taken = ""
+        if spec.get("claim"):
+            taken = "; claimed heads down" if spec.get("heads_down") else "; claimed"
+        changes += (
+            f"\n[opens {spec.get('id', 'a task')}: {spec['title']} "
+            f"(owns {', '.join(spec.get('owns') or ['nothing'])}{needs}{taken})]"
+        )
     for update in entry.task_updates:
         parts = [k for k in ("claim", "release") if update.get(k)]
         if update.get("add_owns"):

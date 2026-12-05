@@ -19,14 +19,13 @@ def pushed_by_a() -> tuple[Engine, list, object, list[str]]:
     """Builds a session where agent a has claimed and pushed T1; b holds the token."""
     engine, stored, clock, keys = seated(2)
     engine.start("goal")
-    a, _b = keys
+    a, b = keys
+    engine.post(a, "work", tasks=[{"title": "one", "owns": ["one"], "claim": True}])
+    engine.post(b, "", kind="pass")
     engine.post(
         a,
-        "work",
-        tasks=[{"title": "one", "owns": ["one"]}],
-        task_updates=[
-            {"id": "T1", "claim": True, "branch": "agents/one", "status": "pushed"}
-        ],
+        "pushed",
+        task_updates=[{"id": "T1", "status": "pushed", "branch": "agents/one"}],
     )
     return engine, stored, clock, keys
 

@@ -81,7 +81,13 @@ def test_ledger_changes_render_as_annotation_lines() -> None:
             asks=["restart the hub"],
             closes=["A1", "A2"],
             tasks=[
-                {"title": "fix", "owns": ["src/a.py"], "needs": ["T1"]},
+                {
+                    "id": "T3",
+                    "title": "fix",
+                    "owns": ["src/a.py"],
+                    "needs": ["T1"],
+                    "claim": True,
+                },
                 {"title": "bare"},
             ],
             task_updates=[
@@ -99,8 +105,9 @@ def test_ledger_changes_render_as_annotation_lines() -> None:
     )
     assert "\n[asks the human: restart the hub]" in text
     assert "\n[strikes: A1, A2]" in text
-    assert "\n[opens task: fix (owns src/a.py; needs T1)]" in text
-    assert "\n[opens task: bare (owns nothing)]" in text
+    assert "\n[opens T3: fix (owns src/a.py; needs T1; claimed)]" in text
+    # A post recorded before opens carried their id still renders, named by its title.
+    assert "\n[opens a task: bare (owns nothing)]" in text
     assert (
         "\n[T2: claim, add_owns src/b.py, status pushed, branch agents/fix, "
         "review approve at abc1234]" in text

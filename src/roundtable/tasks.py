@@ -28,6 +28,10 @@ CANCELLED = "cancelled"
 ACTIVE = (CLAIMED, PUSHED)
 # States an update may set directly; claiming and releasing have their own fields.
 SETTABLE = (PUSHED, MERGED, CANCELLED)
+# Fields a task open reads; `claim` takes the task at once and `heads_down` implies it.
+# Anything else is refused rather than dropped, because a field the ledger silently
+# ignores is a field its author believes works (docs/notes/context-slips.md, row 17).
+OPEN_FIELDS = frozenset({"title", "owns", "needs", "claim", "heads_down"})
 # Review verdicts: the work may land, or it needs changes first.
 APPROVE = "approve"
 CHANGES = "changes"
@@ -218,7 +222,10 @@ class TaskBook:
     ) -> tuple[tuple[dict[str, Any], ...], tuple[dict[str, Any], ...]]:
         """Validates the tasks a post opens and the changes it makes, before it is recorded.
 
-        Updates may name tasks the same post opens, by the names those tasks will receive.
+        An update may not name a task the same post opens: ids are assigned when the post
+        is accepted, so the name the poster would write is a guess that may land on other
+        work (docs/notes/context-slips.md, row 17). A post claims what it opens with
+        `claim` on the open, and updates it next post.
         Nothing in the book changes; the returned values are what to record.
 
         Args:
@@ -249,16 +256,24 @@ class TaskBook:
         for index, raw in enumerate(new):
             try:
                 spec = _task_spec(raw, scratch)
-                opened.append(spec)
                 scratch._open(spec, actor, seq=0)
+                spec["id"] = f"T{scratch._count}"
+                opened.append(spec)
             except TaskError as exc:
                 raise TaskError(
                     f"Task {index + 1} of the ones this post opens: {exc}"
                 ) from exc
+        opened_ids = {spec["id"] for spec in opened}
         applied = []
         for index, raw in enumerate(updates):
             try:
                 update = _update_spec(raw)
+                if update["id"] in opened_ids:
+                    raise TaskError(
+                        f"{update['id']} is opened by this post, which cannot know that "
+                        "name: ids are assigned when the post is accepted. Claim it with "
+                        "`claim: true` on the open, and update it in a later post."
+                    )
                 if scratch._update(
                     update, actor, seq=0, dry_run=True, branch_check=branch_check
                 ):
@@ -282,7 +297,7 @@ class TaskBook:
         when a transcript is replayed, so that task numbers come out the same both times.
         """
         for spec in entry.tasks:
-            self._open(spec, entry.speaker, entry.seq)
+            self._open(spec, entry.speaker, entry.seq, trusted=True)
         for update in entry.task_updates:
             # Recorded updates were checked when made; one a later rule would now refuse is
             # still applied, so a replay reproduces what happened.
@@ -293,11 +308,16 @@ class TaskBook:
         if entry.tasks or entry.task_updates:
             self.version += 1
 
-    def _open(self, spec: dict[str, Any], by: str, seq: int) -> None:
-        """Adds a task from a validated spec."""
+    def _open(self, spec: dict[str, Any], by: str, seq: int, *, trusted: bool = False) -> None:
+        """Adds a task from a validated spec, claiming it at once if the spec asks.
+
+        A claim made with the open follows the same rules as one made later - needs
+        merged and no path overlap with another active task - unless this is a replay
+        of a recorded post, where the checks already ran when the post was accepted.
+        """
         self._count += 1
         task_id = f"T{self._count}"
-        self._tasks[task_id] = Task(
+        task = Task(
             task_id,
             spec["title"],
             tuple(spec.get("owns", ())),
@@ -306,6 +326,12 @@ class TaskBook:
             seq,
             updated_seq=seq,
         )
+        self._tasks[task_id] = task
+        if spec.get("claim"):
+            if not trusted:
+                self._check_claim(task, by)
+            task.claimed_by = by
+            task.status = CLAIMED
 
     def _update(
         self,
@@ -548,10 +574,18 @@ def _task_spec(raw: Any, book: TaskBook) -> dict[str, Any]:
 
     Raises:
         TaskError: The title is missing or too long, a path is invalid or there are too
-            many, or a needed task does not exist.
+            many, a needed task does not exist, or the task carries a field the ledger
+            does not read.
     """
     if not isinstance(raw, dict):
         raise TaskError("Each task must be an object with a title, owns and needs.")
+    unknown = sorted(set(raw) - OPEN_FIELDS)
+    if unknown:
+        raise TaskError(
+            f"A task open reads {', '.join(sorted(OPEN_FIELDS))}; "
+            f"{' and '.join(unknown)} is not one of them. A field the ledger silently "
+            "drops is a field believed wrongly (docs/notes/context-slips.md, row 17)."
+        )
     title = str(raw.get("title", "")).strip()
     if not title or len(title) > MAX_TITLE_CHARS:
         raise TaskError(
@@ -569,7 +603,14 @@ def _task_spec(raw: Any, book: TaskBook) -> dict[str, Any]:
             )
         if task_id not in needs:
             needs.append(task_id)
-    return {"title": title, "owns": owns, "needs": needs}
+    spec: dict[str, Any] = {"title": title, "owns": owns, "needs": needs}
+    # Going heads down on a task means working it, so an open that asks for the lease
+    # takes the task too.
+    if raw.get("claim") or raw.get("heads_down"):
+        spec["claim"] = True
+    if raw.get("heads_down"):
+        spec["heads_down"] = True
+    return spec
 
 
 def _update_spec(raw: Any) -> dict[str, Any]:

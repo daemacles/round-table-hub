@@ -27,16 +27,19 @@ def pushed_ledger() -> tuple[Engine, list, object]:
         a,
         "plan",
         tasks=[
-            {"title": "one", "owns": ["one"]},
+            {"title": "one", "owns": ["one"], "claim": True},
             {"title": "two", "owns": ["two"]},
             {"title": "three", "owns": ["three"], "needs": ["T1"]},
         ],
-        task_updates=[{"id": "T1", "claim": True, "branch": "agents/b1"}],
     )
     engine.post(
         b, "two", task_updates=[{"id": "T2", "claim": True, "branch": "agents/b2"}]
     )
-    engine.post(a, "pushed", task_updates=[{"id": "T1", "status": "pushed"}])
+    engine.post(
+        a,
+        "pushed",
+        task_updates=[{"id": "T1", "status": "pushed", "branch": "agents/b1"}],
+    )
     engine.post(b, "pushed", task_updates=[{"id": "T2", "status": "pushed"}])
     return engine, stored, clock
 

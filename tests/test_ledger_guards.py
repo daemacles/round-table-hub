@@ -134,11 +134,10 @@ def test_fake_branch_check_gates_pushed_and_retargeted_branches() -> None:
         a,
         "plan",
         tasks=[
-            {"title": "no-branch", "owns": ["a.py"]},
+            {"title": "no-branch", "owns": ["a.py"], "claim": True},
             {"title": "bad-branch", "owns": ["b.py"]},
             {"title": "good-branch", "owns": ["c.py"]},
         ],
-        task_updates=[{"id": "T1", "claim": True}],
     )
     engine.post(b, "claim b", task_updates=[{"id": "T2", "claim": True, "branch": "agents/bad"}])
     engine.post(c, "claim c", task_updates=[{"id": "T3", "claim": True}])
@@ -225,8 +224,18 @@ async def test_hub_verifies_pushed_branch_and_fails_closed_on_bad_override(
                 "post",
                 key=a.key,
                 text="claim",
-                tasks=[{"title": "demo", "owns": ["work.txt"]}],
-                task_updates=[{"id": "T1", "claim": True, "branch": "agents/demo"}],
+                tasks=[{"title": "demo", "owns": ["work.txt"], "claim": True}],
+            )
+            assert ok, reply
+            await b.wait_until("your_turn")
+            await b.call("post", key=b.key, text="", kind="pass")
+            await a.wait_until("your_turn")
+            # The branch comes in a later post: the open did not know its own id.
+            ok, reply = await a.call(
+                "post",
+                key=a.key,
+                text="branch it",
+                task_updates=[{"id": "T1", "branch": "agents/demo"}],
             )
             assert ok, reply
             await b.wait_until("your_turn")
@@ -270,15 +279,19 @@ async def test_hub_verifies_pushed_branch_and_fails_closed_on_bad_override(
             ok, refused = await a.call(
                 "post",
                 key=a.key,
-                text="claim and push",
-                tasks=[{"title": "demo", "owns": ["work.txt"]}],
+                text="claim",
+                tasks=[{"title": "demo", "owns": ["work.txt"], "claim": True}],
+            )
+            assert ok, refused
+            await b.wait_until("your_turn")
+            await b.call("post", key=b.key, text="", kind="pass")
+            await a.wait_until("your_turn")
+            ok, refused = await a.call(
+                "post",
+                key=a.key,
+                text="push",
                 task_updates=[
-                    {
-                        "id": "T1",
-                        "claim": True,
-                        "branch": "agents/demo",
-                        "status": "pushed",
-                    }
+                    {"id": "T1", "branch": "agents/demo", "status": "pushed"}
                 ],
             )
             assert not ok and "not a git repository" in refused
@@ -295,11 +308,10 @@ def test_add_owns_rules_and_overlap_checks() -> None:
         a,
         "plan",
         tasks=[
-            {"title": "t1", "owns": ["src/a.py"]},
+            {"title": "t1", "owns": ["src/a.py"], "claim": True},
             {"title": "t2", "owns": ["src/b.py"]},
             {"title": "t3", "owns": ["src/c.py"]},
         ],
-        task_updates=[{"id": "T1", "claim": True}],
     )
     before = len(stored)
     # Replacing owns or passing a non-list add_owns is refused.
@@ -369,8 +381,7 @@ def test_add_owns_dedupes_renders_and_survives_restore() -> None:
     engine.post(
         a,
         "plan",
-        tasks=[{"title": "t1", "owns": ["src/a.py"]}],
-        task_updates=[{"id": "T1", "claim": True}],
+        tasks=[{"title": "t1", "owns": ["src/a.py"], "claim": True}],
     )
     engine.post(b, "", kind="pass")
     engine.post(_c, "", kind="pass")
@@ -399,8 +410,7 @@ async def test_add_owns_updates_hub_status_and_tasks_snapshot(hub: HubProcess) -
             "post",
             key=a.key,
             text="open and claim",
-            tasks=[{"title": "work", "owns": ["src/a.py"]}],
-            task_updates=[{"id": "T1", "claim": True}],
+            tasks=[{"title": "work", "owns": ["src/a.py"], "claim": True}],
         )
         assert ok, reply
         await b.wait_until("your_turn")

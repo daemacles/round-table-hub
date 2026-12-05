@@ -513,7 +513,9 @@ class Engine:
             )
         except tasks_mod.TaskError as exc:
             raise Refusal(messages.refuse_ledger(str(exc), text)) from exc
-        heads_down = self._heads_down_requests(seat.name, task_updates or [], updates)
+        heads_down = self._heads_down_requests(
+            seat.name, task_updates or [], updates, new_tasks
+        )
         vote = self._check_restart(seat.name, restart, text)
         entry = self._append(
             seat.name,
@@ -1184,6 +1186,7 @@ class Engine:
         name: str,
         raw_updates: list[dict[str, Any]],
         checked: tuple[dict[str, Any], ...],
+        opened: tuple[dict[str, Any], ...],
     ) -> list[str]:
         """Picks out the tasks a post asks to go heads down on, before the post is recorded.
 
@@ -1192,7 +1195,9 @@ class Engine:
                 the same post.
         """
         wanted = []
-        claiming = {u["id"] for u in checked if u.get("claim")}
+        claiming = {u["id"] for u in checked if u.get("claim")} | {
+            s["id"] for s in opened if s.get("claim")
+        }
         for raw in raw_updates:
             if not (isinstance(raw, dict) and raw.get("heads_down")):
                 continue
@@ -1206,6 +1211,7 @@ class Engine:
             if not (holds or task_id in claiming):
                 raise Refusal(messages.refuse_not_claimed(str(raw.get("id"))))
             wanted.append(task_id)
+        wanted += [s["id"] for s in opened if s.get("heads_down")]
         return wanted[-1:]
 
     def _start_lease(self, name: str, task_id: str) -> None:

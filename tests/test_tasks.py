@@ -17,6 +17,7 @@ from test_engine import seated
 from roundtable.engine import Engine, Refusal, State
 from roundtable.human_commands import handle_line
 from roundtable.limits import Limits
+from roundtable.messages import render_entry
 from roundtable.tasks import normalize_path, paths_overlap
 
 
@@ -49,17 +50,70 @@ def test_paths_are_files_or_folders_and_overlap_by_prefix() -> None:
 # ----- Opening and claiming -------------------------------------------------------------------
 
 
-def test_open_and_claim_in_one_post() -> None:
+def test_claim_on_the_open_takes_the_task_at_once() -> None:
     engine, stored, _clock, (a, _b, _c) = started()
     engine.post(
         a,
         "plan",
-        tasks=[{"title": "backend", "owns": ["src/x.py"]}],
-        task_updates=[{"id": "T1", "claim": True}],
+        tasks=[{"title": "backend", "owns": ["src/x.py"], "claim": True}],
     )
     (task,) = engine.tasks()
     assert (task.id, task.status, task.claimed_by) == ("T1", "claimed", "a")
     assert stored[-1].tasks[0]["owns"] == ["src/x.py"]
+    # The transcript names the id the post was assigned, so a reader can cite it.
+    assert "[opens T1: backend (owns src/x.py; claimed)]" in render_entry(stored[-1])
+
+
+def test_an_update_naming_a_task_the_same_post_opens_is_refused() -> None:
+    # Ids are assigned when the post is accepted, so a name used in the post that opens
+    # the task is a guess that may land on different work (context-slips.md, row 17).
+    engine, stored, _clock, (a, _b, _c) = started()
+    before = len(stored)
+    with pytest.raises(Refusal, match="is opened by this post"):
+        engine.post(
+            a,
+            "plan",
+            tasks=[{"title": "backend", "owns": ["src/x.py"]}],
+            task_updates=[{"id": "T1", "claim": True}],
+        )
+    assert len(stored) == before
+
+
+def test_a_claim_on_the_open_follows_the_rules_of_a_later_claim() -> None:
+    # Taking a task with the open is not a way around an unmerged need.
+    engine, stored, _clock, (a, b, _c) = started()
+    engine.post(a, "work", tasks=[{"title": "api", "owns": ["src/api.py"]}])
+    before = len(stored)
+    with pytest.raises(Refusal, match="needs T1 merged first"):
+        engine.post(
+            b,
+            "plan",
+            tasks=[
+                {"title": "ui", "owns": ["web/"], "needs": ["T1"], "claim": True}
+            ],
+        )
+    assert len(stored) == before
+
+
+def test_an_open_with_a_field_the_ledger_does_not_read_is_refused() -> None:
+    # A dropped field is a field believed wrongly: `claim` once was silently ignored,
+    # so a poster said "claimed" while the ledger held the task open (row 17).
+    engine, stored, _clock, (a, _b, _c) = started()
+    before = len(stored)
+    with pytest.raises(Refusal, match="is not one of them"):
+        engine.post(
+            a,
+            "plan",
+            tasks=[
+                {
+                    "title": "backend",
+                    "owns": ["src/x.py"],
+                    "status": "pushed",
+                    "branch": "agents/x",
+                }
+            ],
+        )
+    assert len(stored) == before
 
 
 def test_overlapping_claim_is_refused_and_records_nothing() -> None:
@@ -68,10 +122,9 @@ def test_overlapping_claim_is_refused_and_records_nothing() -> None:
         a,
         "plan",
         tasks=[
-            {"title": "one", "owns": ["src/"]},
+            {"title": "one", "owns": ["src/"], "claim": True},
             {"title": "two", "owns": ["src/engine.py"]},
         ],
-        task_updates=[{"id": "T1", "claim": True}],
     )
     before = len(stored)
     with pytest.raises(Refusal, match="overlaps src/ in T1"):
@@ -86,11 +139,10 @@ def test_disjoint_claims_run_in_parallel() -> None:
         a,
         "plan",
         tasks=[
-            {"title": "x", "owns": ["src/x.py"]},
+            {"title": "x", "owns": ["src/x.py"], "claim": True},
             {"title": "y", "owns": ["web/"]},
             {"title": "z", "owns": ["tests/z.py"]},
         ],
-        task_updates=[{"id": "T1", "claim": True}],
     )
     engine.post(b, "y", task_updates=[{"id": "T2", "claim": True}])
     engine.post(c, "z", task_updates=[{"id": "T3", "claim": True}])
@@ -103,10 +155,9 @@ def test_needs_block_a_claim_until_merged() -> None:
         a,
         "plan",
         tasks=[
-            {"title": "api", "owns": ["src/api.py"]},
+            {"title": "api", "owns": ["src/api.py"], "claim": True},
             {"title": "ui", "owns": ["web/"], "needs": ["T1"]},
         ],
-        task_updates=[{"id": "T1", "claim": True}],
     )
     with pytest.raises(Refusal, match="needs T1 merged first"):
         engine.post(b, "ui", task_updates=[{"id": "T2", "claim": True}])
@@ -141,8 +192,7 @@ def test_only_the_claimant_pushes_and_finished_tasks_are_final() -> None:
     engine.post(
         a,
         "x",
-        tasks=[{"title": "x", "owns": ["x"]}],
-        task_updates=[{"id": "T1", "claim": True}],
+        tasks=[{"title": "x", "owns": ["x"], "claim": True}],
     )
     with pytest.raises(Refusal, match="Only the agent that claimed T1"):
         engine.post(b, "x", task_updates=[{"id": "T1", "status": "pushed"}])
@@ -160,16 +210,13 @@ def test_release_reopens_and_repeated_updates_record_nothing() -> None:
     engine.post(
         a,
         "x",
-        tasks=[{"title": "x", "owns": ["x"]}],
-        task_updates=[{"id": "T1", "claim": True}],
+        tasks=[{"title": "x", "owns": ["x"], "claim": True}],
     )
     engine.post(b, "", kind="pass")
     engine.post(c, "", kind="pass")
     # Claiming a task one already holds changes nothing, so the post records no update.
     engine.post(a, "again", task_updates=[{"id": "T1", "claim": True}])
-    assert [e.task_updates for e in stored if e.task_updates] == [
-        ({"id": "T1", "claim": True},)
-    ]
+    assert [e.task_updates for e in stored if e.task_updates] == []
     engine.post(b, "", kind="pass")
     engine.post(c, "", kind="pass")
     engine.post(a, "let go", task_updates=[{"id": "T1", "release": True}])
@@ -182,8 +229,10 @@ def test_ledger_survives_restore() -> None:
     engine.post(
         a,
         "x",
-        tasks=[{"title": "x", "owns": ["x/"]}, {"title": "y", "needs": ["T1"]}],
-        task_updates=[{"id": "T1", "claim": True}],
+        tasks=[
+            {"title": "x", "owns": ["x/"], "claim": True},
+            {"title": "y", "needs": ["T1"]},
+        ],
     )
     engine.post(b, "x", tasks=[{"title": "z", "owns": ["x/inner.py"]}])
     restored = Engine.restore(list(stored), Limits(), sink=stored.append, clock=clock)
@@ -203,8 +252,10 @@ def test_status_and_commands_list_tasks() -> None:
     engine.post(
         a,
         "x",
-        tasks=[{"title": "api", "owns": ["src/"]}, {"title": "ui", "needs": ["T1"]}],
-        task_updates=[{"id": "T1", "claim": True}],
+        tasks=[
+            {"title": "api", "owns": ["src/"], "claim": True},
+            {"title": "ui", "needs": ["T1"]},
+        ],
     )
     first, second = engine.status().tasks
     assert first["claimed_by"] == "a" and first["runnable"] is True
@@ -218,12 +269,11 @@ def test_status_and_commands_list_tasks() -> None:
 
 
 def claim_heads_down(engine: Engine, key: str) -> None:
-    """Has the holder open a task, claim it and go heads down on it in one post."""
+    """Has the holder open a task and go heads down on it in one post."""
     engine.post(
         key,
         "going heads down",
-        tasks=[{"title": "work", "owns": ["w/"]}],
-        task_updates=[{"id": "T1", "claim": True, "heads_down": True}],
+        tasks=[{"title": "work", "owns": ["w/"], "heads_down": True}],
     )
 
 
@@ -272,8 +322,7 @@ def test_pushing_ends_the_lease() -> None:
     engine.post(
         a,
         "x",
-        tasks=[{"title": "x", "owns": ["x"]}],
-        task_updates=[{"id": "T1", "claim": True}],
+        tasks=[{"title": "x", "owns": ["x"], "claim": True}],
     )
     engine.post(b, "b")
     engine.post(c, "c")
@@ -300,8 +349,10 @@ def test_resume_while_everyone_is_heads_down_is_refused() -> None:
     engine.post(
         a,
         "x",
-        tasks=[{"title": "x", "owns": ["x"]}, {"title": "y", "owns": ["y"]}],
-        task_updates=[{"id": "T1", "claim": True, "heads_down": True}],
+        tasks=[
+            {"title": "x", "owns": ["x"], "heads_down": True},
+            {"title": "y", "owns": ["y"]},
+        ],
     )
     engine.post(b, "y", task_updates=[{"id": "T2", "claim": True, "heads_down": True}])
     assert engine.state is State.PAUSED
@@ -315,8 +366,7 @@ def test_finishing_a_lease_that_never_started_says_so_and_records_nothing() -> N
     engine.post(
         a,
         "x",
-        tasks=[{"title": "x", "owns": ["x"]}],
-        task_updates=[{"id": "T1", "claim": True}],
+        tasks=[{"title": "x", "owns": ["x"], "claim": True}],
     )
     reply = engine.heartbeat(a, "T1", finished=True)
     assert reply == "You were not heads down. Call wait_for_turn now."
@@ -345,8 +395,7 @@ async def test_tasks_reach_agents_routes_and_the_snapshot(hub: HubProcess) -> No
             "post",
             key=a.key,
             text="plan",
-            tasks=[{"title": "api", "owns": ["src/"]}],
-            task_updates=[{"id": "T1", "claim": True}],
+            tasks=[{"title": "api", "owns": ["src/"], "claim": True}],
         )
         assert ok, reply
         turn = await b.wait_until("your_turn")
@@ -366,9 +415,14 @@ def test_one_unfinished_task_per_branch() -> None:
     engine.post(
         a,
         "x",
-        tasks=[{"title": "x", "owns": ["x"]}, {"title": "y", "owns": ["y"]}],
-        task_updates=[{"id": "T1", "claim": True, "branch": "agents/x"}],
+        tasks=[
+            {"title": "x", "owns": ["x"], "claim": True},
+            {"title": "y", "owns": ["y"]},
+        ],
     )
+    engine.post(b, "", kind="pass")
+    engine.post(c, "", kind="pass")
+    engine.post(a, "branch", task_updates=[{"id": "T1", "branch": "agents/x"}])
     with pytest.raises(Refusal, match="already carries T1"):
         engine.post(
             b, "y", task_updates=[{"id": "T2", "claim": True, "branch": "agents/x"}]

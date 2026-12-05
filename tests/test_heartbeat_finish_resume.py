@@ -17,8 +17,10 @@ def test_finishing_a_spell_reports_success_when_nobody_can_take_the_token() -> N
     engine.post(
         a,
         "x",
-        tasks=[{"title": "x", "owns": ["x"]}, {"title": "y", "owns": ["y"]}],
-        task_updates=[{"id": "T1", "claim": True}],
+        tasks=[
+            {"title": "x", "owns": ["x"], "claim": True},
+            {"title": "y", "owns": ["y"]},
+        ],
     )
     engine.post(b, "y", task_updates=[{"id": "T2", "claim": True}])
     # a misses two turns in a row and is dropped from the rotation.

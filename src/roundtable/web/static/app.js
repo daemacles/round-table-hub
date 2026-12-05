@@ -1348,11 +1348,13 @@
     }
     for (const t of tasks) {
       if (!t || !t.title) continue;
+      let taken = "";
+      if (t.claim) taken = t.heads_down ? " (claimed heads-down)" : " (claimed)";
       strip.appendChild(
         el(
           "span",
           "px-1.5 py-0.5 rounded bg-indigo-950/70 border border-indigo-700/70 text-indigo-200 font-medium",
-          `opens task: ${t.title}`
+          `opens ${t.id ?? "task"}: ${t.title}${taken}`
         )
       );
     }
