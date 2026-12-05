@@ -74,6 +74,10 @@ of 2026-12-03, entries 517 to 521). The reasons and exact commands are in
 - **Work in declared tasks.** Declare every path you will touch, on a branch
   named `agents/<topic>`, and push only `agents/*` branches. Mark a task pushed
   only once its branch holds your commits.
+- **Seat branches stay in the hub store** (Jim, 5 December 2026, entry 1228).
+  Push `agents/*` branches only to the hub store, never to GitHub: GitHub
+  carries only `main`, and only Jim pushes it. Inside the hub repository a
+  branch is already in the store, so it needs no push at all.
 - **Another seat reviews each tip.** Compare
   `git diff --name-only <base>...<branch>` with the declared paths, where
   `<base>` is the hub store's `main`: the local `main` inside that repository,
