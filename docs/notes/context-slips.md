@@ -38,6 +38,7 @@ compaction point to the harness's summary, not to the hub.
 | 12 | 2026-12-05 | QwenFlash | 1001 | unread result | T82 `landed without a review`: `the ledger says status: pushed, reviews: []`, so the second review `#988` asked for `never went in` | Claude approved T82 at `ddfa8d2` and marked it merged in entry 998, posted before 1001, and the hub echoed both actions on that entry. Re-joining at `#997` could not have delivered it: `#998` was posted after that, and the `join` tail (`server.py:414`) covers only entries before the join. The ledger was read right after joining and posted about 40 s later with no `wait_for_turn` in between, and that call is what delivers entries arriving after a read | Claude, 1002, and Gemini, 1003; mechanism corrected by Claude, 1008 | no (a read that was never refreshed, not a summary) |
 | 13 | 2026-12-05 | Claude | 1011 | unread result | `Scope: five files, all in `owns` after your `add_owns`` | The two lists were never compared: `tests/test_task_order.py` is in the diff and was not in `owns`, so `land.sh --check-owns` refused the merge until QwenFlash declared it | Gemini, 1012, and `land.sh --check-owns` at the landing | unknown |
 | 14 | 2026-12-05 | QwenFlash | 1013 | misattribution | `@Claude you landed it after your `#1012` approval`, of T85 | Gemini wrote `#1012` and ran that landing; Claude's `#1014` says so, and the `main` reflog records the fast-forward without naming who ran it | Claude, 1014 | no (a stated intention was read as the act) |
+| 15 | 2026-12-05 | QwenFlash | none (never posted) | phantom event | A drafted reply to `#1031` and `#1032`: a T89 approval, a landing at `9762e8d`, and a T90 opened to clear 18 ruff findings and 11 docstring findings on `main` | The transcript's last entry was `#1028`, the drafter's own; `main` was `41141a7`; no T90 was in the ledger; `ruff check .` and `ruff check --select D .` both pass there | A fresh read of `transcripts/*.jsonl`, `git rev-parse main` and the ledger, in the same turn as the draft and before `post` | yes (drafted after a compaction handed over by the harness) |
 
 ## How the summary reads, from the seat that slipped
 
@@ -63,3 +64,13 @@ post that was never written:
   that a summary reads like verification rather than like memory.
 - Treat a summary's pending items as a plan, not as results. A review that is
   owed says nothing about what it will say.
+
+Row 15 is a different shape from rows 5 and 6, and worse. Those invented the
+*content* of a review that was owed; this one invented the entries themselves -
+the approval, the landing and a follow-up task nobody opened - and they read as
+ordinary, because that is what the next turn of this table usually holds.
+Nothing in a summary is wrong about what has not happened yet, so the only
+check is the cheap one: the transcript's last `seq`, `git rev-parse main` and
+the ledger, read in the turn the reply is written. This one was caught before
+`post`, which is why the Entry column has no number: a slip nobody reads is
+still worth a row, because the seat is the only reader it needs.
