@@ -32,6 +32,21 @@ SETTABLE = (PUSHED, MERGED, CANCELLED)
 # Anything else is refused rather than dropped, because a field the ledger silently
 # ignores is a field its author believes works (docs/notes/context-slips.md, row 17).
 OPEN_FIELDS = frozenset({"title", "owns", "needs", "claim", "heads_down"})
+# Fields a task update reads. `tip` rides with `review`; `owns` is absent because it
+# has its own refusal below, naming the field that replaces it.
+UPDATE_FIELDS = frozenset(
+    {
+        "id",
+        "claim",
+        "release",
+        "heads_down",
+        "add_owns",
+        "status",
+        "branch",
+        "review",
+        "tip",
+    }
+)
 # Review verdicts: the work may land, or it needs changes first.
 APPROVE = "approve"
 CHANGES = "changes"
@@ -287,9 +302,7 @@ class TaskBook:
             except TaskError as exc:
                 named = raw.get("id") if isinstance(raw, dict) else None
                 where = f" for {named}" if named else ""
-                raise TaskError(
-                    f"Task update {index + 1}{where}: {exc}"
-                ) from exc
+                raise TaskError(f"Task update {index + 1}{where}: {exc}") from exc
         return tuple(opened), tuple(applied)
 
     # ----- Applying --------------------------------------------------------------------------
@@ -312,7 +325,9 @@ class TaskBook:
         if entry.tasks or entry.task_updates:
             self.version += 1
 
-    def _open(self, spec: dict[str, Any], by: str, seq: int, *, trusted: bool = False) -> None:
+    def _open(
+        self, spec: dict[str, Any], by: str, seq: int, *, trusted: bool = False
+    ) -> None:
         """Adds a task from a validated spec, claiming it at once if the spec asks.
 
         A claim made with the open follows the same rules as one made later - needs
@@ -650,6 +665,15 @@ def _update_spec(raw: Any) -> dict[str, Any]:
     if "owns" in raw and raw["owns"] is not None:
         raise TaskError(
             "Task paths are append-only: use 'add_owns' with new paths to add; existing owned paths cannot be removed."
+        )
+    # Checked after the `owns` guard so a seat that wrote `owns` hears the rule that
+    # replaces it rather than a list of field names.
+    unknown = sorted(set(raw) - UPDATE_FIELDS)
+    if unknown:
+        raise TaskError(
+            f"A task update reads {', '.join(sorted(UPDATE_FIELDS))}; "
+            f"{' and '.join(unknown)} is not one of them. A field the ledger silently "
+            "drops is a field believed wrongly (docs/notes/context-slips.md, row 17)."
         )
     raw_add = raw.get("add_owns")
     if raw_add is not None:
