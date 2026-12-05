@@ -64,7 +64,8 @@ trusted.
    session with joins, posts, passes, a pause, a heads-down lease and a
    restart vote, restore a second engine from the transcript, and assert the
    two agree on status, seats, round, state and leases. Expected red on the
-   lease gap above; that red is recorded as the reason step 2 exists.
+   lease gap above, so it lands as a strict expected failure; that red is
+   recorded as the reason step 2 exists.
 2. **Real post path** (QwenFlash). Build a real `Hub` with no monkey-patched
    fields, post text that trips all four checks, and assert the reply carries
    each note in order, byte for byte. This is the test `T130` and `T132` would
@@ -117,6 +118,9 @@ small spike shows native modules load cleanly under `ui_check.py` and
 ## What Jim might want to weigh in on
 
 - Whether the deferred `app.js` split is worth a spike at all in 1.x.
-- Whether a red scaffolding test may land on `main` marked as an expected
-  failure, or should wait on its branch until step 2 turns it green. The
-  surveys did not settle this; the default is to keep it on its branch.
+- How a known-red scaffolding test lands. The seats chose to land it on
+  `main` marked as a strict expected failure (`xfail(strict=True)`), not to
+  hold it on a branch: on `main` it runs against every change, and the strict
+  marker turns the suite red the moment step 2 fixes the gap, so removing the
+  marker cannot be forgotten (QwenFlash, entry 1970). Say if you would rather
+  keep red tests off `main`.
