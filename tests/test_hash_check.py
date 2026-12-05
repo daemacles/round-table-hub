@@ -23,10 +23,16 @@ def scratch_repo(root: Path) -> tuple[Path, str]:
     repo = root / "scratch-repo"
     subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
     (repo / "f.txt").write_text("x\n")
-    for args in (["add", "f.txt"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"]):
+    for args in (
+        ["add", "f.txt"],
+        ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c"],
+    ):
         subprocess.run(["git", "-C", str(repo), *args], check=True)
     sha = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+        ["git", "-C", str(repo), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
     ).stdout.strip()
     return repo, sha
 
@@ -44,7 +50,10 @@ def test_only_inline_hex_spans_outside_fences_are_read() -> None:
 def test_only_commits_in_the_repository_resolve(tmp_path: Path) -> None:
     repo, sha = scratch_repo(tmp_path)
     blob = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "HEAD:f.txt"], check=True, capture_output=True, text=True
+        ["git", "-C", str(repo), "rev-parse", "HEAD:f.txt"],
+        check=True,
+        capture_output=True,
+        text=True,
     ).stdout.strip()
     exists = commit_checker(repo)
     text = f"real `{sha[:7]}`, full `{sha}`, a file `{blob[:9]}`, made up `badc0de`"

@@ -305,7 +305,11 @@ class Hub:
                 task_updates,
                 restart,
             )
-            unresolved = hc.unresolved_hashes(text, self.commit_exists) if self.commit_exists else []
+            unresolved = (
+                hc.unresolved_hashes(text, self.commit_exists)
+                if self.commit_exists
+                else []
+            )
             return messages.next_after_post(seq, unresolved)
 
         @mcp.tool(description=TOOL_READ)
