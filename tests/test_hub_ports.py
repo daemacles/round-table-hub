@@ -8,9 +8,13 @@ and task-sink ports without touching git or monkey-patching fields after `__init
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from roundtable import restart_vote as rv
 from roundtable.console import Console
 from roundtable.engine import Engine
 from roundtable.hub_ports import FileTaskSink
@@ -164,3 +168,38 @@ def test_file_task_sink_writes_atomically_and_reports_os_errors(tmp_path: Path) 
     assert bad_sink({"tasks": []}) is False
     assert len(warnings) == 1
     assert "could not write" in warnings[0]
+
+
+def test_git_merge_watcher_attaches_all_three_engine_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Default `GitMergeWatcher.attach` wires merge lock, branch, and scope checks on git."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    def git(*args: str) -> None:
+        subprocess.run(
+            ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True
+        )
+    subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
+    (repo / "seed.md").write_text("seed\n", encoding="utf-8")
+    git("add", "seed.md")
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
+    git("checkout", "-qb", "agents/probe")
+    (repo / "secret.md").write_text("hidden\n", encoding="utf-8")
+    git("add", "secret.md")
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "probe")
+    git("checkout", "-q", "main")
+
+    monkeypatch.setenv(rv.REPO_ENV, str(repo))
+    hub = Hub(
+        _make_engine(),
+        Console(tmp_path / "console.log"),
+        port=0,
+        web=False,
+    )
+    assert hub.repo == repo
+    assert hub.engine.merge_running() is False
+    assert hub.engine.branch_check("agents/probe") is None
+    assert hub.engine.branch_check("agents/missing") is not None
+    assert hub.engine.scope_check("agents/probe", ("seed.md",)) == ["secret.md"]
+    assert hub.engine.scope_check("agents/probe", ("seed.md", "secret.md")) == []

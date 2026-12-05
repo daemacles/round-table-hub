@@ -129,7 +129,7 @@ class Hub:
         post_checks: Sequence[pc.PostCheck] | None = None,
         *,
         commit_exists: hc.CommitExists | None = None,
-        merge_watcher: hub_ports.GitMergeWatcher | Any | None = None,
+        merge_watcher: hub_ports.MergeWatcher | None = None,
         task_sink: Callable[[dict[str, Any]], bool] | None = None,
     ) -> None:
         """Builds the MCP server and HTTP routes around an engine.

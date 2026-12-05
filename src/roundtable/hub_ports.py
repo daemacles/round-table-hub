@@ -8,7 +8,7 @@ import json
 import os
 from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from roundtable import hash_check as hc
 from roundtable import reconcile
@@ -16,6 +16,28 @@ from roundtable import restart_vote as rv
 from roundtable.console import Console
 from roundtable.engine import Engine, Refusal
 from roundtable.reconcile import pushed_branch_checker, pushed_scope_checker
+
+
+class MergeWatcher(Protocol):
+    """Port interface connecting a hub session to repository merge locks and commit state."""
+
+    def attach(
+        self, engine: Engine, console: Console
+    ) -> tuple[Path | None, hc.CommitExists | None]:
+        """Wires merge guards onto `engine` and returns the repository path and commit probe."""
+        ...
+
+    def landed_commits(
+        self,
+        ids: Iterable[str],
+        *,
+        tasks_file: Path | None,
+        console: Console,
+        repo: Path | None,
+        git_runner: Callable[[Path], Callable[[list[str]], int]] | None = None,
+    ) -> dict[str, str]:
+        """Returns commits confirmed on `main` for `ids`."""
+        ...
 
 
 class GitMergeWatcher:
