@@ -9,6 +9,11 @@
 #   ./land.sh --no-test  skip the test run after merging
 #   ./land.sh --no-md-wrap
 #                                skip the markdown line-width check on the lines the run merged
+#   ./land.sh --no-lint
+#                                skip the Python linters on the merged result. They run when the
+#                                repository configures ruff, in ruff.toml, .ruff.toml or
+#                                [tool.ruff] in pyproject.toml, because a check no seat has to
+#                                remember is the only kind that holds (docs/notes/meta-log.md, row 40)
 #   ./land.sh --prune    also delete agents/* branches main now contains, except wip
 #   ./land.sh --check-owns
 #                                also hold back a branch whose task changed files it did not claim
@@ -51,8 +56,15 @@
 
 set -euo pipefail
 
+# Reports whether the repository asks for ruff, which decides whether the lint step has anything to
+# say. A repository with no ruff config is not asked to satisfy one.
+ruff_is_configured() {
+    [[ -f ruff.toml || -f .ruff.toml ]] && return 0
+    [[ -f pyproject.toml ]] && grep -q '^\[tool\.ruff' pyproject.toml
+}
+
 main() {
-    local dry_run=0 run_tests=1 prune=0 check_owns=0 run_md_wrap=1 review_check=1
+    local dry_run=0 run_tests=1 prune=0 check_owns=0 run_md_wrap=1 review_check=1 run_lint=1
     local tasks_file=transcripts/tasks.json
     local -a only=()
     # How to run Python. Overridable so tests/test_land.py can run this script with the
@@ -82,6 +94,7 @@ main() {
             -n | --dry-run) dry_run=1 ;;
             --no-test) run_tests=0 ;;
             --no-md-wrap) run_md_wrap=0 ;;
+            --no-lint) run_lint=0 ;;
             --prune) prune=1 ;;
             --check-owns) check_owns=1 ;;
             --allow-unreviewed) review_check=0 ;;
@@ -356,6 +369,33 @@ main() {
         if ! "${py[@]}" scripts/check_md_wrap.py --diff "$start"; then
             echo "Rewrap each line named above to the limit, or mark one that is correct as" \
                 "written with \`md-wrap: allow\`. To undo every merge: git reset --hard $start" >&2
+            echo "No merge record was written, so nothing needs undoing there." >&2
+            return 1
+        fi
+    fi
+
+    if ((run_lint)) && ((${#merged[@]})) && ruff_is_configured; then
+        # The linters run on the merged result, beside the tests, because a seat's own check list is
+        # whatever it remembered: two lint errors reached a reviewer before landing, and `land.sh`
+        # ran nothing that would have caught them (docs/notes/meta-log.md, row 40). It runs before
+        # the tests for the width check's reason - seconds, and a finding needs no test run to
+        # explain it. A failure leaves the merges in place to undo, as the width check does, so no
+        # merge record is written and the branches stay where they are.
+        echo
+        echo "Linting the merged main..."
+        # Overridable for the same reason as LAND_TESTS: a test needs to make this step fail without
+        # installing anything, and a repository that keeps ruff elsewhere can point at it.
+        local -a ruff=(${LAND_RUFF:-uv run python -m ruff check})
+        local lint_ok=1
+        if ! "${ruff[@]}" .; then
+            lint_ok=0
+        fi
+        if ! "${ruff[@]}" --select D .; then
+            lint_ok=0
+        fi
+        if ((lint_ok == 0)); then
+            echo "Fix each finding above, or run this script with --no-lint to skip the linters." >&2
+            echo "To undo every merge: git reset --hard $start" >&2
             echo "No merge record was written, so nothing needs undoing there." >&2
             return 1
         fi

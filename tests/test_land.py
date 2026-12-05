@@ -61,15 +61,23 @@ def approve_at_tip(repo: Path, branch: str, task_id: str) -> str:
     return git(repo, "rev-parse", f"{branch}^{{commit}}").strip()
 
 
-def run(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    """Runs the script in `repo`, skipping its own test run, with pytest's interpreter."""
+def run(
+    repo: Path, *args: str, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Runs the script in `repo`, skipping its own test run, with pytest's interpreter.
+
+    Args:
+        repo: Repository to run in.
+        args: Extra command-line flags.
+        env: Additional variables, for a run that must point a gate step at a stub.
+    """
     return subprocess.run(
         ["bash", "land.sh", "--no-test", *args],
         cwd=repo,
         capture_output=True,
         text=True,
         check=False,
-        env={**os.environ, "LAND_PYTHON": sys.executable},
+        env={**os.environ, "LAND_PYTHON": sys.executable, **(env or {})},
     )
 
 
@@ -796,3 +804,95 @@ def test_only_says_a_branch_is_not_outstanding_without_inventing_a_reason(repo: 
     out = run(repo, "--only", "agents/never-pushed")
     assert out.returncode == 1, out.stdout + out.stderr
     assert "it is not outstanding" in out.stderr
+
+
+def a_pushed_task(repo: Path) -> None:
+    """Puts one approved, mergeable task on the ledger so a gate step is the only thing to watch."""
+    add_branch(repo, "agents/a", "src/a.py")
+    write_ledger(
+        repo,
+        {
+            "id": "T1",
+            "branch": "agents/a",
+            "status": "pushed",
+            "owns": ["src/a.py"],
+            "needs": [],
+            "reviews": [approval(repo, "agents/a")],
+        },
+    )
+
+
+def a_ruff_that_finds_something(repo: Path) -> str:
+    """Returns the path of a stand-in for ruff that reports one finding and exits non-zero."""
+    stub = repo / "failing-ruff.sh"
+    stub.write_text("#!/bin/sh\necho 'D100 Missing docstring' >&2\nexit 1\n")
+    stub.chmod(0o755)
+    return str(stub)
+
+
+def a_ruff_that_fails_only_the_doc_run(repo: Path) -> str:
+    """Returns a stand-in for ruff that passes the plain run and fails the `--select D` one."""
+    stub = repo / "doc-failing-ruff.sh"
+    stub.write_text(
+        '#!/bin/sh\nfor arg in "$@"; do [ "$arg" = "--select" ] && exit 1; done\nexit 0\n'
+    )
+    stub.chmod(0o755)
+    return str(stub)
+
+
+def test_a_lint_finding_fails_the_run_without_telling_the_hub_it_landed(repo: Path) -> None:
+    # Row 40: this script ran the tests and the width check and no linter, so a lint error reached
+    # main unless a reviewer happened to think of ruff. This is the check that replaces that habit.
+    a_pushed_task(repo)
+    (repo / "ruff.toml").write_text('[lint]\nextend-select = ["D"]\n')
+    out = run(repo, env={"LAND_RUFF": a_ruff_that_finds_something(repo)})
+    assert out.returncode == 1, out.stdout + out.stderr
+    assert "Linting the merged main..." in out.stdout
+    assert "--no-lint" in out.stderr
+    # Like the width and test gates, the merges stay for the operator to undo and the run reports
+    # how; what it must not do is write the record that calls the task merged.
+    assert "git reset --hard" in out.stderr
+    assert read_record(repo) is None
+
+
+def test_a_clean_lint_run_lands_and_says_so(repo: Path) -> None:
+    # The step is a gate, not a warning: the same branch lands once the linters pass, so a seat can
+    # tell a held merge from a run that never looked at lint at all.
+    a_pushed_task(repo)
+    (repo / "ruff.toml").write_text("[lint]\n")
+    out = run(repo, env={"LAND_RUFF": "/bin/true"})
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "Linting the merged main..." in out.stdout
+    assert merged_already(repo, "agents/a")
+    assert read_record(repo) == ["T1"]
+
+
+def test_both_linter_runs_are_required(repo: Path) -> None:
+    # `ruff check .` and `ruff check --select D .` are separate commands, and a project's config can
+    # pass one while failing the other, so neither is allowed to answer for the other.
+    a_pushed_task(repo)
+    (repo / "ruff.toml").write_text("[lint]\n")
+    out = run(repo, env={"LAND_RUFF": a_ruff_that_fails_only_the_doc_run(repo)})
+    assert out.returncode == 1, out.stdout + out.stderr
+    assert read_record(repo) is None
+
+
+def test_the_lint_step_is_skipped_when_ruff_is_not_configured(repo: Path) -> None:
+    # A repository that asks for nothing is not asked for ruff. The fixtures in this file have no
+    # ruff config, which is what keeps this step from deciding every other test here.
+    a_pushed_task(repo)
+    out = run(repo, env={"LAND_RUFF": "/nonexistent/ruff"})
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "Linting the merged main" not in out.stdout
+    assert merged_already(repo, "agents/a")
+
+
+def test_no_lint_skips_the_linters(repo: Path) -> None:
+    # Every other gate has an escape for the operator who means it; a lint error that is someone
+    # else's, found after the merge, is the case that needs it.
+    a_pushed_task(repo)
+    (repo / "ruff.toml").write_text('[lint]\nextend-select = ["D"]\n')
+    out = run(repo, "--no-lint", env={"LAND_RUFF": a_ruff_that_finds_something(repo)})
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "Linting the merged main" not in out.stdout
+    assert merged_already(repo, "agents/a")
