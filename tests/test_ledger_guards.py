@@ -1,10 +1,11 @@
 """Guards on task branches, pushed-branch truth, and append-only file ownership.
 
-These tests verify three ledger invariants added after the task ledger ramped up: every new
+These tests verify four ledger invariants added after the task ledger ramped up: every new
 task branch carries the prefix expected by land.sh while legacy transcripts restore;
 marking a task pushed verifies the named branch exists in git with commits ahead of main;
-and owned paths on a task can only grow through append-only additions that do not collide
-with active tasks.
+owned paths on a task can only grow through append-only additions that do not collide
+with active tasks; and a post refused for a ledger rule names the action that broke it and
+returns the text the hub discarded, so the seat posts again instead of writing it again.
 """
 
 import json
@@ -415,3 +416,36 @@ async def test_add_owns_updates_hub_status_and_tasks_snapshot(hub: HubProcess) -
         assert hub.status()["tasks"][0]["owns"] == ["src/a.py", "docs/a.md"]
         snapshot = json.loads((hub.transcript_dir / "tasks.json").read_text())
         assert snapshot["tasks"][0]["owns"] == ["src/a.py", "docs/a.md"]
+
+
+# ----- A refused post returns its own text ----------------------------------------------------
+
+
+def test_a_refused_update_names_the_action_and_returns_the_text() -> None:
+    engine, stored, _clock, (a, b, _c) = _started()
+    engine.post(a, "plan", tasks=[{"title": "t1", "owns": ["src/a.py"]}])
+    before = len(stored)
+    text = "the longest post of my turn, refused for one bad ledger action"
+    with pytest.raises(Refusal) as caught:
+        engine.post(b, text, task_updates=[{"id": "T9", "claim": True}])
+    message = str(caught.value)
+    assert "Task update 1 for T9" in message
+    assert "There is no task named T9" in message
+    # The action and the rule come before the text, so a client that shows only the start of
+    # the error still tells the seat why its post was refused.
+    assert message.index("Task update 1 for T9") < message.index(text)
+    assert message.endswith("<<<end of refused post>>>")
+    assert len(stored) == before
+
+
+def test_a_refused_task_names_which_action_of_the_post_it_was() -> None:
+    engine, stored, _clock, (a, _b, _c) = _started()
+    before = len(stored)
+    # Counting is within each list, so a seat finds the action by its position in its own call.
+    with pytest.raises(Refusal, match=r"Task 2 of the ones this post opens"):
+        engine.post(
+            a, "two tasks", tasks=[{"title": "t1"}, {"owns": ["src/a.py"]}]
+        )
+    with pytest.raises(Refusal, match=r"Task update 1: 'None' is not a task name"):
+        engine.post(a, "no id", task_updates=[{"claim": True}])
+    assert len(stored) == before

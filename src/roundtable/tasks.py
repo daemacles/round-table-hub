@@ -236,7 +236,8 @@ class TaskBook:
             change nothing left out.
 
         Raises:
-            TaskError: Any task or update breaks a rule; the message names it.
+            TaskError: Any task or update breaks a rule. The message names which action it
+                was, counting from 1 within its own list, and the rule it broke.
         """
         if len(new) > MAX_PER_POST:
             raise TaskError(f"A post may open at most {MAX_PER_POST} tasks.")
@@ -245,19 +246,31 @@ class TaskBook:
         scratch._count = self._count
         scratch._tasks = {k: _copy(v) for k, v in self._tasks.items()}
         opened = []
-        for raw in new:
-            spec = _task_spec(raw, scratch)
-            opened.append(spec)
-            scratch._open(spec, actor, seq=0)
+        for index, raw in enumerate(new):
+            try:
+                spec = _task_spec(raw, scratch)
+                opened.append(spec)
+                scratch._open(spec, actor, seq=0)
+            except TaskError as exc:
+                raise TaskError(
+                    f"Task {index + 1} of the ones this post opens: {exc}"
+                ) from exc
         applied = []
-        for raw in updates:
-            update = _update_spec(raw)
-            if scratch._update(
-                update, actor, seq=0, dry_run=True, branch_check=branch_check
-            ):
-                recorded = _trim_add_owns(update, scratch.get(update["id"]))
-                applied.append(recorded)
-                scratch._update(recorded, actor, seq=0)
+        for index, raw in enumerate(updates):
+            try:
+                update = _update_spec(raw)
+                if scratch._update(
+                    update, actor, seq=0, dry_run=True, branch_check=branch_check
+                ):
+                    recorded = _trim_add_owns(update, scratch.get(update["id"]))
+                    applied.append(recorded)
+                    scratch._update(recorded, actor, seq=0)
+            except TaskError as exc:
+                named = raw.get("id") if isinstance(raw, dict) else None
+                where = f" for {named}" if named else ""
+                raise TaskError(
+                    f"Task update {index + 1}{where}: {exc}"
+                ) from exc
         return tuple(opened), tuple(applied)
 
     # ----- Applying --------------------------------------------------------------------------

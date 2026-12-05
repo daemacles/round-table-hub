@@ -512,7 +512,7 @@ class Engine:
                 branch_check=self.branch_check,
             )
         except tasks_mod.TaskError as exc:
-            raise Refusal(f"{exc} Nothing was posted.") from exc
+            raise Refusal(messages.refuse_ledger(str(exc), text)) from exc
         heads_down = self._heads_down_requests(seat.name, task_updates or [], updates)
         vote = self._check_restart(seat.name, restart, text)
         entry = self._append(
