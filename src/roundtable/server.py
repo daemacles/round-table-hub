@@ -238,11 +238,14 @@ class Hub:
             self._verified = {}
         recorded = self._record[1]
         run = reconcile.git_runner(self.repo)
+        result: dict[str, str] = {}
         for task in ids:
             sha = recorded.get(task)
             if sha and task not in self._verified and reconcile.commit_landed(run, sha):
                 self._verified[task] = sha
-        return {t: self._verified[t] for t in ids if t in self._verified}
+            if task in self._verified:
+                result[task] = self._verified[task]
+        return result
 
     # ----- Change notification ---------------------------------------------------------------
 
