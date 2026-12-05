@@ -176,37 +176,8 @@ class FileTaskSink:
         return True
 
 
-class HumanQueue(Protocol):
-    """Port for the store a human message waits in while a turn holds the token.
-
-    Jim's decision (transcript entry 2109) is that a message typed during a turn survives a
-    crash or a stop by hand, which needs a store the process does not own. The engine calls
-    `save` whenever the waiting list changes and `load` once, while restoring; it never
-    touches a path, so a test can hand it `MemoryHumanQueue` and a restart can hand it a file.
-    """
-
-    def load(self) -> tuple[dict[str, Any], ...]:
-        """Returns the waiting messages, oldest first, as `save` wrote them.
-
-        Returns:
-            One mapping per message with keys `text` and `seq`. `seq` is the entry the message
-            was recorded at, or `None` while it had not been recorded yet; an empty tuple when
-            nothing waits. A store that cannot read answers empty rather than raising, since a
-            queue nobody can read must not stop a session from reopening.
-        """
-        ...
-
-    def save(self, items: Sequence[dict[str, Any]]) -> None:
-        """Writes the whole waiting list, replacing what was there.
-
-        Args:
-            items: One mapping per waiting message, in the order typed, with `text` and `seq`.
-        """
-        ...
-
-
 class MemoryHumanQueue:
-    """A `HumanQueue` that lives only as long as the process.
+    """A `roundtable.engine.HumanQueue` that lives only as long as the process.
 
     A hub with no writable store beside its transcript still delivers a message typed during a
     turn, but the message does not survive a stop. `cli` names the queue it wired, so the
@@ -227,7 +198,7 @@ class MemoryHumanQueue:
 
 
 class FileHumanQueue:
-    """A `HumanQueue` as a file beside the transcript, written the way the task sink writes.
+    """A `roundtable.engine.HumanQueue` as a file beside the transcript, atomic as the task sink.
 
     The file is the only place a message exists between the moment it is typed and the moment
     it is recorded in the transcript, so it is replaced atomically through a sibling temporary

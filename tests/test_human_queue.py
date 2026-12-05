@@ -304,3 +304,29 @@ def test_the_queue_file_belts_alongside_its_transcript(tmp_path) -> None:
     """Two sessions in one directory must not read each other's waiting messages."""
     transcript = tmp_path / "2026-12-05T15-00-00Z.jsonl"
     assert cli._queue_path(transcript) == tmp_path / "2026-12-05T15-00-00Z-human-queue.json"
+
+
+def test_a_session_restored_in_the_lobby_still_keeps_its_queue(tmp_path) -> None:
+    """The lobby path returned before the store was wired, so every later message was memory-only."""
+    _lobby, _stored, clock, _keys = make(None)
+    joined = Engine(Limits(random_first=False), sink=lambda _e: None, clock=clock)
+    joined.join("claude", "Claude Code")
+    joined.join("gemini", "Antigravity")  # a transcript with no round: the lobby
+
+    path = tmp_path / "session-human-queue.json"
+    reopened = Engine.restore(
+        list(joined._entries),
+        Limits(),
+        sink=lambda _entry: None,
+        clock=FakeClock(),
+        queue=hub_ports.FileHumanQueue(path, lambda _line: None),
+    )
+    assert reopened.state.name == "LOBBY", "the transcript has to reopen in the lobby"
+
+    reopened.start("goal")
+    reopened.human_say("typed during the first turn")
+
+    assert path.is_file(), "a hub restarted before its first round saved nothing, silently"
+    assert hub_ports.FileHumanQueue(path, lambda _line: None).load() == (
+        {"text": "typed during the first turn", "seq": None},
+    )

@@ -986,6 +986,8 @@ class Engine:
                 turn is recorded now, before any seat or the human writes again, so it keeps its
                 place ahead of anything written after the restart. `None` restores the behaviour
                 of a session whose queue lived only in memory: nothing to adopt, nothing lost.
+                Whether the session reopens running, paused, in the lobby or ended, the store is
+                wired and read, because a path that skipped it would lose a message in silence.
 
         Raises:
             ValueError: The transcript is empty or does not start with a session-start event.
@@ -996,7 +998,7 @@ class Engine:
         # below take their own numbers, because it is compared against the entry numbers the
         # waiting human messages were stamped with.
         stopped_at = max((entry.seq for entry in entries), default=0)
-        engine = cls(limits, sink, clock, log, _restoring=True)
+        engine = cls(limits, sink, clock, log, queue=queue, _restoring=True)
         engine._entries = list(entries)
         ended = False
         # The agreement behind the restart this restore follows, if the agents agreed to it.
@@ -1053,6 +1055,11 @@ class Engine:
                 or ev.get("type") in ("join", "rejoin")
             ):
                 seat.cursor = entry.seq
+        # Adopted before any early return, so no path can leave a waiting message unread: a
+        # session restored in the lobby or already ended would otherwise carry no store and
+        # quietly keep the next message in memory alone.
+        if queue is not None:
+            engine._adopt_queued(queue, stopped_at)
         if ended:
             engine._state = State.ENDED
             return engine
@@ -1081,8 +1088,6 @@ class Engine:
                 {"type": rv.EV_CANCELLED, "by": HUB, "reason": why},
             )
         engine._system(messages.ev_reopened(), {"type": rv.EV_REOPEN})
-        if queue is not None:
-            engine._adopt_queued(queue, stopped_at)
         if agreed is not None:
             engine._restore_leases(agreed)
         engine._resume_on_rejoin = True
