@@ -64,11 +64,13 @@ def test_an_update_reading_every_known_field_still_passes() -> None:
             "heads_down": True,
             "add_owns": ["src/b.py"],
             "branch": "agents/topic",
+            "status": "pushed",
             "review": "approve",
             "tip": "abc1234",
         }
     )
     assert spec["claim"] is True
+    assert spec["status"] == "pushed"
     assert spec["add_owns"] == ["src/b.py"]
     assert spec["review"] == "approve"
 
@@ -80,11 +82,15 @@ def test_an_update_reading_every_known_field_still_passes() -> None:
 async def test_a_mistyped_top_level_post_argument_reaches_the_hub_as_nothing(
     hub: HubProcess,
 ) -> None:
-    """Pinned limitation: the MCP layer drops an unknown argument before the hub sees it.
+    """Pins a library limitation, not a promise the hub makes.
 
-    Refusing this from the hub needs a `**kwargs` parameter, and the library's own validator
-    turns that into a required field named `extra` - so the seat's habit is the check: read
-    the board after a ledger update, as `#1437` did. See row 49 of `docs/notes/meta-log.md`.
+    An argument outside a tool's declared parameters is dropped in the library's validation,
+    before the hub can see it: `**kwargs` is no help, because the same validator turns it
+    into a required field named `extra`. Middleware over the raw request could still refuse
+    one, at a cost no typo tonight justified (Claude, `#1451`). **When this test fails, the
+    library has started refusing extras: delete it and rely on that refusal** rather than
+    reinstating a check here. Until then the check is the seat's habit - read the board after
+    a ledger update, as `#1437` did. Row 49 of `docs/notes/meta-log.md`.
     """
     async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
         await a.join()
@@ -99,12 +105,19 @@ async def test_a_mistyped_top_level_post_argument_reaches_the_hub_as_nothing(
         )
         assert ok, reply
         await b.wait_until("your_turn")
-        ok, reply = await b.call(
+        ok, reply = await b.call("post", key=b.key, text="passing", kind="pass")
+        assert ok, reply
+        await a.wait_until("your_turn")
+        # The payload is one the ledger would refuse outright if it arrived: `status:
+        # pushed` names a branch that does not exist. Success therefore can only mean
+        # the argument was dropped on the way in.
+        ok, reply = await a.call(
             "post",
-            key=b.key,
+            key=a.key,
             text="an update the hub never receives",
-            task_update=[{"id": "T1", "claim": True}],
+            task_update=[
+                {"id": "T1", "status": "pushed", "branch": "agents/does-not-exist"}
+            ],
         )
         assert ok, reply
-        board = hub.human("/tasks")["text"]
-        assert "claimed" in board and "pushed" not in board
+        assert "does-not-exist" not in hub.human("/tasks")["text"]
