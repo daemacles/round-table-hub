@@ -20,11 +20,12 @@ import subprocess
 import sys
 import tempfile
 import time
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
+from urllib.parse import urljoin, urlparse
 
 import httpx
-import websockets
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
@@ -35,6 +36,141 @@ VENDOR_ASSETS = (
     "/ui/static/vendor/katex/katex.min.css",
     "/ui/static/vendor/mermaid.min.js",
 )
+
+JS_MIME_TYPES: frozenset[str] = frozenset({"application/javascript", "text/javascript"})
+
+
+def is_valid_js_mime(content_type: str | None) -> bool:
+    """Checks whether an HTTP content type header declares JavaScript.
+
+    Args:
+        content_type: Raw response content type header or CDP MIME string, or `None` when absent.
+
+    Returns:
+        `True` when the media type matches an accepted JavaScript type.
+    """
+    if not content_type:
+        return False
+    media = content_type.split(";", 1)[0].strip().lower()
+    return media in JS_MIME_TYPES
+
+
+class _ScriptSrcParser(HTMLParser):
+    """Collects `src` attribute values from `<script>` tags in HTML order."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.sources: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() != "script":
+            return
+        for key, value in attrs:
+            if key.lower() == "src" and value:
+                self.sources.append(value)
+
+
+def extract_script_urls(html: str, page_url: str) -> list[str]:
+    """Resolves unique script URLs referenced by `<script src>` elements in HTML.
+
+    Args:
+        html: Page HTML markup served for the web client.
+        page_url: Base URL used to resolve relative script paths.
+
+    Returns:
+        Deduplicated absolute URLs in document order.
+    """
+    parser = _ScriptSrcParser()
+    parser.feed(html)
+    seen: set[str] = set()
+    urls: list[str] = []
+    for raw in parser.sources:
+        resolved = urljoin(page_url, raw)
+        if resolved not in seen:
+            seen.add(resolved)
+            urls.append(resolved)
+    return urls
+
+
+def _header_ci(headers: dict[str, Any], target: str) -> str | None:
+    for key, value in headers.items():
+        if key.lower() == target:
+            return str(value)
+    return None
+
+
+def _format_console_args(args: list[dict[str, Any]]) -> str:
+    parts: list[str] = []
+    for arg in args:
+        if "value" in arg:
+            parts.append(str(arg["value"]))
+        elif "description" in arg:
+            parts.append(str(arg["description"]))
+        else:
+            parts.append(str(arg.get("type", "")))
+    return " ".join(part for part in parts if part)
+
+
+class BrowserGuard:
+    """Collects runtime exceptions, console errors, and invalid script responses from CDP events.
+
+    Records events received between CDP commands on a single page session so every load and
+    interaction can fail cleanly when Chrome hits a JS error or serves scripts with the wrong MIME.
+    """
+
+    def __init__(self) -> None:
+        """Initializes empty error buckets for one Chrome session."""
+        self.page_errors: list[str] = []
+        self.console_errors: list[str] = []
+        self.script_mime_errors: list[str] = []
+        self.script_urls: set[str] = set()
+
+    def record(self, msg: dict[str, Any]) -> None:
+        """Inspects one CDP event frame and records any browser failure it carries.
+
+        Args:
+            msg: Decoded JSON object received on the Chrome DevTools WebSocket.
+        """
+        method = msg.get("method")
+        params = msg.get("params") or {}
+        if method == "Runtime.exceptionThrown":
+            details = params.get("exceptionDetails") or {}
+            exc = details.get("exception") or {}
+            desc = exc.get("description") or details.get("text") or "uncaught page exception"
+            self.page_errors.append(str(desc))
+        elif method == "Runtime.consoleAPICalled" and params.get("type") == "error":
+            text = _format_console_args(params.get("args") or []) or "console.error"
+            self.console_errors.append(text)
+        elif method == "Network.responseReceived":
+            response = params.get("response") or {}
+            url = str(response.get("url") or "")
+            is_script = params.get("type") == "Script" or urlparse(url).path.endswith(".js")
+            if not is_script:
+                return
+            self.script_urls.add(url)
+            status = response.get("status")
+            headers = response.get("headers") or {}
+            mime = response.get("mimeType") or _header_ci(headers, "content-type")
+            if status not in (200, 304) or not is_valid_js_mime(mime):
+                self.script_mime_errors.append(
+                    f"{url} status={status!r} mime={mime!r}"
+                )
+        elif method == "Network.loadingFailed" and params.get("type") == "Script":
+            reason = params.get("errorText") or "script load failed"
+            self.script_mime_errors.append(str(reason))
+
+    def errors(self) -> list[str]:
+        """Returns all recorded browser errors prefixed by guard category."""
+        return [
+            *(f"page error: {item}" for item in self.page_errors),
+            *(f"console error: {item}" for item in self.console_errors),
+            *(f"script load/MIME error: {item}" for item in self.script_mime_errors),
+        ]
+
+    def assert_clean(self) -> None:
+        """Raises `AssertionError` if any page, console, or script MIME error was observed."""
+        found = self.errors()
+        assert not found, "browser guards failed:\n" + "\n".join(found)
 
 # Headless Chrome has no audio to hear and no notification permission to grant, so the alert
 # scenario counts oscillator nodes and Notification constructions instead. `requestPermission`
@@ -114,14 +250,16 @@ def free_port() -> int:
 class CdpClient:
     """Minimal Chrome DevTools Protocol client over one page WebSocket."""
 
-    def __init__(self, ws: Any) -> None:
+    def __init__(self, ws: Any, guard: BrowserGuard | None = None) -> None:
         """Bind to an open CDP WebSocket connection.
 
         Args:
             ws: Connected `websockets` client pointing at a Chrome page target.
+            guard: Optional `BrowserGuard` capturing asynchronous CDP error events.
         """
         self._ws = ws
         self._next_id = 0
+        self.guard = guard if guard is not None else BrowserGuard()
 
     async def call(
         self, method: str, params: dict[str, Any] | None = None
@@ -146,10 +284,16 @@ class CdpClient:
         while True:
             msg = json.loads(await self._ws.recv())
             if msg.get("id") != cmd_id:
+                self.guard.record(msg)
                 continue
             if "error" in msg:
                 raise RuntimeError(f"CDP error on {method}: {msg['error']}")
             return msg["result"]
+
+    async def assert_no_browser_errors(self) -> None:
+        """Flushes pending CDP events via a round-trip eval and asserts no browser errors."""
+        await self.eval("true")
+        self.guard.assert_clean()
 
     async def eval(self, expression: str) -> Any:
         """Evaluate a JavaScript expression in the page and return its JSON value.
@@ -332,14 +476,26 @@ async def run_cdp_assertions(
         AssertionError: Any DOM, XSS, rendering, or resizing check failed.
         TimeoutError: Page hydration or Mermaid rendering did not settle in time.
     """
+    # Imported here rather than at module import so unit tests can load the pure browser-guard
+    # helpers without passing `--with websockets`.
+    import websockets
+
     async with (
         httpx.AsyncClient(timeout=5.0) as client,
         websockets.connect(ws_url, max_size=8_000_000) as ws,
     ):
         cdp = CdpClient(ws)
+        await cdp.call("Page.enable")
+        await cdp.call("Runtime.enable")
+        await cdp.call("Network.enable")
+        await cdp.call("Page.navigate", {"url": f"{base}/ui/"})
         await cdp.wait_until(
             "document.documentElement?.dataset?.rtReady === 'true' && "
             "document.getElementById('conn-label')?.textContent === 'connected'"
+        )
+        await cdp.assert_no_browser_errors()
+        assert any(url.endswith("/app.js") for url in cdp.guard.script_urls), (
+            f"app.js response not recorded by browser guard: {sorted(cdp.guard.script_urls)}"
         )
         assert await cdp.eval("Boolean(window.mermaid)") is False, (
             "mermaid.min.js loaded eagerly without any mermaid block"
@@ -1493,6 +1649,9 @@ async def run_cdp_assertions(
         assert nav_check["inView"] is True, nav_check
         print(f"PASS message anchors (/ui/#{tseq}) and clickable #seq jump links")
 
+        await cdp.assert_no_browser_errors()
+        print("PASS browser guards (zero page errors, zero console errors, valid .js MIME)")
+
         if screenshot_path is not None:
             shot = await cdp.call("Page.captureScreenshot", {"format": "png"})
             screenshot_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1538,6 +1697,28 @@ def run_checks(screenshot_path: Path | None) -> None:
                     f"missing vendor asset {asset}: {resp.status_code}"
                 )
 
+            page_resp = httpx.get(f"{base}/ui/", timeout=5.0)
+            assert page_resp.status_code == 200, (
+                f"missing UI page /ui/: {page_resp.status_code}"
+            )
+            script_urls = list(
+                dict.fromkeys(
+                    [
+                        *extract_script_urls(page_resp.text, f"{base}/ui/"),
+                        *(f"{base}{asset}" for asset in VENDOR_ASSETS if asset.endswith(".js")),
+                    ]
+                )
+            )
+            for script_url in script_urls:
+                sresp = httpx.get(script_url, timeout=5.0)
+                assert sresp.status_code == 200, (
+                    f"missing script asset {script_url}: {sresp.status_code}"
+                )
+                content_type = sresp.headers.get("content-type")
+                assert is_valid_js_mime(content_type), (
+                    f"invalid JS MIME type for {script_url}: {content_type!r}"
+                )
+
             chrome = subprocess.Popen(
                 [
                     "google-chrome",
@@ -1547,7 +1728,7 @@ def run_checks(screenshot_path: Path | None) -> None:
                     "--no-sandbox",
                     "--disable-gpu",
                     "--window-size=1280,900",
-                    f"{base}/ui/",
+                    "about:blank",
                 ],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
