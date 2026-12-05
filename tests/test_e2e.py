@@ -319,6 +319,22 @@ async def test_a_turn_that_carries_the_ledger_says_so_before_the_entries(hub: Hu
         assert header.endswith("; tasks below"), text
 
 
+async def test_an_open_ask_alone_is_named_without_promising_tasks(hub: HubProcess) -> None:
+    """`asks` participates in the suffix, and a block that is empty is not promised."""
+    async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
+        await a.join()
+        await b.join()
+        hub.human("/start lead")
+        await a.wait_until("your_turn")
+
+        ok, reply = await a.call("post", key=a.key, text="one ask", asks=["pick a colour"])
+        assert ok, reply
+        text = await b.wait_until("your_turn")
+        assert "Open asks for the human" in text, text
+        assert "Tasks not yet merged:" not in text, text
+        header = next(line for line in text.splitlines() if line.startswith("New entries: "))
+        assert header.endswith("; asks below"), text
+
 
 def _is_entry(line: str) -> bool:
     """Whether a line of delivered text opens an entry rather than continuing one."""
