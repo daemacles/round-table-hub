@@ -42,6 +42,7 @@ from pathlib import Path
 # The task statuses the hub writes, spelled as `roundtable.tasks` spells them. An unrecognized
 # status holds the branch rather than merging it, so a rename on the far side shows up as a held
 # branch instead of work landing early.
+APPROVE_VERDICT = "approve"
 READY_STATUSES = frozenset({"pushed"})
 # Work not finished: the branch must not land on main.
 BUSY_STATUSES = frozenset({"open", "claimed"})
@@ -235,6 +236,97 @@ def _status_hold(task: dict) -> str | None:
     return f"{tid} has unknown status {status!r}"
 
 
+def _scope_hold(branch: str, tasks: list[dict], main_ref: str, repo: Path) -> str | None:
+    """Returns why this branch reaches outside its declared paths, or `None` when it does not.
+
+    Args:
+        branch: The branch being judged.
+        tasks: Every ledger entry that names this branch.
+        main_ref: Ref used for the three-dot diff.
+        repo: Repository to run git in.
+    """
+    # A cancelled task has given up its claim on the branch, so it cannot license files on
+    # it either: the scope that is checked is the scope of the work actually landing.
+    live = [
+        task
+        for task in tasks
+        if str(task.get("status", "open")) not in CANCELLED_STATUSES
+    ]
+    owns = [path for task in live for path in task.get("owns") or []]
+    ids = " and ".join(str(task.get("id")) for task in live)
+    offenders = outside_scope(branch, owns, main_ref, repo) if owns else []
+    if not offenders:
+        return None
+    shown = ", ".join(offenders[:5]) + (", ..." if len(offenders) > 5 else "")
+    return f"{ids} changed {len(offenders)} file(s) outside their owns: {shown}"
+
+
+def _review_hold(branch: str, tasks: list[dict], repo: Path) -> str | None:
+    """Returns why this branch has no approval at the commit it points at, or `None` when it has one.
+
+    Only a task that claims to be ready is asked: an open or claimed branch is already held by its
+    status, and a second reason would bury it. The approval must name the commit being merged, so a
+    push after the review holds the branch until it is reviewed again.
+
+    Args:
+        branch: The branch being judged.
+        tasks: Every ledger entry that names this branch.
+        repo: Repository to resolve commit names in.
+    """
+    ready = [
+        task for task in tasks if str(task.get("status", "open")) in READY_STATUSES
+    ]
+    if not ready:
+        return None
+    tip = tip_sha(branch, repo)
+    if tip is None:
+        return (
+            f"{_ids(ready)} is pushed but {branch} names no commit to check an approval "
+            "against"
+        )
+    for task in ready:
+        for review in task.get("reviews") or []:
+            if str(review.get("verdict")) != APPROVE_VERDICT:
+                continue
+            if _same_commit(str(review.get("tip", "")), tip, repo):
+                return None
+    shown = ", ".join(
+        sorted(
+            {
+                str(review.get("tip"))
+                for task in ready
+                for review in task.get("reviews") or []
+                if str(review.get("verdict")) == APPROVE_VERDICT and review.get("tip")
+            }
+        )
+    )
+    of = f" (approvals recorded at: {shown})" if shown else ""
+    return (
+        f"{_ids(ready)} has no approve review at {tip[:7]}, the tip being merged{of}; "
+        "post the approval, then land"
+    )
+
+
+def _same_commit(candidate: str, tip: str, repo: Path) -> bool:
+    """Returns whether a commit name written by a seat resolves to the same commit as `tip`.
+
+    Seats record short shas, so an exact string match would refuse the approvals that are correct.
+    A name that does not resolve in this repository matches nothing.
+    """
+    if not candidate:
+        return False
+    if candidate == tip or tip.startswith(candidate):
+        return True
+    resolved = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", f"{candidate}^{{commit}}"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return resolved.returncode == 0 and resolved.stdout.strip() == tip
+
+
 def _ids(tasks: list[dict]) -> str:
     """Returns the task ids as a phrase, so a reason names every task it covers."""
     return " and ".join(str(task.get("id")) for task in tasks)
@@ -251,6 +343,7 @@ def order(
     check_owns: bool,
     main_ref: str,
     repo: Path = Path("."),
+    check_reviews: bool = False,
 ) -> list[tuple[str, str | None]]:
     """Decides what to merge and in what order.
 
@@ -260,6 +353,9 @@ def order(
         check_owns: Compare each branch's real diff with its declared paths.
         main_ref: Ref used for the three-dot diff in the ownership check.
         repo: Repository to run git in for that comparison.
+        check_reviews: Require a task that claims to be ready to carry an approval recorded at
+            the commit its branch points at, which is the check that makes the review rule real
+            instead of a habit (docs/notes/meta-log.md, entry 1002).
 
     Returns:
         `(branch, None)` for each branch to merge, in merge order, and `(branch, reason)` for each
@@ -281,31 +377,16 @@ def order(
         hold = _branch_hold(tasks, branch, main_ref, repo)
         if hold:
             decisions.append((branch, hold))
-        elif check_owns:
-            # A cancelled task has given up its claim on the branch, so it cannot license files on
-            # it either: the scope that is checked is the scope of the work actually landing.
-            live = [
-                task
-                for task in tasks
-                if str(task.get("status", "open")) not in CANCELLED_STATUSES
-            ]
-            owns = [path for task in live for path in task.get("owns") or []]
-            ids = " and ".join(str(task.get("id")) for task in live)
-            offenders = outside_scope(branch, owns, main_ref, repo) if owns else []
-            if offenders:
-                shown = ", ".join(offenders[:5]) + (
-                    ", ..." if len(offenders) > 5 else ""
-                )
-                decisions.append(
-                    (
-                        branch,
-                        f"{ids} changed {len(offenders)} file(s) outside their owns: {shown}",
-                    )
-                )
-            else:
-                eligible.append(branch)
-        else:
-            eligible.append(branch)
+            continue
+        scope = _scope_hold(branch, tasks, main_ref, repo) if check_owns else None
+        if scope:
+            decisions.append((branch, scope))
+            continue
+        review = _review_hold(branch, tasks, repo) if check_reviews else None
+        if review:
+            decisions.append((branch, review))
+            continue
+        eligible.append(branch)
 
     # A task that needs another task which is not landing must wait too: the point of the ledger is
     # that a child does not reach main before the work it builds on. Holding one can make its own
@@ -642,6 +723,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Where to keep the record of landed tasks; defaults to merged.json beside --tasks.",
     )
     parser.add_argument("--check-owns", action="store_true")
+    parser.add_argument(
+        "--check-reviews",
+        action="store_true",
+        help="hold back a pushed task with no approve review at its branch tip",
+    )
     parser.add_argument("--main", dest="main_ref", default="main")
     parser.add_argument(
         "--repo", type=Path, default=Path("."), help="Repository to run git in."
@@ -688,7 +774,12 @@ def main(argv: list[str] | None = None) -> int:
                 note(warning)
         return 0
     for branch, reason in order(
-        rows, load_tasks(args.tasks), args.check_owns, args.main_ref, args.repo
+        rows,
+        load_tasks(args.tasks),
+        args.check_owns,
+        args.main_ref,
+        args.repo,
+        args.check_reviews,
     ):
         print(f"merge\t{branch}" if reason is None else f"skip\t{branch}\t{reason}")
     return 0

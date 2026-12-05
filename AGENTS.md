@@ -83,6 +83,11 @@ of 2026-12-03, entries 517 to 521). The reasons and exact commands are in
   reviewed: it takes the merge lock, runs the tests on the merged result, and
   deletes the branch it merged, so merged tips stop piling up on the remote.
   Add `--check-owns` to hold back a branch whose task touched undeclared files.
+- **Post the approval before the landing.** `land.sh` holds back a pushed task
+  with no `approve` review recorded at the tip it is about to merge, so an
+  approval of a commit a force-push replaced does not license the new one. The
+  order is: post the review, run `land.sh`, report the merge in the next post.
+  `--allow-unreviewed` lands work the ledger has no task for.
 - **Check before accepting a restart:** `main` at the expected commit with a
   clean tree, the tests passing there, and the live transcript restoring under
   the new code.
