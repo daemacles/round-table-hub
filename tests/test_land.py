@@ -1,4 +1,4 @@
-"""Tests for `fast-forward.sh` as the operator runs it: a real repository, the real script.
+"""Tests for `land.sh` as the operator runs it: a real repository, the real script.
 
 The merge rules live in `scripts/task_order.py` and are tested there. This covers the wiring around
 them, which only the script has: that it merges what the ledger allows, leaves held branches behind,
@@ -33,7 +33,7 @@ def repo(tmp_path: Path) -> Path:
     (root / "scripts").mkdir()
     shutil.copy(_ROOT / "scripts" / "task_order.py", root / "scripts" / "task_order.py")
     shutil.copy(_ROOT / "scripts" / "check_md_wrap.py", root / "scripts" / "check_md_wrap.py")
-    shutil.copy(_ROOT / "fast-forward.sh", root / "fast-forward.sh")
+    shutil.copy(_ROOT / "land.sh", root / "land.sh")
     (root / "transcripts").mkdir()
     return root
 
@@ -53,12 +53,12 @@ def write_ledger(repo: Path, *tasks: dict) -> None:
 def run(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
     """Runs the script in `repo`, skipping its own test run, with pytest's interpreter."""
     return subprocess.run(
-        ["bash", "fast-forward.sh", "--no-test", *args],
+        ["bash", "land.sh", "--no-test", *args],
         cwd=repo,
         capture_output=True,
         text=True,
         check=False,
-        env={**os.environ, "FAST_FORWARD_PYTHON": sys.executable},
+        env={**os.environ, "LAND_PYTHON": sys.executable},
     )
 
 
@@ -342,15 +342,15 @@ def test_a_base_that_moved_mid_run_stops_the_run(repo: Path) -> None:
     rival.write_text("#!/usr/bin/env bash\ngit commit -q --allow-empty -m rival\n")
     rival.chmod(0o755)
     result = subprocess.run(
-        ["bash", "fast-forward.sh", "--no-test"],
+        ["bash", "land.sh", "--no-test"],
         cwd=repo,
         capture_output=True,
         text=True,
         check=False,
         env={
             **os.environ,
-            "FAST_FORWARD_PYTHON": sys.executable,
-            "FAST_FORWARD_AFTER_PLAN": str(rival),
+            "LAND_PYTHON": sys.executable,
+            "LAND_AFTER_PLAN": str(rival),
         },
     )
     assert result.returncode == 1, result.stdout + result.stderr
@@ -439,15 +439,15 @@ def run_with_tests(
 ) -> subprocess.CompletedProcess[str]:
     """Runs the script with `tests` as the command used to test merged main."""
     return subprocess.run(
-        ["bash", "fast-forward.sh", *args],
+        ["bash", "land.sh", *args],
         cwd=repo,
         capture_output=True,
         text=True,
         check=False,
         env={
             **os.environ,
-            "FAST_FORWARD_PYTHON": sys.executable,
-            "FAST_FORWARD_TESTS": tests,
+            "LAND_PYTHON": sys.executable,
+            "LAND_TESTS": tests,
         },
     )
 
@@ -493,18 +493,18 @@ def test_the_default_test_command_fails_a_repository_with_no_tests(
         },
     )
     out = subprocess.run(
-        ["bash", "fast-forward.sh"],
+        ["bash", "land.sh"],
         cwd=repo,
         capture_output=True,
         text=True,
         check=False,
         env={
             **os.environ,
-            "FAST_FORWARD_PYTHON": sys.executable,
+            "LAND_PYTHON": sys.executable,
             # Set to empty rather than left out, so a value in the developer's own shell cannot
             # replace the command this test exists to check.
-            "FAST_FORWARD_TESTS": "",
-            "FAST_FORWARD_JOBS": "1",
+            "LAND_TESTS": "",
+            "LAND_JOBS": "1",
         },
     )
     assert out.returncode == 1, out.stdout + out.stderr
@@ -563,7 +563,7 @@ def test_a_named_branch_that_is_held_still_fails_the_run(repo: Path) -> None:
 def make_clone(canonical_root: Path, clone_dir: Path) -> Path:
     """Clones a repository that keeps main checked out, and puts the script into the clone.
 
-    The fixture's own copies of `fast-forward.sh` and `task_order.py` are untracked, so a real
+    The fixture's own copies of `land.sh` and `task_order.py` are untracked, so a real
     `git clone` would not carry them; this copies them the way the fixture does.
     """
     git(canonical_root, "clone", "-q", ".", str(clone_dir))
@@ -574,7 +574,7 @@ def make_clone(canonical_root: Path, clone_dir: Path) -> Path:
     shutil.copy(
         _ROOT / "scripts" / "check_md_wrap.py", clone_dir / "scripts" / "check_md_wrap.py"
     )
-    shutil.copy(_ROOT / "fast-forward.sh", clone_dir / "fast-forward.sh")
+    shutil.copy(_ROOT / "land.sh", clone_dir / "land.sh")
     (clone_dir / "transcripts").mkdir(exist_ok=True)
     return clone_dir
 
@@ -593,7 +593,7 @@ def test_a_clone_says_how_to_land_onto_a_main_checkout(
     # The hint must run the script in origin, which takes that repository's merge lock — the
     # guard the hub watches before restarts — never a bare `git merge` around it (entry 467).
     assert (
-        f"cd {repo} && git fetch {clone} agents/a:agents/a && ./fast-forward.sh --only agents/a"
+        f"cd {repo} && git fetch {clone} agents/a:agents/a && ./land.sh --only agents/a"
         in out.stdout
     )
 
@@ -608,7 +608,7 @@ def test_a_clone_of_a_free_origin_keeps_the_hint_silent(
     add_branch(clone, "agents/a", "src/a.py")
     out = run(clone)
     assert out.returncode == 0, out.stdout + out.stderr
-    assert "./fast-forward.sh --only" not in out.stdout
+    assert "./land.sh --only" not in out.stdout
 
 
 # ----- Markdown line width -----------------------------------------------------------------------

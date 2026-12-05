@@ -1,4 +1,4 @@
-"""Tests for how `fast-forward.sh` treats `jim/`, the folder only Jim writes.
+"""Tests for how `land.sh` treats `jim/`, the folder only Jim writes.
 
 Jim asked for one folder he can edit while agents land work, committed for him
 and never written by them (transcript entry 769). Each test pins one guard: the
@@ -10,7 +10,7 @@ that touches `jim/` is held back.
 import subprocess
 from pathlib import Path
 
-from test_fast_forward import add_branch, merged_already, repo, run  # noqa: F401
+from test_land import add_branch, merged_already, repo, run  # noqa: F401
 from test_task_order import commit_on, git
 
 

@@ -4,7 +4,7 @@ Long prose lines are hard to read in a terminal and in a side-by-side diff, and 
 rewraps a whole paragraph hides the one sentence that changed. So the width is checked on the
 lines a change adds, not on every line of a file it touches: a change is never asked to rewrap
 prose it did not write (`docs/SOFTWARE-ENGINEERING.md` section 4). `--diff` is the mode the merge
-gate in `fast-forward.sh` uses; a named file is checked whole, which is what a rewrap task uses
+gate in `land.sh` uses; a named file is checked whole, which is what a rewrap task uses
 to find what is left over.
 
 A line counts as a finding when it is longer than the limit and could be shortened by breaking

@@ -43,8 +43,8 @@ needs a decision or a small task before the first engagement:
   the one named by the `ROUNDTABLE_MERGE_REPO` environment variable
   (`src/roundtable/server.py`, `src/roundtable/restart_vote.py`). A hub for a
   target project must start from that project's clone, or set the variable.
-- `fast-forward.sh` reads the ledger from `transcripts/tasks.json` beneath the
-  repository it runs in. A target project needs a copy of `fast-forward.sh` and
+- `land.sh` reads the ledger from `transcripts/tasks.json` beneath the
+  repository it runs in. A target project needs a copy of `land.sh` and
   `scripts/task_order.py`, and its hub's `--transcript-dir` inside that clone,
   listed in `.git/info/exclude`.
 - The `agents/` branch prefix is a constant, `BRANCH_PREFIX` in
@@ -205,6 +205,6 @@ them.
 3. **Remediation:** whether it is allowed at all for that project, or reporting
    only.
 4. **A9:** whether a silent seat is skipped rather than pausing everyone.
-5. **Porting the tools** listed in section 1: copying `fast-forward.sh` and
+5. **Porting the tools** listed in section 1: copying `land.sh` and
    `scripts/task_order.py` into the target, or making the hub's tools
    installable.

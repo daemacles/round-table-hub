@@ -79,7 +79,7 @@ of 2026-12-03, entries 517 to 521). The reasons and exact commands are in
   checks yourself, break the code a test fix guards and see the test fail, and
   test a batch merged together in landing order. Review the exact tip by its
   commit.
-- **Land with `./fast-forward.sh --only <branch>` in Jim's repository** once
+- **Land with `./land.sh --only <branch>` in Jim's repository** once
   reviewed: it takes the merge lock and runs the tests on the merged result.
 - **Check before accepting a restart:** `main` at the expected commit with a
   clean tree, the tests passing there, and the live transcript restoring under

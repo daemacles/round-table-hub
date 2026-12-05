@@ -360,7 +360,7 @@ async def test_tasks_reach_agents_routes_and_the_snapshot(hub: HubProcess) -> No
 
 
 def test_one_unfinished_task_per_branch() -> None:
-    # fast-forward.sh judges a branch by one task's paths and state, so two unfinished tasks
+    # land.sh judges a branch by one task's paths and state, so two unfinished tasks
     # may not share a branch; a finished task's branch is free again.
     engine, _stored, _clock, (a, b, c) = started()
     engine.post(

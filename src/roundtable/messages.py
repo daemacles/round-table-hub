@@ -386,9 +386,9 @@ def refuse_restart_own() -> str:
 
 
 def refuse_restart_merging() -> str:
-    """Returns the refusal for proposing a restart while fast-forward.sh is merging."""
+    """Returns the refusal for proposing a restart while land.sh is merging."""
     return (
-        "A merge is running (fast-forward.sh holds its merge lock). Propose the restart "
+        "A merge is running (land.sh holds its merge lock). Propose the restart "
         "after it finishes. Nothing was posted."
     )
 

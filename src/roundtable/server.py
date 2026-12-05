@@ -128,7 +128,7 @@ class Hub:
             port: TCP port to listen on, on 127.0.0.1.
             web: Whether to serve the browser client at /ui as well.
             tasks_file: Where to keep a copy of the task list for tools that run while the
-                hub is stopped, such as fast-forward.sh; `None` keeps none.
+                hub is stopped, such as land.sh; `None` keeps none.
         """
         self.web = web
         self.restart_requested = False
@@ -150,7 +150,7 @@ class Hub:
         self._register_routes()
 
     def _watch_merges(self) -> None:
-        """Connects restart proposals to fast-forward.sh's merge lock; see `restart_vote`.
+        """Connects restart proposals to land.sh's merge lock; see `restart_vote`.
 
         The lock is looked for in the folder the hub runs from, or in the repository the
         environment variable named by `rv.REPO_ENV` gives, as the tests do so a merge running

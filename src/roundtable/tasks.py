@@ -157,7 +157,7 @@ def validate_branch(branch: str) -> str:
     clean = branch.strip()
     if not clean.startswith(BRANCH_PREFIX) or len(clean) <= len(BRANCH_PREFIX):
         raise TaskError(
-            f"Task branches must start with '{BRANCH_PREFIX}' so fast-forward.sh finds them."
+            f"Task branches must start with '{BRANCH_PREFIX}' so land.sh finds them."
         )
     if clean.endswith("/") or any(ch.isspace() for ch in clean) or ".." in clean:
         raise TaskError(f"'{branch}' is not a valid task branch name.")
@@ -399,7 +399,7 @@ class TaskBook:
     def _check_branch_free(self, task_id: str, branch: str) -> None:
         """Refuses to point a task at a branch another unfinished task already uses.
 
-        One unfinished task per branch lets fast-forward.sh judge each branch by exactly one
+        One unfinished task per branch lets land.sh judge each branch by exactly one
         task's paths and state (transcript of 2026-12-03, entry 276). A finished task's branch
         may be reused.
 

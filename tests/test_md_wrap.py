@@ -218,7 +218,7 @@ def test_missing_revision_exits_two():
 
 
 def test_the_merge_gate_wires_the_check():
-    """`fast-forward.sh` must keep calling the script: the #5 rename sweeps this file around."""
-    gate = (_ROOT / "fast-forward.sh").read_text(encoding="utf-8")
+    """`land.sh` must keep calling the script: the #5 rename sweeps this file around."""
+    gate = (_ROOT / "land.sh").read_text(encoding="utf-8")
     assert "scripts/check_md_wrap.py --diff" in gate
     assert "--no-md-wrap" in gate

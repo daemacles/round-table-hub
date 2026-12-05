@@ -13,7 +13,7 @@ corrections from entry 366:
   holds the token, so no turn being written is lost.
 - The restarted hub resumes as soon as one agent rejoins, skipping seats not yet back
   (entry 374).
-- No proposal is accepted while a merge holds fast-forward.sh's merge lock: merge first,
+- No proposal is accepted while a merge holds land.sh's merge lock: merge first,
   then restart.
 
 This module holds the proposal's state and the merge-lock probe; the engine applies the
@@ -40,7 +40,7 @@ EV_AGREED = "restart_agreed"
 
 # Names the repository whose merge lock the hub watches, instead of the folder it runs from;
 # it moves nothing else. The end-to-end tests set it to a scratch repository: they run inside
-# fast-forward.sh's own test step, which holds the real lock (transcript of 2026-12-03,
+# land.sh's own test step, which holds the real lock (transcript of 2026-12-03,
 # entries 379 and 382). Set to anything that is not a git repository, it blocks every
 # restart proposal rather than letting one cut a merge in half.
 REPO_ENV = "ROUNDTABLE_MERGE_REPO"
@@ -70,7 +70,7 @@ class Proposal:
 
 
 def merge_lock_path(repo: Path) -> Path | None:
-    """Finds the lock file fast-forward.sh holds while it merges in a repository.
+    """Finds the lock file land.sh holds while it merges in a repository.
 
     Asks git for the folder every worktree of the repository shares, where the script keeps
     the lock (transcript of 2026-12-03, entry 373). Returns `None` when the folder is not a

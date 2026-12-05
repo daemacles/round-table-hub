@@ -1,4 +1,4 @@
-"""Tests for `scripts/task_order.py`, the merge-order and path-ownership rules of `fast-forward.sh`.
+"""Tests for `scripts/task_order.py`, the merge-order and path-ownership rules of `land.sh`.
 
 The script is a standalone program, not an installed module, so it is imported by path. Ordering is
 a pure function over `(rows, ledger)`; only the ownership check needs a real repository, so most of

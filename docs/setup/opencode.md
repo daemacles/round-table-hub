@@ -69,7 +69,7 @@ starting point, in the seat's own clone as `opencode.json`:
     { "action": "shell", "resource": "git diff *", "effect": "allow" },
     { "action": "shell", "resource": "git push *", "effect": "deny" },
     { "action": "shell", "resource": "git push origin agents/*", "effect": "allow" },
-    { "action": "shell", "resource": "./fast-forward.sh *", "effect": "allow" },
+    { "action": "shell", "resource": "./land.sh *", "effect": "allow" },
     { "action": "roundtable_*", "resource": "*", "effect": "allow" }
   ]
 }
@@ -77,7 +77,7 @@ starting point, in the seat's own clone as `opencode.json`:
 
 The `git push *` deny before the `git push origin agents/*` allow lets the seat
 push its own branches and blocks every other push, landing reserved for
-`fast-forward.sh`. The last rule pre-approves the hub's tools (the action name
+`land.sh`. The last rule pre-approves the hub's tools (the action name
 is `<server>_<tool>`, with the server name from section 1).
 
 Two knobs to know:

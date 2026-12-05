@@ -4,15 +4,15 @@
 # Agents push their work to agents/* branches in this repository and Jim merges them
 # (transcript of 2026-12-03, entry 194). This does that in one step. Usage:
 #
-#   ./fast-forward.sh            merge all outstanding agents/* branches into main
-#   ./fast-forward.sh -n         list what would be merged and change nothing
-#   ./fast-forward.sh --no-test  skip the test run after merging
-#   ./fast-forward.sh --no-md-wrap
+#   ./land.sh            merge all outstanding agents/* branches into main
+#   ./land.sh -n         list what would be merged and change nothing
+#   ./land.sh --no-test  skip the test run after merging
+#   ./land.sh --no-md-wrap
 #                                skip the markdown line-width check on the lines the run merged
-#   ./fast-forward.sh --prune    also delete agents/* branches main now contains, except wip
-#   ./fast-forward.sh --check-owns
+#   ./land.sh --prune    also delete agents/* branches main now contains, except wip
+#   ./land.sh --check-owns
 #                                also hold back a branch whose task changed files it did not claim
-#   ./fast-forward.sh --tasks PATH
+#   ./land.sh --tasks PATH
 #                                the hub's task ledger to order merges by (see scripts/task_order.py)
 #
 # Branches under agents/wip/ are never merged, so an agent can share unfinished work there.
@@ -48,11 +48,11 @@ main() {
     local dry_run=0 run_tests=1 prune=0 check_owns=0 run_md_wrap=1
     local tasks_file=transcripts/tasks.json
     local -a only=()
-    # How to run Python. Overridable so tests/test_fast_forward.py can run this script with the
+    # How to run Python. Overridable so tests/test_land.py can run this script with the
     # interpreter pytest is already using instead of reaching for uv.
-    local -a py=(${FAST_FORWARD_PYTHON:-uv run python})
+    local -a py=(${LAND_PYTHON:-uv run python})
     # How to run the tests. Overridable for the same reason, so tests can make the run fail on purpose.
-    local -a test_cmd=(${FAST_FORWARD_TESTS:-})
+    local -a test_cmd=(${LAND_TESTS:-})
     if ((!${#test_cmd[@]})); then
         # The tests run in parallel when their plugin is installed and one at a time when it is not:
         # this script waits on that run, and a plugin nobody asked to install must never be a reason
@@ -65,7 +65,7 @@ main() {
             # `faulthandler_timeout` dumps every thread's stack when a test passes 60 s (the
             # whole suite takes 11 s), so a future hang reports where it waits instead of
             # eating the gate in silence (transcript of 2026-12-03, entry 540).
-            test_cmd=("${py[@]}" -m pytest -q -n "${FAST_FORWARD_JOBS:-12}" --dist worksteal -o faulthandler_timeout=60)
+            test_cmd=("${py[@]}" -m pytest -q -n "${LAND_JOBS:-12}" --dist worksteal -o faulthandler_timeout=60)
         else
             test_cmd=("${py[@]}" -m pytest -q -o faulthandler_timeout=60)
         fi
@@ -228,7 +228,7 @@ main() {
     # even if something outside jim/ was staged after the check above.
     if [[ -n "$(git status --porcelain --untracked-files=all -- jim/)" ]]; then
         git add -A -- jim/
-        git commit -q -m "jim: snapshot of jim/ taken by fast-forward.sh before merging" -- jim/
+        git commit -q -m "jim: snapshot of jim/ taken by land.sh before merging" -- jim/
         echo "Committed the edits under jim/ as $(git rev-parse --short HEAD)."
     fi
 
@@ -240,9 +240,9 @@ main() {
     # ledger note below are skipped on purpose: an unfinished run should not tidy up after itself.
     local expect
     expect="$(git rev-parse main)"
-    if [[ -n "${FAST_FORWARD_AFTER_PLAN:-}" ]]; then
+    if [[ -n "${LAND_AFTER_PLAN:-}" ]]; then
         # Test seam: run this between planning and merging, to move main the way a rival would.
-        ${FAST_FORWARD_AFTER_PLAN}
+        ${LAND_AFTER_PLAN}
     fi
     for b in "${order[@]+"${order[@]}"}"; do
         local now
@@ -312,7 +312,7 @@ main() {
             echo
             echo "main here is ahead of origin, and origin has main checked out, so git would"
             echo "refuse a push of it. Land the same merge there, under its merge lock, with:"
-            echo "  cd $origin_path && git fetch $PWD$fetch_refs && ./fast-forward.sh$only_flags"
+            echo "  cd $origin_path && git fetch $PWD$fetch_refs && ./land.sh$only_flags"
         fi
     fi
     if ((${#skipped[@]})); then

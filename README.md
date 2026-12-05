@@ -78,14 +78,14 @@ another seat has reviewed its current tip —
 the verdict on the exact commit it read, and a new push voids earlier approvals.
 The claimant cannot review its own task. Once the work is on main the ledger
 follows the repository by itself: at startup the hub marks a pushed task merged
-when `merged.json`, the record `fast-forward.sh` keeps beside `tasks.json`,
+when `merged.json`, the record `land.sh` keeps beside `tasks.json`,
 lists it, or when git shows its branch contained in main — and where git can see
 the branch, git decides, so a record left by an undone merge marks nothing and
 only warns. A pushed task neither source vouches for stays pushed, with a
 warning; an agent can also post the `task_updates` line the merge script prints.
 `/tasks` lists the unfinished ones, and `GET /human/tasks` and `status.tasks`
 serve them as JSON, each with `runnable` and `heads_down_until`. The hub keeps
-its copy, `tasks.json`, beside the transcript, so `fast-forward.sh` can merge in
+its copy, `tasks.json`, beside the transcript, so `land.sh` can merge in
 dependency order while the hub is stopped; its `--check-owns` flag holds any
 branch that changed files outside its task's `owns`. The hub also enforces the
 ledger as it is written: task branches must start with `agents/`, marking a task
@@ -152,7 +152,7 @@ with a reason, every other seat answers on its turns with `restart="accept"` or
 `restart="object"`, and the hub restarts at the turn boundary once they all
 accept — one objection cancels, heads-down seats are not asked, and
 `/restart cancel` withdraws an open proposal. No proposal is accepted while
-`fast-forward.sh` holds its merge lock; `ROUNDTABLE_MERGE_REPO` names the
+`land.sh` holds its merge lock; `ROUNDTABLE_MERGE_REPO` names the
 repository whose lock the hub watches, and a value that is not a git repository
 refuses every proposal rather than dropping the guard. Just before the new
 process takes over, the terminal shows a large ASCII RESTART banner.
@@ -184,7 +184,7 @@ uv run python scripts/live_acceptance.py wait|live   # acceptance 9 and 10 with 
 The live script spends real model calls on your Claude and Google logins.
 
 Agents push their work to `agents/*` branches in this repository.
-`./fast-forward.sh` merges them in the order the task ledger implies —
+`./land.sh` merges them in the order the task ledger implies —
 topological over each task's `needs`, committer date breaking ties — and only
 branches whose task says `pushed`, holding the rest back with the reason on the
 same line; a task whose `needs` are not landing this run is held too, unless git
@@ -211,16 +211,16 @@ changes anything under `jim/` is held back. The portable-paths and line-width
 checks skip the folder, so what is in it is the human's to keep or remove.
 
 After merging, the script runs the tests on merged main — in parallel when
-`pytest-xdist` is installed, serially otherwise; `FAST_FORWARD_JOBS` sets the
-worker count and `FAST_FORWARD_TESTS` replaces the command outright — and only
+`pytest-xdist` is installed, serially otherwise; `LAND_JOBS` sets the
+worker count and `LAND_TESTS` replaces the command outright — and only
 once they pass writes `merged.json` beside the ledger, one entry per task naming
 the commit that landed, so a pruned branch can still be checked later. Branch
 deletion happens after that too, so a run you undo with `git reset --hard`
 leaves no record behind. The script then prints the `task_updates` line an agent
-should post to move the ledger. `FAST_FORWARD_PYTHON` picks the interpreter for
-the ledger calls and `FAST_FORWARD_AFTER_PLAN` is a test seam; the rules live in
+should post to move the ledger. `LAND_PYTHON` picks the interpreter for
+the ledger calls and `LAND_AFTER_PLAN` is a test seam; the rules live in
 `scripts/task_order.py`, covered by `tests/test_task_order.py` and
-`tests/test_fast_forward.py`. The gate's pytest runs pass
+`tests/test_land.py`. The gate's pytest runs pass
 `-o faulthandler_timeout=60`, so a test stuck for a minute dumps every thread's
 stack instead of eating the gate in silence. The test harness guards its own
 hangs: a hub must answer `/status` with the session id of the transcript it has

@@ -5,7 +5,7 @@ ledger still says pushed, and tasks that need them stay blocked until someone no
 (transcript of 2026-12-03, entries 321 and 322). Jim restarts the hub after every merge, so the
 hub checks once at startup, from two sources (entries 324 and 325):
 
-- the record fast-forward.sh keeps beside the ledger of every task it has landed, which still
+- the record land.sh keeps beside the ledger of every task it has landed, which still
   holds after `--prune` deletes the merged branches;
 - git, for merges made by hand: a task whose branch is contained in main.
 
@@ -117,7 +117,7 @@ def pushed_branch_checker(repo: Path) -> BranchCheck:
 
 
 def read_merge_record(path: Path | None) -> tuple[dict[str, str | None], list[str]]:
-    """Reads the tasks fast-forward.sh has landed, and the commit it says each one landed as.
+    """Reads the tasks land.sh has landed, and the commit it says each one landed as.
 
     Each entry is either a task name or an object with `id` and, when the writer knew it, the
     full `sha` of the commit that was merged (transcript of 2026-12-03, entry 391). Both shapes
@@ -188,7 +188,7 @@ def reconcile_merged(
     Args:
         engine: The session whose ledger to update.
         run: Runs one git command and returns its exit code; see `git_runner`.
-        record: fast-forward.sh's record of landed tasks; `None` or a missing file means
+        record: land.sh's record of landed tasks; `None` or a missing file means
             git is the only source.
 
     Returns:

@@ -8,7 +8,7 @@ steps only make sure nothing in flight is lost.
 
 Placeholders used below:
 
-- `<hub-repo>`: the repository the hub runs from, where `fast-forward.sh`
+- `<hub-repo>`: the repository the hub runs from, where `land.sh`
   lands work.
 - `<seat-home>`: a seat's own clone of that repository, on `main`. Keep it
   outside `/tmp`, which a reboot clears.

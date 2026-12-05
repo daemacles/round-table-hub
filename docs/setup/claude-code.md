@@ -56,7 +56,7 @@ directory's `.claude/settings.json`, beside the hub rule:
       "Bash(git status *)",
       "Bash(git fetch *)",
       "Bash(git push origin agents/*)",
-      "Bash(./fast-forward.sh *)"
+      "Bash(./land.sh *)"
     ],
     "defaultMode": "acceptEdits"
   }

@@ -1,7 +1,7 @@
-r"""Orders agent branches for `fast-forward.sh` and checks them against the task ledger.
+r"""Orders agent branches for `land.sh` and checks them against the task ledger.
 
 The hub rewrites `tasks.json` beside the transcript on every task event, atomically, so this works
-while the hub is stopped (transcript #243). `fast-forward.sh` pipes it the outstanding branches and
+while the hub is stopped (transcript #243). `land.sh` pipes it the outstanding branches and
 merges what comes back, which keeps the ordering rules out of bash and testable on its own.
 
 Ordering: a task's branches merge after the branches of the tasks it `needs`; branches with no task
@@ -11,7 +11,7 @@ unfinished branch cannot land on main by being merely pushed.
 Ownership: with `--check-owns`, each branch's real diff against main is compared with the paths its
 task declared, because an ownership ledger that is never checked against reality is decorative.
 
-Usage (used by `fast-forward.sh`, not normally by hand):
+Usage (used by `land.sh`, not normally by hand):
 
     task_order.py order --tasks PATH [--check-owns] [--main REF] < branches.tsv
 
@@ -497,7 +497,7 @@ def merged_note(branches: list[str], by_id: dict[str, dict] | None) -> str:
     """Returns the update an agent should post so the ledger catches up with main, or `""`.
 
     The hub never runs git, so a task still reads `pushed` after its branch is on main, and a task
-    waiting on it stays blocked in the ledger until someone says otherwise. `fast-forward.sh` is the
+    waiting on it stays blocked in the ledger until someone says otherwise. `land.sh` is the
     only thing in the picture that knows the merge happened, so it prints what to post and the human
     hands it to whoever holds the token (transcript of 2026-12-03, entry 321).
 

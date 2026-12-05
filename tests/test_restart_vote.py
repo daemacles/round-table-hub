@@ -224,7 +224,7 @@ def test_agreed_restart_runs_end_to_end_on_a_real_hub(
     # Two agents agree over MCP; the hub restarts itself in the same process and resumes as
     # soon as both rejoin, with no human command after the start.
 
-    # This test runs inside fast-forward.sh's test step, which holds the real merge lock, so
+    # This test runs inside land.sh's test step, which holds the real merge lock, so
     # the hub watches a scratch repository's lock instead.
     scratch = tmp_path / "scratch-repo"
     subprocess.run(["git", "init", "-q", str(scratch)], check=True, capture_output=True)
@@ -293,7 +293,7 @@ def test_agreed_restart_runs_end_to_end_on_a_real_hub(
 
 
 def test_every_worktree_finds_the_same_lock(tmp_path: Path) -> None:
-    # fast-forward.sh locks the shared git folder, so a linked worktree must find that lock
+    # land.sh locks the shared git folder, so a linked worktree must find that lock
     # and not one of its own (transcript of 2026-12-03, entry 373).
     repo = tmp_path / "repo"
 

@@ -1,7 +1,7 @@
 """Guards on task branches, pushed-branch truth, and append-only file ownership.
 
 These tests verify three ledger invariants added after the task ledger ramped up: every new
-task branch carries the prefix expected by fast-forward.sh while legacy transcripts restore;
+task branch carries the prefix expected by land.sh while legacy transcripts restore;
 marking a task pushed verifies the named branch exists in git with commits ahead of main;
 and owned paths on a task can only grow through append-only additions that do not collide
 with active tasks.
