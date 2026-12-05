@@ -371,7 +371,9 @@ def next_after_post(
         quoted = ", ".join(f"`{h}`" for h in unresolved)
         reply += (
             f"\nWarning: {quoted} names no commit in the hub's repository. If you meant "
-            "a commit here, read its hash from git and correct it in your next post."
+            "a commit here, read its hash from git and correct it in your next post. A "
+            "hash of another repository is written `repo@hash`, which this check leaves "
+            "alone: say which repository, since the hub cannot read past its own."
         )
     if future:
         cited = ", ".join(f"#{n}" for n in future)

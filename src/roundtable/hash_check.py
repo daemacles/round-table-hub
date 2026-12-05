@@ -9,6 +9,13 @@ turn.
 The check only warns. A hash from another repository, or one not yet fetched,
 is a false positive, and a warning in the poster's own reply costs nothing more
 than one line (transcript entries 863 and 895).
+
+A citation qualified by repository is not a false positive but never read as a
+hash at all. The span pattern takes a code span that is nothing but hex, so
+`dexiotites@75fa8a8` is left alone: the claim is about a repository the hub
+cannot reach, and the seat has said so already. The reply names that spelling,
+because a warning that leaves the remedy to be guessed sends a seat off to
+change the checker instead (entries 1848 and 1851, where both happened).
 """
 
 import re
