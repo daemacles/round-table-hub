@@ -222,3 +222,44 @@ def test_the_merge_gate_wires_the_check():
     gate = (_ROOT / "land.sh").read_text(encoding="utf-8")
     assert "scripts/check_md_wrap.py --diff" in gate
     assert "--no-md-wrap" in gate
+
+
+def test_summary_names_file_count_and_zero_file_diff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Clean runs must distinguish checked file counts from an empty scope."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", ".")
+    (repo / "README.md").write_text("seed\n", encoding="utf-8")
+    (repo / "notes.md").write_text("notes\n", encoding="utf-8")
+    (repo / "code.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", "README.md", "notes.md", "code.py")
+    git(repo, "commit", "-qm", "base")
+    base = git(repo, "rev-parse", "HEAD").strip()
+
+    monkeypatch.chdir(repo)
+
+    # A diff touching no markdown must not look like a full markdown check.
+    (repo / "code.py").write_text("x = 2\n", encoding="utf-8")
+    assert md_wrap.main(["--diff", base]) == 0
+    assert capsys.readouterr().out == "markdown wrap: no files to check\n"
+
+    # A deleted-only diff line removes text and adds none; nothing new to check.
+    (repo / "notes.md").write_text("", encoding="utf-8")
+    assert md_wrap.main(["--diff", base]) == 0
+    assert capsys.readouterr().out == "markdown wrap: no files to check\n"
+
+    # One edited markdown file with added lines reports singular "1 file".
+    (repo / "README.md").write_text("seed\nshort line\n", encoding="utf-8")
+    assert md_wrap.main(["--diff", base]) == 0
+    assert capsys.readouterr().out == "markdown wrap: no lines over 80 columns (1 file)\n"
+
+    # Explicit multi-file run reports plural count, and binary files do not inflate it.
+    (repo / "notes.md").write_text("notes\nshort two\n", encoding="utf-8")
+    assert md_wrap.main(["README.md", "notes.md"]) == 0
+    assert capsys.readouterr().out == "markdown wrap: no lines over 80 columns (2 files)\n"
+
+    (repo / "blob.bin").write_bytes(b"\xff\xfe\x00")
+    assert md_wrap.main(["blob.bin"]) == 0
+    assert capsys.readouterr().out == "markdown wrap: no files to check\n"

@@ -135,11 +135,13 @@ def main(argv: list[str]) -> int:
         print(f"check_portable_paths: not a directory: {root}", file=sys.stderr)
         return 2
     findings: list[str] = []
+    checked = 0
     for rel in files_to_check(root):
         try:
             text = (root / rel).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
+        checked += 1
         findings += check_text(text, rel.as_posix())
     if findings:
         print("\n".join(findings))
@@ -147,7 +149,11 @@ def main(argv: list[str]) -> int:
               f"setting in a local config file. A path that is correct as written takes "
               f"`{ALLOW_MARK}` on its line.")
         return 1
-    print("portable paths: no findings")
+    if checked == 0:
+        print("portable paths: no files to check")
+    else:
+        noun = "file" if checked == 1 else "files"
+        print(f"portable paths: no findings ({checked} {noun})")
     return 0
 
 

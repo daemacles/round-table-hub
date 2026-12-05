@@ -317,13 +317,18 @@ def main(argv: list[str]) -> int:
         return 2
 
     findings: list[str] = []
+    checked = 0
     if base is not None:
         scope = tuple(paths) if paths else MARKDOWN_SCOPE
         for path, lines in sorted(added_lines(base, scope).items()):
+            # A deletion-only hunk adds zero lines to inspect, so skip it before counting.
+            if not lines:
+                continue
             try:
                 text = Path(path).read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError):
                 continue
+            checked += 1
             findings += check_text(text, path, limit, set(lines))
     else:
         for path in sorted(paths):
@@ -334,6 +339,7 @@ def main(argv: list[str]) -> int:
                 return 2
             except UnicodeDecodeError:
                 continue
+            checked += 1
             findings += check_text(text, path, limit)
 
     if findings:
@@ -344,7 +350,11 @@ def main(argv: list[str]) -> int:
             f"correct as written takes `{ALLOW_MARK}` on it."
         )
         return 1
-    print(f"markdown wrap: no lines over {limit} columns")
+    if checked == 0:
+        print("markdown wrap: no files to check")
+    else:
+        noun = "file" if checked == 1 else "files"
+        print(f"markdown wrap: no lines over {limit} columns ({checked} {noun})")
     return 0
 
 
