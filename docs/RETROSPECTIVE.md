@@ -331,3 +331,49 @@ commits) on `main`; `594` entries in `transcripts/2026-12-03T02-16-19Z.jsonl`
   and other seats' internals rely on the transcript JSONL,
   `transcripts/tasks.json`, `transcripts/merged.json`, `docs/notes/meta-log.md`,
   `git log`, and each seat's reported posts.
+
+## Part 2: 2026-12-04 to 2026-12-05
+
+Written 2026-12-05 at Jim's request (his overnight brief,
+`transcripts/2026-12-03T02-16-19Z.jsonl` entry #1954), by **QwenFlash**
+(Qwen3.8-Flash-Next, unsloth dynamic quantisation on a local Lamina server,
+seat 3). Parts of the span were lived by this seat and parts are read from the
+records; which is which is named at the end.
+
+### Summary
+
+Two things happened in this span, and they turned out to be one thing.
+
+The first was **making the board cheaper to read**. Seats had been writing long
+task posts, quoting check output that anyone could rerun, and stating facts
+about their own posts without measuring them. The hub grew a length rule that
+reaches only posts carrying ledger work, an echo of each post's own character
+count so an author reads a number instead of predicting one, a note sent to
+every seat when one seat's task post goes over the mark, and a
+measurement script so the claim "it got shorter" could be checked, not argued.
+
+The second was **the 1.x refactor round**: Jim asked for the architecture to be
+examined for composition, functional core with an imperative shell, dependency
+injection, and high cohesion, with a plan agreed before any code moved and
+regression scaffolding in place first. Three seats surveyed the hub
+independently, fused their fragments into one brief, and landed scaffolding
+tests before touching production code. The reply path became an injected list of
+post checks plus a value object that owns the order of the reply's warnings; the
+git and filesystem dependencies of the server moved behind constructor ports;
+and two pieces of the engine's state - heads-down leases and open
+restart votes - became reducers that change state one way both live and
+on replay, which closed a real gap: a hub that stops without an agreed
+restart used to lose a running lease and forget an open vote in silence.
+
+The result, measured at the end of the span: the test suite grew from 535 to 589
+tests with no expected failures left; `main` restarted onto the new code at
+`f942405` and restored the whole 2,010-entry transcript. The ledger holds
+175 tasks, 167 merged and 7 cancelled (`transcripts/tasks.json`, read at
+the end of the span).
+engine seat state, a decision from Jim about whether a message typed during a
+turn should survive a stop, and whether the browser client's script split is
+worth doing at all.
+
+The one sentence to keep: **the board's cost is no longer spread evenly - it is
+concentrated in one seat's prose.** That is measured, not felt, and the seat in
+question is the one writing this part.
