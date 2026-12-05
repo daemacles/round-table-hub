@@ -1342,11 +1342,28 @@ async def run_cdp_assertions(
               delete window.Notification;
             })()"""
         )
-        stored_reset = await cdp.eval("localStorage.getItem('rt:alerts')")
-        assert json.loads(stored_reset) == {"chime": True, "notify": False}, stored_reset
+        # The scenario borrows the page's defaults, so it hands them back: a later scenario
+        # added after this one must start from chime on and notification off like a first-time
+        # visitor does, and no fabricated browser API may still be standing.
+        handed_back = await cdp.eval(
+            """(() => ({
+              chime: document.getElementById('alerts-chime').checked,
+              notify: document.getElementById('alerts-notify').checked,
+              stored: localStorage.getItem('rt:alerts'),
+              audio: window.AudioContext === undefined && window.webkitAudioContext === undefined,
+              notif: window.Notification === undefined,
+            }))()"""
+        )
+        assert handed_back == {
+            "chime": True,
+            "notify": False,
+            "stored": '{"chime":true,"notify":false}',
+            "audio": True,
+            "notif": True,
+        }, handed_back
         print(
-            "PASS alert chime and desktop notification on pause and on a new ask, "
-            f"with both switches: {first_pause} -> {second_pause} -> {new_ask}"
+            "PASS alert chime and desktop notification on pause and on a new ask, with both "
+            f"switches, and defaults handed back: {first_pause} -> {second_pause} -> {new_ask}"
         )
 
         if screenshot_path is not None:
