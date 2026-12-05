@@ -31,6 +31,7 @@ from roundtable import asks as asks_mod
 from roundtable import leases as leases_mod
 from roundtable import mentions, messages
 from roundtable import restart_vote as rv
+from roundtable import tally as tally_mod
 from roundtable import tasks as tasks_mod
 from roundtable.entry import HUB, Entry, Kind, format_ts
 from roundtable.limits import LimitError, Limits
@@ -165,15 +166,6 @@ class Status:
     restart: dict[str, Any] | None = None
 
 
-@dataclass
-class _RoundTally:
-    """What each seat did in the current round, for the all-pass and all-done rules."""
-
-    passed: set[str] = field(default_factory=set)
-    done: set[str] = field(default_factory=set)
-    took_turn: set[str] = field(default_factory=set)
-
-
 class Engine:
     """One session's floor-control state machine.
 
@@ -236,7 +228,7 @@ class Engine:
         self._pause_reason = ""
         # The seat that will get the token when a pause ends; None means the first seat.
         self._resume_to: str | None = None
-        self._tally = _RoundTally()
+        self._tally = tally_mod.RoundTally(HUMAN)
         self._human_queue: list[str] = []
         # Requests to the human, derived from every entry recorded or replayed.
         self._asks = asks_mod.AskBook()
@@ -523,11 +515,6 @@ class Engine:
             self._start_lease(seat.name, task_id)
         self._log(messages.log_post(entry))
         seat.timeouts = 0
-        self._tally.took_turn.add(seat.name)
-        if kind == Kind.PASS:
-            self._tally.passed.add(seat.name)
-        if done:
-            self._tally.done.add(seat.name)
         if vote:
             self._record_restart_vote(seat.name, vote, entry)
         self._boundary()
@@ -732,7 +719,6 @@ class Engine:
         if self._holder is None:
             raise Refusal(messages.refuse_nothing_to_skip())
         name = self._holder
-        self._tally.took_turn.add(name)
         self._system(messages.ev_skipped(name), {"type": "skip", "name": name})
         self._boundary()
         return messages.human_skipped(name)
@@ -842,7 +828,6 @@ class Engine:
         seat = self._seat_by_name(name)
         assert seat is not None
         seat.timeouts += 1
-        self._tally.took_turn.add(name)
         self._system(
             messages.ev_timeout(name, seat.timeouts), {"type": "timeout", "name": name}
         )
@@ -972,6 +957,7 @@ class Engine:
             engine._tasks.apply(entry)
             engine._leases.apply(entry, engine.limits.lease_s)
             engine._vote.apply(entry)
+            engine._tally.apply(entry)
             engine._round = max(engine._round, entry.round)
             ev = entry.event or {}
             kind = ev.get("type")
@@ -1018,28 +1004,6 @@ class Engine:
                 or ev.get("type") in ("join", "rejoin")
             ):
                 seat.cursor = entry.seq
-        # Replay the current round in order, applying the same tally rules as the live engine,
-        # so all-pass, all-done and the next speaker come out as they were before the restart.
-        tally = engine._tally
-        for entry in entries:
-            if entry.round != engine._round:
-                continue
-            ev_type = (entry.event or {}).get("type")
-            if ev_type == "goal":
-                tally.passed.clear()
-                tally.done.clear()
-            elif ev_type in ("timeout", "skip"):
-                tally.took_turn.add(entry.event["name"])
-            elif entry.speaker == HUMAN and entry.kind is Kind.MESSAGE:
-                tally.passed.clear()
-            elif entry.kind in (Kind.MESSAGE, Kind.PASS) and engine._seat_by_name(
-                entry.speaker
-            ):
-                tally.took_turn.add(entry.speaker)
-                if entry.kind is Kind.PASS:
-                    tally.passed.add(entry.speaker)
-                if entry.done:
-                    tally.done.add(entry.speaker)
         if ended:
             engine._state = State.ENDED
             return engine
@@ -1049,11 +1013,12 @@ class Engine:
         # Resume at the first seat still to take its turn this round. Seats that left are
         # already gone from the rotation, so a departed last speaker cannot end the round early.
         rotation = engine._rotation()
-        waiting = [name for name in rotation if name not in tally.took_turn]
-        if not waiting and tally.took_turn:
+        took_turn = engine._tally.took_turn
+        waiting = [name for name in rotation if name not in took_turn]
+        if not waiting and took_turn:
             # Every seat has had its turn: the round ended just before the restart.
             engine._round += 1
-            engine._tally = _RoundTally()
+            engine._tally.begin(engine._round)
             waiting = engine._rotation()
         engine._resume_to = waiting[0] if waiting else None
         engine._state = State.PAUSED
@@ -1629,7 +1594,7 @@ class Engine:
             ):
                 pause_reason = messages.reason_checkpoint(completed)
             self._round += 1
-            self._tally = _RoundTally()
+            self._tally.begin(self._round)
             if self._reshuffle:
                 self._pick_first()
             rotation = self._rotation()
@@ -1685,8 +1650,7 @@ class Engine:
             self._record_human(text)
 
     def _record_human(self, text: str) -> None:
-        """Records one human message and cancels this round's passes, which predate it."""
-        self._tally.passed.clear()
+        """Records one human message, which cancels this round's passes when applied."""
         self._append(HUMAN, Kind.MESSAGE, text)
 
     def _remove_leavers(self) -> None:
@@ -1803,6 +1767,7 @@ class Engine:
         self._tasks.apply(entry)
         self._leases.apply(entry, self.limits.lease_s)
         self._vote.apply(entry)
+        self._tally.apply(entry)
         self._touch()
         return entry
 

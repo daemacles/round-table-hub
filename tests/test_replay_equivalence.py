@@ -45,6 +45,15 @@ def durable(engine: Engine, names: tuple[str, ...]) -> dict[str, Any]:
         for seat in status["roster"]
     ]
     status["leases"] = {name: engine.heads_down_until(name) for name in names}
+    # The round tally has no public view; the round-end rules read it, so it is compared
+    # directly.
+    tally = engine._tally
+    status["tally"] = {
+        "round": tally.round,
+        "passed": sorted(tally.passed),
+        "done": sorted(tally.done),
+        "took_turn": sorted(tally.took_turn),
+    }
     return status
 
 
@@ -62,6 +71,11 @@ def replayed_vote(stored: list[Entry]) -> dict[str, Any] | None:
     if p is None:
         return None
     return {"by": p.by, "seq": p.seq, "reason": p.reason, "accepted": sorted(p.accepted)}
+
+
+def keys_of(engine: Engine, a: str, b: str, c: str) -> str:
+    """Returns the key of whichever of the three seats holds the token."""
+    return {"a": a, "b": b, "c": c}[engine.status().holder or ""]
 
 
 def test_a_restore_rebuilds_rounds_seats_asks_tasks_and_leases() -> None:
@@ -98,8 +112,18 @@ def test_a_restore_rebuilds_rounds_seats_asks_tasks_and_leases() -> None:
     check("a cancelled proposal")
     engine.close_ask("A1")
     check("a closed ask")
+    engine.post(keys_of(engine, a, b, c), "", kind="pass")
+    check("a pass mid-round")
+    # A human message typed during a turn waits in memory for the turn to end, so the
+    # comparison is made once the next post has recorded it.
+    engine.human_say("keep going")
+    engine.post(keys_of(engine, a, b, c), "after the human")
+    check("a human message after a pass")
+    clock.advance(Limits().turn_timeout_s + 1)
+    engine.tick()
+    check("a turn that timed out")
     keys = {"a": a, "b": b, "c": c}
-    key = keys[engine.status().holder]
+    key = keys_of(engine, a, b, c)
     engine.post(
         key,
         "going heads down",
