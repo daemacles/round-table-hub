@@ -213,6 +213,25 @@ def test_against_reports_what_the_branch_itself_removed(in_repo, capsys) -> None
     assert "test_gate" in capsys.readouterr().out
 
 
+def test_a_quoted_assertion_keeps_the_spaces_a_reviewer_reads_it_by(in_repo, capsys) -> None:
+    # The comparison throws spaces away so a re-wrap is not a finding; the quote must not, or the
+    # reviewer cannot match the line against the file (entry 1109).
+    repo = in_repo(_one("test_line", '    assert "\\n[opens task: fix]" in text'))
+    head = _work(repo, {"tests/test_a.py": _one("test_line", "    assert True")})
+    assert checks.main(["--diff", "main", "--head", head]) == 0
+    assert 'assert "\\n[opens task: fix]" in text' in capsys.readouterr().out
+
+
+def test_the_report_names_the_branch_it_is_about(in_repo, capsys) -> None:
+    # `land.sh` prints this for every outstanding branch in one run, so a finding without a branch
+    # name on it cannot be traced back to the work it came from.
+    repo = in_repo(_one("test_gone", "    assert value == 1"))
+    head = _work(repo, {"tests/test_a.py": _KEEP})
+    checks.main(["--diff", "main", "--head", head])
+    out = capsys.readouterr().out
+    assert head in out and "against" in out
+
+
 def test_the_default_scope_reaches_the_web_check(in_repo, capsys) -> None:
     # `land.sh` names no paths, so what the report covers is decided here: a run with no PATH
     # argument still reads the web check, without being told to.

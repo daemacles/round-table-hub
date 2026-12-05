@@ -116,12 +116,13 @@ class Expectations:
             name = node.name
             self.tests[name] = node.lineno
             self.assertions[name] = [
-                (child.lineno, _key(source, child)) for child in _assertions(node)
+                (child.lineno, _key(source, child), _shown(source, child))
+                for child in _assertions(node)
             ]
 
     def keys(self) -> set[str]:
-        """Returns every assertion's normalized text, wherever it sits in the file."""
-        return {key for found in self.assertions.values() for _, key in found if key}
+        """Returns every assertion's comparison key, wherever it sits in the file."""
+        return {key for found in self.assertions.values() for _, key, _ in found if key}
 
 
 def _holders(tree: ast.AST, every_function: bool) -> list[ast.AST]:
@@ -148,8 +149,8 @@ def _assertions(node: ast.AST) -> list[ast.AST]:
     return sorted(found, key=lambda child: child.lineno)
 
 
-def _key(source: str, node: ast.AST) -> str:
-    """Returns an expectation's source with the spaces removed, so layout is not a finding.
+def _segment(source: str, node: ast.AST) -> str:
+    """Returns the statement's own source text, or its first line when the tree cannot say.
 
     The whole statement is taken, not just its first line, because an assertion split over lines is
     one expectation and its text may change below the line it starts on.
@@ -158,7 +159,22 @@ def _key(source: str, node: ast.AST) -> str:
     if segment is None:
         lines = source.splitlines()
         segment = lines[node.lineno - 1] if node.lineno - 1 < len(lines) else ""
-    return "".join(segment.split())
+    return segment
+
+
+def _key(source: str, node: ast.AST) -> str:
+    """Returns an expectation's source with the spaces removed, so layout is not a finding."""
+    return "".join(_segment(source, node).split())
+
+
+def _shown(source: str, node: ast.AST) -> str:
+    """Returns an expectation as a reviewer can read it: one line, its spaces left alone.
+
+    The comparison throws spaces away so a re-wrap is not a finding; quoting that would turn
+    `assert "held" in refused` into `assert"held"inrefused`, which a reviewer cannot check against
+    the file (#1109).
+    """
+    return " ".join(_segment(source, node).split())
 
 
 def report(base: str, head: str, scope: tuple[str, ...]) -> list[str]:
@@ -183,10 +199,10 @@ def report(base: str, head: str, scope: tuple[str, ...]) -> list[str]:
             )
         kept_keys = after.keys()
         for name in sorted(set(before.tests) & set(after.tests)):
-            for line, key in before.assertions[name]:
+            for line, key, shown in before.assertions[name]:
                 if key and key not in kept_keys:
                     findings.append(
-                        f"{path}:{line}: assertion in {name} is gone: {key[:110]}"
+                        f"{path}:{line}: assertion in {name} is gone: {shown[:110]}"
                     )
     return findings
 
@@ -212,8 +228,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if found:
         print(
-            "Test expectations this change removes "
-            f"(a report for the reviewer; the reason is the reviewer's to ask for):\n{base_rev}"
+            f"Test expectations {args.head} removes, against {base_rev} "
+            "(a report for the reviewer; the reason is the reviewer's to ask for):"
         )
         for line in found:
             print(f"  {line}")
