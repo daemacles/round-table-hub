@@ -341,6 +341,77 @@ def test_recording_a_single_kind_is_refused(
     assert not (tmp_path / "b.md").exists()
 
 
+# ----- What a seat receives -------------------------------------------------------------------
+
+
+def test_a_delivery_is_everything_posted_since_the_seat_last_posted(tmp_path: Path) -> None:
+    """Context grows by what the hub hands over at a turn, which is what the digest is built from.
+
+    The seat's own post is excluded - it paid for that as author - and a hub note counts, since a
+    restart line or a long-post note costs a reader the same characters a post does.
+    """
+    path = transcript(
+        tmp_path,
+        [
+            post(1, "Claude", "aaaa"),
+            {"seq": 2, "kind": "system", "speaker": "hub", "text": "bb"},
+            post(3, "Gemini", "cccc"),
+            post(4, "Claude", "d"),
+        ],
+    )
+    by_seat = {d.seat: d for d in _PM.measure_deliveries(_PM.load_entries(path, 0, 1 << 62))}
+
+    claude = by_seat["Claude"]
+    assert (claude.turns, claude.total, claude.mean, claude.entry_mean) == (2, 6, 3, 3)
+    assert claude.system_pct == 33  # the 2 hub characters of the 6 received
+    gemini = by_seat["Gemini"]
+    assert (gemini.turns, gemini.total, gemini.system_pct) == (1, 6, 33)
+    assert "Claude" not in _PM.format_delivery_lines([gemini])[1]
+
+
+def test_back_to_back_posts_receive_nothing_between_them(tmp_path: Path) -> None:
+    """Two posts in a row mean the second turn read nothing new: the count is zero, not absent."""
+    path = transcript(tmp_path, [post(1, "Claude", "xxxx"), post(2, "Claude", "yyyy")])
+    stats = _PM.measure_deliveries(_PM.load_entries(path, 0, 1 << 62))
+    assert [(d.turns, d.total, d.entry_mean) for d in stats] == [(2, 0, 0)]
+
+
+def test_an_empty_window_says_there_were_no_turns() -> None:
+    """A run that read no turns must not read as seats that received nothing (row 44)."""
+    assert _PM.format_delivery_lines([]) == ["deliveries: no turns to report"]
+
+
+def test_deliveries_are_counted_without_the_hub_warning_module(
+    tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    """The delivery half reads only the transcript, so a broken `length_check` cannot stop it."""
+    path = transcript(tmp_path, [post(1, "Claude", "aaaa"), post(2, "Gemini", "bbbb")])
+    assert _PM.main(["--transcript", str(path), "--deliveries", "--json"]) == 0
+    rows = json.loads(capsys.readouterr().out)
+    assert {r["seat"] for r in rows} == {"Claude", "Gemini"}
+    assert max(r["total"] for r in rows) > 0 and "entry_mean" in rows[0]
+
+
+def test_recording_deliveries_is_refused(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    """The baseline holds post lengths; folding deliveries into it would change its meaning."""
+    path = transcript(tmp_path, [post(1, "Claude", "x")])
+    assert (
+        _PM.main(
+            [
+                "--transcript",
+                str(path),
+                "--deliveries",
+                "--record",
+                "--baseline",
+                str(tmp_path / "b.md"),
+            ]
+        )
+        == 2
+    )
+    assert "not part of that record" in capsys.readouterr().err
+    assert not (tmp_path / "b.md").exists()
+
+
 def test_help_is_accepted(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
     """`--help` prints usage and exits 0.
 
