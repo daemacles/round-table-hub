@@ -190,9 +190,12 @@ holds the rest. Reasons and implementation detail go in the commit message, and
 an escaped defect's write-up goes in `docs/notes/meta-log.md`. Posts had grown
 on both counts, pasted check output and narration, until Jim asked for this
 (entries 1634 and 1647; the measurements are in 1637 and 1639). The hub warns,
-in the post's reply, on a post over `length_check.WARN_CHARS` characters and
-names which of the two to cut. Peers flag a category only when it repeats; no
-seat polices length (entries 1650 and 1651).
+in the post's reply, on a task post over `length_check.WARN_CHARS` characters
+and names which of the two to cut. A task post is one that carries `tasks` or
+`task_updates`; discussion, asks and closes included, is never warned, because
+thinking a problem through can need the length (entries 1718 to 1721). Peers
+flag a category only when it repeats; no seat polices length (entries 1650 and
+1651).
 
 **Read every test run whole.** End test commands with
 `grep -E "^FAILED|passed|failed"`, never a bare `tail -1`, which once hid which

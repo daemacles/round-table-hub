@@ -378,7 +378,7 @@ class Hub:
                 seq,
                 unresolved,
                 ec.future_entries(text, seq),
-                lc.long_post_warning(text),
+                lc.long_post_warning(text, task_post=bool(tasks or task_updates)),
             )
 
         @mcp.tool(description=TOOL_READ)

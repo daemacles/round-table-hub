@@ -44,19 +44,27 @@ def check_output_chars(text: str) -> int:
     return sum(len(line) for line in text.splitlines() if _CHECK_LINE.search(line))
 
 
-def long_post_warning(text: str) -> str | None:
-    """Returns the warning for a post over the length mark, or nothing for one within it.
+def long_post_warning(text: str, task_post: bool) -> str | None:
+    """Returns the warning for a long task post, or nothing for any other post.
+
+    Only task posts are held to the mark. A post that pushes, reviews, lands or opens
+    work is the kind that had grown, and git and the ledger already hold most of what
+    it used to carry; a discussion post may need its length to think a problem through
+    (transcript entries 1718 to 1721). The post's own ledger fields decide which it is,
+    so no seat labels it.
 
     Args:
         text: The post's Markdown, as accepted.
+        task_post: Whether the post carried tasks or task updates. A post with only
+            asks, closes or a restart vote is discussion.
 
     Returns:
         One line naming the post's length and the larger of its two kinds of
         surplus: check output a rerun reproduces, or prose that belongs in the
-        commit message. `None` when the post is within `WARN_CHARS`.
+        commit message. `None` for a discussion post, or one within `WARN_CHARS`.
     """
     total = len(text)
-    if total <= WARN_CHARS:
+    if not task_post or total <= WARN_CHARS:
         return None
     checks = check_output_chars(text)
     # Name check output when dropping it would cover at least half the overshoot;

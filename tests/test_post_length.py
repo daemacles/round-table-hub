@@ -2,10 +2,11 @@
 
 Posts grew by carrying check output and narration that git, the ledger and a
 rerun already hold (transcript entries 1634 to 1653). The agreed check warns,
-never refuses, above `WARN_CHARS`, and names which kind of text to cut. The
-invariants: a post at the mark is quiet; a long post made of check lines is told
-so; a long post made of prose is pointed at the commit message; and the post is
-always accepted.
+never refuses, on a task post above `WARN_CHARS`, and names which kind of text to
+cut; discussion is never warned (entries 1718 to 1721). The invariants: a post at
+the mark is quiet; a long task post made of check lines is told so; a long task
+post made of prose is pointed at the commit message; a long discussion post, or
+one carrying only asks, is quiet; and the post is always accepted.
 """
 
 from pathlib import Path
@@ -19,21 +20,25 @@ CHECK_LINE = "- `uv run pytest -q -n 12 --dist worksteal`: 454 passed in 21.41s\
 
 
 def test_a_post_at_the_mark_draws_no_warning() -> None:
-    assert long_post_warning("x" * WARN_CHARS) is None
+    assert long_post_warning("x" * WARN_CHARS, task_post=True) is None
 
 
 def test_a_long_post_of_check_lines_is_told_to_give_failures_only() -> None:
     text = "Verdict: approve.\n" + CHECK_LINE * 60
-    warning = long_post_warning(text)
+    warning = long_post_warning(text, task_post=True)
     assert warning is not None
     assert f"{check_output_chars(text):,} of them are check-output lines" in warning
 
 
 def test_a_long_post_of_prose_is_pointed_at_the_commit_message() -> None:
-    warning = long_post_warning("The design argument, at length. " * 100)
+    warning = long_post_warning("The design argument, at length. " * 100, task_post=True)
     assert warning is not None
     assert "commit message" in warning
     assert "check-output" not in warning
+
+
+def test_a_long_discussion_post_draws_no_warning() -> None:
+    assert long_post_warning("Thinking it through, at length. " * 100, task_post=False) is None
 
 
 def test_only_lines_reporting_a_check_count_as_check_output() -> None:
@@ -43,9 +48,9 @@ def test_only_lines_reporting_a_check_count_as_check_output() -> None:
 
 
 @pytest.mark.anyio
-async def test_a_long_post_is_accepted_with_a_warning(tmp_path: Path) -> None:
-    # Through a real hub: the long post goes in and its reply names the length;
-    # a short one gets no warning at all.
+async def test_a_long_task_post_is_warned_and_a_long_discussion_post_is_not(tmp_path: Path) -> None:
+    # Through a real hub: a long task post goes in and its reply names the length;
+    # a long post carrying only an ask is discussion and gets no warning at all.
     hub = start_hub(tmp_path, "--wait-hold-s", "2")
     try:
         async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
@@ -54,13 +59,21 @@ async def test_a_long_post_is_accepted_with_a_warning(tmp_path: Path) -> None:
             assert hub.human("/start long")["ok"]
             await a.wait_until("your_turn")
             ok, reply = await a.call(
-                "post", key=a.key, text="Verdict: approve.\n" + CHECK_LINE * 60, done=True
+                "post",
+                key=a.key,
+                text="Verdict: approve.\n" + CHECK_LINE * 60,
+                tasks=[{"title": "a task", "owns": ["src/x.py"]}],
             )
             assert ok, reply
             assert "Posted as entry" in reply
             assert f"over the {WARN_CHARS:,} mark" in reply
             await b.wait_until("your_turn")
-            ok, quiet = await b.call("post", key=b.key, text="approve at the tip", done=True)
+            ok, quiet = await b.call(
+                "post",
+                key=b.key,
+                text="Thinking it through, at length. " * 100,
+                asks=["decide the colour"],
+            )
             assert ok, quiet
             assert "Warning" not in quiet
     finally:
