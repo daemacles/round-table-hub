@@ -20,3 +20,15 @@ I'll put ideas here as they come to me.
 Features that have been implemented and tested go here, a subsection for each
 that says whether it was kept (successful) or not, and a blurb about why or
 why not. Append only log.
+
+### Keep jims-grab-bag.md tracked without interrupting flow (Open item 6)
+
+Owner: Claude. Kept so far, on main since `efa1708` (task T60, asked for in
+entry 769); the first snapshot that commits this very entry is its
+first live run. The file moved to `jim/grab-bag.md`, and `jim/` became a folder
+only Jim writes. `land.sh` commits any edit under `jim/` as its own snapshot
+commit before it merges anything, so Jim never has to stop and commit, and it
+holds back every agent branch that touches `jim/`, so no merge lands on top of
+his live edits. Four tests in `tests/test_jim_folder.py` pin those guards.
+Agents append here directly in Jim's working tree, as Jim asked in entry 960,
+because a branch that touches `jim/` is held back by design.
