@@ -33,6 +33,10 @@ def repo(tmp_path: Path) -> Path:
     (root / "scripts").mkdir()
     shutil.copy(_ROOT / "scripts" / "task_order.py", root / "scripts" / "task_order.py")
     shutil.copy(_ROOT / "scripts" / "check_md_wrap.py", root / "scripts" / "check_md_wrap.py")
+    shutil.copy(
+        _ROOT / "scripts" / "check_test_expectations.py",
+        root / "scripts" / "check_test_expectations.py",
+    )
     shutil.copy(_ROOT / "land.sh", root / "land.sh")
     (root / "transcripts").mkdir()
     return root
@@ -91,6 +95,28 @@ def merged_already(repo: Path, branch: str) -> bool:
         check=False,
     )
     return out.returncode == 0
+
+
+def test_land_prints_the_test_expectations_a_branch_removes(repo: Path) -> None:
+    # Breaking the code and watching a test fail proves nothing when the branch also edited that
+    # test, so the reviewer sees the deletions before the merge (docs/notes/meta-log.md, row 42).
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_a.py").write_text("def test_gate():\n    assert value == 1\n")
+    git(repo, "add", "--", "tests")
+    git(repo, "commit", "-q", "-m", "a test that guards something")
+    commit_on(
+        repo,
+        "agents/weaken",
+        "tests/test_a.py",
+        "def test_gate():\n    assert value == 1 or value == 2\n",
+    )
+    git(repo, "checkout", "-q", "main")
+    out = run(repo, "--only", "agents/weaken")
+    assert out.returncode == 0, out.stderr
+    assert "test expectations" in out.stdout and "test_gate" in out.stdout
+
+    clean = run(repo, "--only", "agents/quiet")  # nothing outstanding: no report at all
+    assert "test expectations" not in clean.stdout
 
 
 def test_a_pushed_task_lands_and_the_script_says_what_to_post(repo: Path) -> None:

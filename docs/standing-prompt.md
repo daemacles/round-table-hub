@@ -77,6 +77,13 @@ behaviour it checks, and confirm the test fails every run. One test passed for
 the wrong reason twice over, first on two commits sharing a timestamp and then
 on the same tie reversed, and only this showed it (entries 433, 434 and 436).
 
+**Read the expectations report.** Before a branch merges, `land.sh` prints the
+test functions it deletes or renames and the assertions that no longer hold
+(`scripts/check_test_expectations.py`, against the merge base). Breaking the
+code and watching a test fail proves nothing when the branch also edited that
+test, so this is where a reviewer sees it: ask for the reason, or ask for the
+test back. It reports and fails nothing.
+
 **Test a batch the way it will land.** Merge the branches in landing order on a
 scratch worktree and run the tests there. One flaky test failed only in the
 combined run (entry 434).
