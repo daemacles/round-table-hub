@@ -6,9 +6,9 @@
 
 import { createAlertsController } from "./alerts.js";
 import { createAsksDrawer } from "./asks.js";
-import { el } from "./dom.js";
+import { createComposerController } from "./composer.js";
 import { createLimitsPanel } from "./limits.js";
-import { createOutboxController, parseHumanLineResponse } from "./outbox.js";
+import { createOutboxController } from "./outbox.js";
 import { createMessageRenderer, makeSeqMetaSpan } from "./render.js";
 import { createRosterPanel } from "./roster.js";
 import { createSidebarController } from "./sidebar.js";
@@ -43,11 +43,6 @@ import { createTranscriptView } from "./transcript.js";
     status: null,
     meta: null,
     speakerColors: new Map(),
-    history: [],
-    historyIndex: -1,
-    historyDraft: "",
-    slashMatches: [],
-    slashIndex: 0,
     sessionKey: null,
   };
 
@@ -163,7 +158,7 @@ import { createTranscriptView } from "./transcript.js";
     els,
     isExpanded: () => sidebar.isSectionExpanded("asks"),
     isEnded: () => Boolean(state.status && state.status.state === "ended"),
-    sendLine,
+    sendLine: (line) => composer.sendLine(line),
   });
 
   const rosterPanel = createRosterPanel({
@@ -175,7 +170,7 @@ import { createTranscriptView } from "./transcript.js";
     els,
     getStatus: () => state.status,
     getMeta: () => state.meta,
-    sendLine,
+    sendLine: (line) => composer.sendLine(line),
   });
 
   const outbox = createOutboxController({
@@ -189,7 +184,17 @@ import { createTranscriptView } from "./transcript.js";
     },
     isConnected: () => state.connected,
     isEnded: () => Boolean(state.status && state.status.state === "ended"),
-    showReply,
+    showReply: (...args) => composer.showReply(...args),
+    refreshStatus,
+  });
+
+  const composer = createComposerController({
+    els,
+    getStatus: () => state.status,
+    getMeta: () => state.meta,
+    getHumanName: humanName,
+    isConnected: () => state.connected,
+    outbox,
     refreshStatus,
   });
 
@@ -237,35 +242,6 @@ import { createTranscriptView } from "./transcript.js";
     renderMessageBody: renderer.renderMessageBody,
     makeSeqMetaSpan,
   });
-
-  function autoResizeComposer() {
-    const ta = els.lineInput;
-    ta.style.height = "auto";
-    const cs = window.getComputedStyle(ta);
-    const lineH = parseFloat(cs.lineHeight) || 20;
-    const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
-    const border = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
-    const maxH = Math.round(lineH * 20 + pad + border);
-    ta.style.height = `${Math.min(ta.scrollHeight, maxH)}px`;
-    ta.style.overflowY = ta.scrollHeight > maxH ? "auto" : "hidden";
-  }
-
-  function showReply(ok, text, sourceLine) {
-    els.repliesBar.classList.remove("hidden");
-    const row = el(
-      "div",
-      ok ? "text-emerald-300 flex items-baseline gap-2" : "text-rose-400 flex items-baseline gap-2"
-    );
-    if (sourceLine) {
-      row.appendChild(el("span", "text-slate-500 shrink-0", sourceLine));
-    }
-    row.appendChild(el("span", "break-words whitespace-pre-wrap", `» ${text}`));
-    els.repliesBar.appendChild(row);
-    while (els.repliesBar.children.length > 8) {
-      els.repliesBar.removeChild(els.repliesBar.firstChild);
-    }
-    els.repliesBar.scrollTop = els.repliesBar.scrollHeight;
-  }
 
   function renderStatus(s) {
     if (!s) return;
@@ -354,190 +330,6 @@ import { createTranscriptView } from "./transcript.js";
     } catch (_err) {
       // Follow loop handles disconnect reporting.
     }
-  }
-
-  async function sendLine(line) {
-    const trimmed = line.trim();
-    if (!trimmed) return;
-    const isSlash = trimmed.startsWith("/");
-    const isRestart = trimmed.toLowerCase() === "/restart";
-    if (!isSlash) {
-      outbox.load();
-    }
-    if (!isSlash && (!state.connected || outbox.hasItems() || outbox.isFlushing())) {
-      outbox.enqueue(trimmed);
-      if (!state.connected) {
-        showReply(true, "Offline — queued message to send after reconnect.", "queued");
-        return;
-      }
-      await outbox.flush(true);
-      return;
-    }
-    if (isSlash && !isRestart && !state.connected) {
-      showReply(
-        false,
-        "Hub unreachable; slash commands are not queued — retry once reconnected.",
-        trimmed.split(" ")[0]
-      );
-      if (els.lineInput.value === "") {
-        els.lineInput.value = trimmed;
-        autoResizeComposer();
-      }
-      return;
-    }
-    try {
-      const resp = await fetch("/human/line", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ line: trimmed }),
-      });
-      const data = await parseHumanLineResponse(resp);
-      showReply(Boolean(data.ok), data.text || "", isSlash ? trimmed.split(" ")[0] : "msg");
-      if (!isRestart || !data.ok) {
-        await refreshStatus();
-      }
-    } catch (_err) {
-      if (isRestart) {
-        showReply(true, "Restart requested; reconnecting...", "/restart");
-      } else if (isSlash) {
-        showReply(
-          false,
-          "Hub unreachable; slash commands are not queued — retry once reconnected.",
-          trimmed.split(" ")[0]
-        );
-        if (els.lineInput.value === "") {
-          els.lineInput.value = trimmed;
-          autoResizeComposer();
-        }
-      } else {
-        outbox.enqueue(trimmed);
-        outbox.backoff();
-        showReply(true, "Hub unreachable — queued message to send after reconnect.", "queued");
-      }
-    }
-  }
-
-  function mentionCandidates(replaceStart, replaceEnd, query) {
-    const items = [];
-    const roster = (state.status && state.status.roster) || [];
-    roster.forEach((seat, idx) => {
-      const seatNum = idx + 1;
-      items.push({
-        kind: "mention",
-        label: `@${seat.name}`,
-        detail: `seat ${seatNum}${seat.description ? ` — ${seat.description}` : ""}`,
-        insert: `@${seat.name}`,
-        search: `${seat.name} ${seatNum}`.toLowerCase(),
-        replaceStart,
-        replaceEnd,
-      });
-      items.push({
-        kind: "mention",
-        label: `@${seatNum}`,
-        detail: `${seat.name} (seat ${seatNum})`,
-        insert: `@${seatNum}`,
-        search: `${seatNum} ${seat.name}`.toLowerCase(),
-        replaceStart,
-        replaceEnd,
-      });
-    });
-    const human = humanName();
-    items.push({
-      kind: "mention",
-      label: `@${human}`,
-      detail: "human moderator",
-      insert: `@${human}`,
-      search: human.toLowerCase(),
-      replaceStart,
-      replaceEnd,
-    });
-    const q = query.toLowerCase();
-    if (!q) return items;
-    return items.filter(
-      (item) => item.label.slice(1).toLowerCase().startsWith(q) || item.search.includes(q)
-    );
-  }
-
-  function updateSlashMenu() {
-    const val = els.lineInput.value;
-    const cursor = els.lineInput.selectionStart ?? val.length;
-    const beforeCursor = val.slice(0, cursor);
-    let matches = [];
-    let typedToken = "";
-
-    if (val.startsWith("/") && !val.includes(" ") && !val.includes("\n")) {
-      typedToken = val;
-      const commands = (state.meta && state.meta.commands) || [];
-      const prefix = val.toLowerCase();
-      matches = commands
-        .filter((c) => c.name.toLowerCase().startsWith(prefix))
-        .map((c) => ({
-          kind: "command",
-          label: c.usage || c.name,
-          detail: c.help || "",
-          insert: Boolean(c.usage && c.usage.includes(" ")) ? `${c.name} ` : c.name,
-        }));
-    } else {
-      const atMatch = /(?:^|[\s([{"'])(@([A-Za-z0-9_-]*))$/.exec(beforeCursor);
-      if (atMatch) {
-        const tokenWithAt = atMatch[1];
-        typedToken = tokenWithAt;
-        const query = atMatch[2];
-        const replaceStart = cursor - tokenWithAt.length;
-        matches = mentionCandidates(replaceStart, cursor, query);
-      }
-    }
-
-    if (!matches.length || (matches.length === 1 && matches[0].insert === typedToken)) {
-      hideSlashMenu();
-      return;
-    }
-    state.slashMatches = matches;
-    if (state.slashIndex >= matches.length) state.slashIndex = 0;
-
-    els.slashMenu.replaceChildren();
-    matches.forEach((item, idx) => {
-      const btn = el(
-        "button",
-        `w-full text-left px-3 py-2 flex items-baseline gap-3 text-xs cursor-pointer ${
-          idx === state.slashIndex ? "bg-indigo-950/80 text-indigo-100" : "hover:bg-slate-800/80 text-slate-200"
-        }`
-      );
-      btn.type = "button";
-      btn.setAttribute("role", "option");
-      btn.setAttribute("aria-selected", idx === state.slashIndex ? "true" : "false");
-      btn.appendChild(el("span", "font-mono font-semibold text-indigo-300 shrink-0", item.label));
-      btn.appendChild(el("span", "text-slate-400 truncate", item.detail));
-      btn.addEventListener("mousedown", (e) => {
-        e.preventDefault();
-        applySlashCompletion(item);
-      });
-      els.slashMenu.appendChild(btn);
-    });
-    els.slashMenu.classList.remove("hidden");
-  }
-
-  function hideSlashMenu() {
-    state.slashMatches = [];
-    state.slashIndex = 0;
-    els.slashMenu.classList.add("hidden");
-  }
-
-  function applySlashCompletion(item) {
-    if (item.kind === "mention") {
-      const val = els.lineInput.value;
-      const prefix = val.slice(0, item.replaceStart);
-      const suffix = val.slice(item.replaceEnd);
-      const inserted = `${item.insert} `;
-      els.lineInput.value = `${prefix}${inserted}${suffix}`;
-      const caret = prefix.length + inserted.length;
-      els.lineInput.setSelectionRange(caret, caret);
-    } else {
-      els.lineInput.value = item.insert;
-    }
-    hideSlashMenu();
-    autoResizeComposer();
-    els.lineInput.focus();
   }
 
   async function loadMeta() {
@@ -634,98 +426,10 @@ import { createTranscriptView } from "./transcript.js";
     tasksDrawer.bindEvents();
     asksDrawer.bindEvents();
     alerts.bindEvents();
+    composer.bindEvents();
 
-    els.lineInput.addEventListener("input", () => {
-      if (state.historyIndex !== -1) {
-        state.historyIndex = -1;
-        state.historyDraft = "";
-      }
-      autoResizeComposer();
-      updateSlashMenu();
-    });
-
-    els.lineInput.addEventListener("keydown", (e) => {
-      if (!els.slashMenu.classList.contains("hidden") && state.slashMatches.length) {
-        if (e.key === "ArrowDown") {
-          e.preventDefault();
-          state.slashIndex = (state.slashIndex + 1) % state.slashMatches.length;
-          updateSlashMenu();
-          return;
-        }
-        if (e.key === "ArrowUp") {
-          e.preventDefault();
-          state.slashIndex = (state.slashIndex - 1 + state.slashMatches.length) % state.slashMatches.length;
-          updateSlashMenu();
-          return;
-        }
-        if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !e.isComposing)) {
-          e.preventDefault();
-          applySlashCompletion(state.slashMatches[state.slashIndex]);
-          return;
-        }
-        if (e.key === "Escape") {
-          e.preventDefault();
-          hideSlashMenu();
-          return;
-        }
-      }
-      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-        e.preventDefault();
-        els.composerForm.requestSubmit();
-        return;
-      }
-      if (!els.lineInput.value.includes("\n")) {
-        const atStart =
-          els.lineInput.selectionStart === 0 && els.lineInput.selectionEnd === 0;
-        if (
-          e.key === "ArrowUp" &&
-          state.history.length &&
-          (state.historyIndex >= 0 || els.lineInput.value === "" || atStart)
-        ) {
-          e.preventDefault();
-          if (state.historyIndex === -1) {
-            state.historyDraft = els.lineInput.value;
-            state.historyIndex = 0;
-          } else if (state.historyIndex < state.history.length - 1) {
-            state.historyIndex += 1;
-          }
-          els.lineInput.value =
-            state.history[state.history.length - 1 - state.historyIndex];
-          autoResizeComposer();
-          return;
-        }
-        if (e.key === "ArrowDown" && state.historyIndex >= 0) {
-          e.preventDefault();
-          if (state.historyIndex > 0) {
-            state.historyIndex -= 1;
-            els.lineInput.value =
-              state.history[state.history.length - 1 - state.historyIndex];
-          } else {
-            state.historyIndex = -1;
-            els.lineInput.value = state.historyDraft;
-            state.historyDraft = "";
-          }
-          autoResizeComposer();
-        }
-      }
-    });
-
-    els.composerForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const line = els.lineInput.value.trim();
-      if (!line) return;
-      state.history.push(line);
-      if (state.history.length > 50) state.history.shift();
-      state.historyIndex = -1;
-      state.historyDraft = "";
-      els.lineInput.value = "";
-      autoResizeComposer();
-      hideSlashMenu();
-      await sendLine(line);
-    });
-
-    els.btnPause.addEventListener("click", () => sendLine("/pause"));
-    els.btnSkip.addEventListener("click", () => sendLine("/skip"));
+    els.btnPause.addEventListener("click", () => composer.sendLine("/pause"));
+    els.btnSkip.addEventListener("click", () => composer.sendLine("/skip"));
     els.btnEnd.addEventListener("click", () => {
       els.restartConfirmBox.classList.add("hidden");
       els.endConfirmBox.classList.remove("hidden");
@@ -735,7 +439,7 @@ import { createTranscriptView } from "./transcript.js";
     });
     els.btnEndConfirm.addEventListener("click", async () => {
       els.endConfirmBox.classList.add("hidden");
-      await sendLine("/end");
+      await composer.sendLine("/end");
     });
     els.btnRestart.addEventListener("click", () => {
       els.endConfirmBox.classList.add("hidden");
@@ -746,7 +450,7 @@ import { createTranscriptView } from "./transcript.js";
     });
     els.btnRestartConfirm.addEventListener("click", async () => {
       els.restartConfirmBox.classList.add("hidden");
-      await sendLine("/restart");
+      await composer.sendLine("/restart");
     });
 
     if (els.outboxRetryBtn) {
@@ -772,7 +476,7 @@ import { createTranscriptView } from "./transcript.js";
     bindEvents();
     sidebar.applyState();
     alerts.applyPrefs();
-    autoResizeComposer();
+    composer.autoResize();
     setInterval(() => {
       if (state.status) {
         rosterPanel.render(state.status);
