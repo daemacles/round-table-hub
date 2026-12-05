@@ -13,10 +13,12 @@
 #   ./land.sh --check-owns
 #                                also hold back a branch whose task changed files it did not claim
 #   ./land.sh --allow-unreviewed
-#                                merge a pushed task with no approve review at its tip, which the
-#                                script otherwise holds back. Record the approval in a post first,
-#                                then run this script, then report the merge next turn: a review of
-#                                an older tip does not license a newer commit.
+#                                merge work the review checks would otherwise hold back: a pushed
+#                                task with no approve review at its tip, a reviewer's last word on
+#                                that tip being a request for changes, or a branch no task names.
+#                                Record the approval in a post first, then run this script, then
+#                                report the merge next turn: a review of an older tip does not
+#                                license a newer commit.
 #   ./land.sh --tasks PATH
 #                                the hub's task ledger to order merges by (see scripts/task_order.py)
 #
@@ -194,7 +196,19 @@ main() {
                 [[ "$b" == "$want" ]] && found=1
             done
             if ((found == 0)); then
-                echo "Nothing to merge for --only $want: it is not outstanding, or the ledger holds it back." >&2
+                # Which rule fired is the half the operator needs, and task_order.py already worked
+                # it out: without it a held owner has to diff the declared paths by hand (#1014).
+                local why=""
+                for line in "${plan[@]}"; do
+                    IFS=$'\t' read -r kind name reason <<<"$line"
+                    [[ "$kind" == skip && "$name" == "$want" ]] && why="$reason"
+                done
+                if [[ -n "$why" ]]; then
+                    echo "Nothing to merge for --only $want: the task ledger holds it back." >&2
+                    echo "  $want  ($why)" >&2
+                else
+                    echo "Nothing to merge for --only $want: it is not outstanding." >&2
+                fi
                 return 1
             fi
         done

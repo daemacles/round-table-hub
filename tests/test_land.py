@@ -170,7 +170,9 @@ def test_an_untracked_branch_lands_and_is_named(repo: Path) -> None:
             "needs": [],
         },
     )
-    out = run(repo, "--check-owns")
+    # The review checks hold an untracked branch back now, so this says they may: what the test
+    # guards is that a stray branch cannot freeze the queue for work that is tracked.
+    out = run(repo, "--check-owns", "--allow-unreviewed")
     assert out.returncode == 0, out.stdout + out.stderr
     assert "agents/stray is not in the ledger" in out.stdout
     assert merged_already(repo, "agents/stray")
@@ -738,3 +740,59 @@ def test_a_branch_the_ledger_does_not_know_still_lands(repo: Path) -> None:
     out = run(repo)
     assert out.returncode == 0, out.stdout + out.stderr
     assert merged_already(repo, "agents/a")
+
+
+def test_an_untracked_branch_is_held_until_the_flag_allows_it(repo: Path) -> None:
+    # A review attaches to a task, so a branch no task names has never been reviewed by anyone and
+    # must not reach main on its commit date alone (row 39).
+    add_branch(repo, "agents/a", "src/a.py")
+    add_branch(repo, "agents/stray", "src/b.py")
+    write_ledger(
+        repo,
+        {
+            "id": "T1",
+            "branch": "agents/a",
+            "status": "pushed",
+            "owns": ["src/a.py"],
+            "needs": [],
+            "reviews": [approval(repo, "agents/a")],
+        },
+    )
+    out = run(repo)
+    assert out.returncode == 1, out.stdout + out.stderr
+    assert "no task in the ledger names this branch" in out.stdout
+    assert merged_already(repo, "agents/a")
+    assert not merged_already(repo, "agents/stray")
+
+    allowed = run(repo, "--allow-unreviewed")
+    assert allowed.returncode == 0, allowed.stdout + allowed.stderr
+    assert merged_already(repo, "agents/stray")
+
+
+def test_only_prints_the_reason_the_ledger_holds_a_branch_back(repo: Path) -> None:
+    # An agent lands its own task with --only, so the reason is the whole message: without it the
+    # owner has to work out which rule fired, which meant diffing the declared paths by hand (#1014).
+    add_branch(repo, "agents/a", "src/a.py")
+    write_ledger(
+        repo,
+        {
+            "id": "T1",
+            "branch": "agents/a",
+            "status": "pushed",
+            "owns": ["src/a.py"],
+            "needs": [],
+        },
+    )
+    out = run(repo, "--only", "agents/a")
+    assert out.returncode == 1, out.stdout + out.stderr
+    assert "the task ledger holds it back" in out.stderr
+    assert "no approve review" in out.stderr
+    assert not merged_already(repo, "agents/a")
+
+
+def test_only_says_a_branch_is_not_outstanding_without_inventing_a_reason(repo: Path) -> None:
+    add_branch(repo, "agents/a", "src/a.py")
+    write_ledger(repo)
+    out = run(repo, "--only", "agents/never-pushed")
+    assert out.returncode == 1, out.stdout + out.stderr
+    assert "it is not outstanding" in out.stderr

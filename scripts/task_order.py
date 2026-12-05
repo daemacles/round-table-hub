@@ -284,12 +284,18 @@ def _review_hold(branch: str, tasks: list[dict], repo: Path) -> str | None:
             f"{_ids(ready)} is pushed but {branch} names no commit to check an approval "
             "against"
         )
+    approvers: list[str] = []
     for task in ready:
-        for review in task.get("reviews") or []:
-            if str(review.get("verdict")) != APPROVE_VERDICT:
-                continue
-            if _same_commit(str(review.get("tip", "")), tip, repo):
-                return None
+        latest = _latest_verdicts(task, tip, repo)
+        for reviewer, verdict in latest.items():
+            if verdict != APPROVE_VERDICT:
+                return (
+                    f"{task.get('id')} has a changes review from {reviewer} at {tip[:7]}, the "
+                    "tip being merged; that seat approves it or the branch moves past it"
+                )
+            approvers.append(reviewer)
+    if approvers:
+        return None
     shown = ", ".join(
         sorted(
             {
@@ -305,6 +311,26 @@ def _review_hold(branch: str, tasks: list[dict], repo: Path) -> str | None:
         f"{_ids(ready)} has no approve review at {tip[:7]}, the tip being merged{of}; "
         "post the approval, then land"
     )
+
+
+def _latest_verdicts(task: dict, tip: str, repo: Path) -> dict[str, str]:
+    """Returns each reviewer's last verdict on `tip`, for one task, in ledger order.
+
+    Only reviews that name this commit count: an objection to a commit the branch no longer
+    carries says nothing about what is being merged. The last one per reviewer is what stands, so
+    a seat can withdraw its own objection by approving the same commit again.
+
+    Args:
+        task: The ledger entry whose reviews are read.
+        tip: Full commit sha the branch points at.
+        repo: Repository to resolve commit names in.
+    """
+    latest: dict[str, str] = {}
+    for review in task.get("reviews") or []:
+        if not _same_commit(str(review.get("tip", "")), tip, repo):
+            continue
+        latest[str(review.get("by") or "unknown")] = str(review.get("verdict"))
+    return latest
 
 
 def _same_commit(candidate: str, tip: str, repo: Path) -> bool:
@@ -354,8 +380,10 @@ def order(
         main_ref: Ref used for the three-dot diff in the ownership check.
         repo: Repository to run git in for that comparison.
         check_reviews: Require a task that claims to be ready to carry an approval recorded at
-            the commit its branch points at, which is the check that makes the review rule real
-            instead of a habit (docs/notes/meta-log.md, entry 1002).
+            the commit its branch points at, with no reviewer's last word on that commit being a
+            request for changes, and require a branch to be named by some task at all. This is the
+            check that makes the review rule real instead of a habit (docs/notes/meta-log.md,
+            entries 1002 and 1011).
 
     Returns:
         `(branch, None)` for each branch to merge, in merge order, and `(branch, reason)` for each
@@ -368,8 +396,18 @@ def order(
     for branch, _date in rows:
         tasks = by_branch.get(branch)
         if not tasks:
-            # With no ledger at all every branch is untracked, and the missing-ledger note already
-            # says so. This one is for the interesting case: a ledger exists and does not know this.
+            # A review attaches to a task, so a branch no task names cannot carry an approval and
+            # would reach main on its commit date alone: hold it while the check is on (row 39).
+            # With no ledger at all nothing is tracked, and the missing-ledger note covers that.
+            if check_reviews and by_id:
+                decisions.append(
+                    (
+                        branch,
+                        "no task in the ledger names this branch, so nothing has reviewed it; "
+                        "declare a task, or pass --allow-unreviewed",
+                    )
+                )
+                continue
             if by_id:
                 note(f"{branch} is not in the ledger; merging it on its date alone")
             eligible.append(branch)

@@ -739,3 +739,84 @@ def test_a_task_that_is_not_ready_needs_no_review_yet(repo: Path) -> None:
     )
     held = decisions(["agents/a"], tasks, check_reviews=True, repo=repo)[0][1]
     assert held is not None and "no approve review" not in held
+
+
+def test_a_changes_review_at_the_tip_holds_even_beside_an_approval(repo: Path) -> None:
+    # A second reviewer's objection is the point of having two: an earlier approval from another
+    # seat must not answer it (#1014). T84 landed under exactly this shape.
+    commit_on(repo, "agents/a", "src/a.py", "work\n")
+    tip = head_of(repo, "agents/a")
+    tasks = ledger(
+        {
+            "id": "T1",
+            "branch": "agents/a",
+            "status": "pushed",
+            "needs": [],
+            "owns": ["src/a.py"],
+            "reviews": [
+                {"by": "first", "verdict": "approve", "tip": tip[:7], "seq": 10},
+                {"by": "second", "verdict": "changes", "tip": tip[:7], "seq": 11},
+            ],
+        }
+    )
+    held = decisions(["agents/a"], tasks, check_reviews=True, repo=repo)
+    assert held[0][1] is not None and "second" in held[0][1]
+
+
+def test_a_reviewer_who_withdraws_their_changes_at_the_tip_lets_it_land(repo: Path) -> None:
+    commit_on(repo, "agents/a", "src/a.py", "work\n")
+    tip = head_of(repo, "agents/a")
+    tasks = ledger(
+        {
+            "id": "T1",
+            "branch": "agents/a",
+            "status": "pushed",
+            "needs": [],
+            "owns": ["src/a.py"],
+            "reviews": [
+                {"by": "first", "verdict": "approve", "tip": tip[:7], "seq": 10},
+                {"by": "second", "verdict": "changes", "tip": tip[:7], "seq": 11},
+                {"by": "second", "verdict": "approve", "tip": tip[:7], "seq": 12},
+            ],
+        }
+    )
+    assert decisions(["agents/a"], tasks, check_reviews=True, repo=repo) == [("agents/a", None)]
+
+
+def test_a_changes_review_at_an_older_tip_does_not_hold_a_new_commit(repo: Path) -> None:
+    # The tip is what is being asked about, both ways: an objection to a commit this branch no
+    # longer carries holds nothing, which is why a push after an objection needs a fresh review.
+    commit_on(repo, "agents/a", "src/a.py", "objected to\n")
+    objected = head_of(repo, "agents/a")
+    commit_on(repo, "agents/a", "src/a.py", "fixed\n")
+    tip = head_of(repo, "agents/a")
+    tasks = ledger(
+        {
+            "id": "T1",
+            "branch": "agents/a",
+            "status": "pushed",
+            "needs": [],
+            "owns": ["src/a.py"],
+            "reviews": [
+                {"by": "second", "verdict": "changes", "tip": objected[:7], "seq": 11},
+                {"by": "first", "verdict": "approve", "tip": tip[:7], "seq": 12},
+            ],
+        }
+    )
+    assert decisions(["agents/a"], tasks, check_reviews=True, repo=repo) == [("agents/a", None)]
+
+
+def test_a_branch_no_task_names_is_held_when_reviews_are_checked(repo: Path) -> None:
+    # The ledger is how a review attaches to work, so a branch outside it cannot be reviewed and
+    # must not reach main on the strength of its commit date alone (row 39, entry 1011).
+    commit_on(repo, "agents/stray", "src/a.py", "work\n")
+    held = decisions(["agents/stray"], ledger({"id": "T1", "branch": "agents/x"}),
+                     check_reviews=True, repo=repo)
+    assert held[0][1] is not None and "no task in the ledger" in held[0][1]
+
+
+def test_a_branch_no_task_names_still_lands_when_reviews_are_not_checked(repo: Path) -> None:
+    commit_on(repo, "agents/stray", "src/a.py", "work\n")
+    assert decisions(["agents/stray"], ledger({"id": "T1", "branch": "agents/x"}), repo=repo) == [
+        ("agents/stray", None)
+    ]
