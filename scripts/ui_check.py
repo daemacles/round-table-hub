@@ -3,7 +3,8 @@
 Starts a temporary `roundtable-hub` process on an ephemeral port, opens `/ui/` in headless
 Chrome over the Chrome DevTools Protocol, waits deterministically for hydration and lazy
 Mermaid rendering to finish, verifies Markdown, KaTeX, Mermaid node labels, XSS sanitization,
-lazy Mermaid loading, and 1-20 line composer resizing, and optionally saves a PNG screenshot.
+lazy Mermaid loading, the roster badge for every seat state and the order those badges win
+in, and 1-20 line composer resizing, and optionally saves a PNG screenshot.
 
 Run via:
     uv run --with websockets python scripts/ui_check.py [--screenshot PATH]
@@ -569,6 +570,117 @@ async def run_cdp_assertions(
         )
         assert closed_drawer is True, closed_drawer
         print("PASS asks sidebar section, header collapse/expand, /done, /reopen, and XSS check")
+
+        # Roster badges come from hub state in one fixed order, and only `quiet` is
+        # inferred. The states are injected by rewriting `/status` rather than driven
+        # for real, because a real heads-down-and-timed-out seat would take two turn
+        # holds to produce. Each fixture seat carries two states so the row also pins
+        # which one wins.
+        roster_setup = await cdp.eval(
+            """(async () => {
+              const real = await (await fetch("/status")).json();
+              const waitHoldS = Number(real.limits && real.limits.wait_hold_s) || 150;
+              const now = Date.now();
+              const iso = (ms) => new Date(ms).toISOString();
+              const seat = (name, extra) => Object.assign({
+                name,
+                claimed: true,
+                in_rotation: true,
+                leaving: false,
+                timed_out: false,
+                heads_down_until: null,
+                last_seen: iso(now),
+              }, extra);
+              const silentMs = (2 * waitHoldS + 120) * 1000;
+              window.__rosterFixture = [
+                seat("Vacant-Seat", { claimed: false, last_seen: null }),
+                seat("Token-Holder", {}),
+                seat("Leaving-Seat", { leaving: true, heads_down_until: iso(now + 600000) }),
+                seat("Heads-Down-Seat", {
+                  heads_down_until: iso(now + 600000),
+                  timed_out: true,
+                }),
+                seat("Skipped-Seat", { timed_out: true, last_seen: iso(now - silentMs) }),
+                seat("Quiet-Seat", { last_seen: iso(now - silentMs) }),
+                seat("Waiting-Seat", {}),
+              ];
+              window.__realFetch = window.fetch.bind(window);
+              // The page reads the roster from `/status` on load and from the
+              // `/human/events` long-poll after that, so both carry the fixture.
+              window.fetch = async (input, init) => {
+                const res = await window.__realFetch(input, init);
+                const url = typeof input === "string" ? input : (input && input.url) || "";
+                if (!/\\/(status|human\\/events)($|\\?)/.test(url)) return res;
+                if (!window.__rosterFixture) return res;
+                const body = await res.json();
+                const status = body.roster ? body : body.status;
+                if (status && status.roster) {
+                  status.roster = window.__rosterFixture;
+                  status.holder = "Token-Holder";
+                }
+                return new Response(JSON.stringify(body), {
+                  status: res.status,
+                  headers: { "content-type": "application/json" },
+                });
+              };
+              return { waitHoldS, realSeats: (real.roster || []).length };
+            })()"""
+        )
+        assert roster_setup["realSeats"] >= 1, roster_setup
+        # The page keeps one long-poll open, so the first line only resolves the request
+        # issued before the shim existed; the second answer is the fixture.
+        for note in ("roster badge fixture 1", "roster badge fixture 2"):
+            nudged = (await client.post(f"{base}/human/line", json={"line": note})).json()
+            assert nudged["ok"], nudged
+            await asyncio.sleep(1.0)
+        await cdp.wait_until(
+            "document.querySelectorAll('#roster-list [data-seat-state]').length === 7 && "
+            "document.getElementById('roster-count').textContent === '7'",
+            timeout_s=60.0,
+        )
+        roster_badges = await cdp.eval(
+            """(() => {
+              const badges = {};
+              document.querySelectorAll('#roster-list li').forEach((row) => {
+                const name = row.querySelector('.font-semibold')?.textContent || '?';
+                const chip = row.querySelector('[data-seat-state]');
+                badges[name] = chip ? chip.dataset.seatState : null;
+              });
+              return badges;
+            })()"""
+        )
+        expected_badges = {
+            "Vacant-Seat": "vacant",
+            "Token-Holder": "your turn",
+            "Leaving-Seat": "leaving",
+            "Heads-Down-Seat": "heads down",
+            "Skipped-Seat": "skipped",
+            "Quiet-Seat": "quiet",
+            "Waiting-Seat": "waiting",
+        }
+        assert roster_badges == expected_badges, {
+            "expected": expected_badges,
+            "actual": roster_badges,
+            "wait_hold_s": roster_setup["waitHoldS"],
+        }
+        await cdp.eval(
+            "(() => {"
+            "window.__rosterFixture = null;"
+            "window.fetch = window.__realFetch;"
+            "delete window.__rosterFixture;"
+            "delete window.__realFetch;"
+            "})()"
+        )
+        for note in ("roster badge restored 1", "roster badge restored 2"):
+            restored = (await client.post(f"{base}/human/line", json={"line": note})).json()
+            assert restored["ok"], restored
+            await asyncio.sleep(1.0)
+        await cdp.wait_until(
+            "document.getElementById('roster-count').textContent === "
+            f"'{roster_setup['realSeats']}'",
+            timeout_s=60.0,
+        )
+        print(f"PASS roster badge states and precedence: {roster_badges}")
 
         for idx in range(14):
             line = "Bookmark two" if idx == 6 else f"Filler update {idx}"
