@@ -22,10 +22,10 @@ measured so far speak an MCP protocol revision with no sessions (docs/notes/harn
 
 import random
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any
+from typing import Any, Protocol
 
 from roundtable import asks as asks_mod
 from roundtable import leases as leases_mod
@@ -166,6 +166,40 @@ class Status:
     restart: dict[str, Any] | None = None
 
 
+@dataclass
+class QueuedMessage:
+    """One human message waiting for the turn boundary, and where it was recorded.
+
+    Attributes:
+        text: The message as typed.
+        seq: The entry number the message took in the transcript once recorded, or `None`
+            while it has only been waited on. The number is stamped just before the messages
+            are recorded, which is what lets a restore tell a message that reached the
+            transcript from one that never did: the transcript holds its number or it does not.
+    """
+
+    text: str
+    seq: int | None = None
+
+
+class HumanQueue(Protocol):
+    """The store a waiting human message lives in, so a stop by crash or by hand cannot lose it.
+
+    Jim's decision, transcript entry 2109. The engine holds the list and calls `save` whenever
+    it changes; `restore` loads it once, records what never reached the transcript, and clears
+    it. Implementations: `hub_ports.MemoryHumanQueue` for a session whose queue may be lost,
+    `hub_ports.FileHumanQueue` for one where it may not.
+    """
+
+    def load(self) -> tuple[dict[str, Any], ...]:
+        """Returns the waiting messages, oldest first, each with `text` and `seq`."""
+        ...
+
+    def save(self, items: Sequence[dict[str, Any]]) -> None:
+        """Replaces the stored list with `items`, in the order typed."""
+        ...
+
+
 class Engine:
     """One session's floor-control state machine.
 
@@ -192,6 +226,7 @@ class Engine:
         log: Callable[[str], None] | None = None,
         *,
         rng: random.Random | None = None,
+        queue: HumanQueue | None = None,
         _restoring: bool = False,
     ) -> None:
         """Creates the object; see the class description for its lifecycle.
@@ -204,6 +239,9 @@ class Engine:
             log: Receives one line of text per console-worthy status change; `None` discards them.
             rng: Chooses which seat starts a round after a start or resume; a
                 seeded one makes the order repeatable in tests. `None` uses a fresh one.
+            queue: Where a message typed during a turn waits, so it survives a stop. `None`
+                keeps the list in this process only, which is what a session with nowhere to
+                write gets; a message then still lands at the boundary, and is lost by a crash.
         """
         self.limits = limits
         self._rng = rng or random.Random()
@@ -229,7 +267,8 @@ class Engine:
         # The seat that will get the token when a pause ends; None means the first seat.
         self._resume_to: str | None = None
         self._tally = tally_mod.RoundTally(HUMAN)
-        self._human_queue: list[str] = []
+        self._queue_store = queue
+        self._human_queue: list[QueuedMessage] = []
         # Requests to the human, derived from every entry recorded or replayed.
         self._asks = asks_mod.AskBook()
         # Units of work and their claims, derived like the asks.
@@ -598,7 +637,8 @@ class Engine:
         if not text.strip():
             return False
         if self._holder is not None:
-            self._human_queue.append(text)
+            self._human_queue.append(QueuedMessage(text))
+            self._save_queue()
             self._touch()
             return True
         self._record_human(text)
@@ -929,6 +969,7 @@ class Engine:
         sink: Callable[[Entry], None],
         clock: Callable[[], float],
         log: Callable[[str], None] | None = None,
+        queue: HumanQueue | None = None,
     ) -> Engine:
         """Rebuilds a session from its transcript after a restart, in the paused state.
 
@@ -941,12 +982,20 @@ class Engine:
             sink: As for the constructor; receives the reopening event.
             clock: As for the constructor.
             log: As for the constructor.
+            queue: As for the constructor, and read once here: a message typed during the last
+                turn is recorded now, before any seat or the human writes again, so it keeps its
+                place ahead of anything written after the restart. `None` restores the behaviour
+                of a session whose queue lived only in memory: nothing to adopt, nothing lost.
 
         Raises:
             ValueError: The transcript is empty or does not start with a session-start event.
         """
         if not entries or (entries[0].event or {}).get("type") != "session_start":
             raise ValueError("transcript does not begin with a session start event")
+        # Where the stopped process left the transcript. Read here, before the reopening entries
+        # below take their own numbers, because it is compared against the entry numbers the
+        # waiting human messages were stamped with.
+        stopped_at = max((entry.seq for entry in entries), default=0)
         engine = cls(limits, sink, clock, log, _restoring=True)
         engine._entries = list(entries)
         ended = False
@@ -1032,6 +1081,8 @@ class Engine:
                 {"type": rv.EV_CANCELLED, "by": HUB, "reason": why},
             )
         engine._system(messages.ev_reopened(), {"type": rv.EV_REOPEN})
+        if queue is not None:
+            engine._adopt_queued(queue, stopped_at)
         if agreed is not None:
             engine._restore_leases(agreed)
         engine._resume_on_rejoin = True
@@ -1644,10 +1695,63 @@ class Engine:
         self._system(messages.ev_paused(reason), {"type": "pause", "reason": reason})
 
     def _flush_human_queue(self) -> None:
-        """Records every queued human message, in the order typed."""
+        """Records every queued human message, in the order typed, and empties the store.
+
+        The order of the three writes is the whole design. Each message is first stamped with
+        the entry number it is about to take, the stamped list is stored, then the messages are
+        recorded, then the store is cleared. A stop at any point leaves either a message in the
+        store whose number the transcript does not hold - and a restore records it - or a message
+        whose number the transcript does hold, which a restore leaves alone. The other order,
+        clearing before recording, would lose a message typed during a turn, which is the loss
+        this exists to prevent.
+        """
+        if not self._human_queue:
+            return
+        first = self._last_seq() + 1
+        for offset, message in enumerate(self._human_queue):
+            message.seq = first + offset
+        self._save_queue()
         queued, self._human_queue = self._human_queue, []
-        for text in queued:
-            self._record_human(text)
+        for message in queued:
+            self._record_human(message.text)
+        self._save_queue()
+
+    def _save_queue(self) -> None:
+        """Writes the waiting list to the store, if this session has one."""
+        if self._queue_store is None:
+            return
+        self._queue_store.save(
+            [{"text": message.text, "seq": message.seq} for message in self._human_queue]
+        )
+
+    def _adopt_queued(self, queue: HumanQueue, stopped_at: int) -> None:
+        """Records the messages a stop left waiting, in the order they were typed.
+
+        Args:
+            queue: The store the previous process wrote.
+            stopped_at: The newest entry number in the transcript as the stopped process left
+                it, read before this restore wrote anything of its own. A waiting message stamped
+                with a number at or below it is already recorded, because the flush stamps a
+                message immediately before writing it and writes nothing in between; a higher
+                number means the process died before that message reached the transcript.
+
+        The store is cleared afterwards whether or not anything was waiting, so a message is
+        never recorded twice across two restores.
+        """
+        waiting: list[QueuedMessage] = []
+        for item in queue.load():
+            text = str(item.get("text") or "")
+            seq = item.get("seq")
+            if text.strip():
+                waiting.append(QueuedMessage(text, seq if isinstance(seq, int) else None))
+        self._queue_store = queue
+        self._human_queue = [
+            message for message in waiting if message.seq is None or message.seq > stopped_at
+        ]
+        for message in self._human_queue:
+            self._record_human(message.text)
+        self._human_queue = []
+        self._save_queue()
 
     def _record_human(self, text: str) -> None:
         """Records one human message, which cancels this round's passes when applied."""
