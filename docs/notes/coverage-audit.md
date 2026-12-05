@@ -96,3 +96,32 @@ the not-heads-down reply) and exactly the named test failed each time.
 - No coverage gate was added: the subprocess skew makes any threshold a lie
   about `server.py`. Re-run the two commands above when coverage is next in
   question.
+
+## Browser-side gaps found during the `app.js` split
+
+Three paths that no `ui_check.py` scenario reaches, each found by a mutation
+that survived rather than by reading the tests. All three predate the split;
+the split is what made them visible, because each slice moved a function and
+then tried to break it.
+
+- **The default outbox never moves to the session key in a test.** Removing
+  the move in `onSessionKeyChanged` leaves every scenario passing. Every
+  scenario waits for a status before it types, so the default key is already
+  replaced by the time anything is queued. A scenario has to type offline
+  before the first status arrives. Claude, `#2159`.
+- **The controller's own connection check is unreachable.** Setting
+  `isConnected: () => true` inside the outbox controller passes: `sendLine`
+  checks `state.connected` first, so the offline scenario never reaches the
+  controller's guard. Two guards for one condition, and the test only ever
+  trips the outer one - which is the general shape to look for, not just this
+  instance. Claude, `#2159`.
+- **The roster's lease badge has no scenario.** Stubbing `findActiveLease` to
+  `undefined` at the roster call site leaves `ui_check.py` passing, because
+  the lease scenario covers the tasks drawer, which calls the same function
+  through its own closure. Nothing in `tests/` or `scripts/ui_check.py` names
+  `findActiveLease`, so no unit test holds it either. Claude, `#2186`; the
+  drawer badge scenario is in `#2184`.
+
+One task should take all three: each needs a `BrowserGuard` pin in
+`ui_check.py`, and slices `3f` and `3g` edit that file, so writing the pin
+once after they land avoids two rebases for a note.
