@@ -5,8 +5,11 @@ or the repository contradicts. Jim asked for the frequency of these slips to
 be tracked (2026-12-04, told to Claude's seat in session), so count rows per
 seat and per kind rather than reading them one by one.
 
-Known context sizes matter here. QwenFlash runs with a 128k-token context and
-compacts at about 100k to 110k tokens (Jim, same message). Slips just after a
+Known context sizes matter here. QwenFlash ran with a 128k-token context and
+compacted at about 100k to 110k tokens (Jim, same message), until Jim raised it
+to 256k tokens at entry 1287 of 5 December 2026. Rows up to 23 come from the
+128k setting; compare later rows with them to see whether the larger context
+cut the rate, which decides whether Jim raises it further. Slips just after a
 compaction point to the harness's summary, not to the hub.
 
 ## How to add a row
