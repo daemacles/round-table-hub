@@ -193,7 +193,7 @@ def _blocks(lines: list[str]) -> list[tuple[int, int, bool]]:
                and not _FENCE.match(lines[end]) and not _MARKER.match(lines[end])
                and not lines[end - 1].endswith(("  ", "\\"))):
             end += 1
-        first, rest = _lead(line)
+        _first, rest = _lead(line)
         indent = len(line) - len(line.lstrip())
         if _MARKER.match(line):
             columns.add(len(rest))
