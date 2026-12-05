@@ -31,6 +31,7 @@ from mcp.server.subscriptions import ListenHandler
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from roundtable import entry_check as ec
 from roundtable import hash_check as hc
 from roundtable import messages
 from roundtable import restart_vote as rv
@@ -313,7 +314,7 @@ class Hub:
                 if self.commit_exists
                 else []
             )
-            return messages.next_after_post(seq, unresolved)
+            return messages.next_after_post(seq, unresolved, ec.future_entries(text, seq))
 
         @mcp.tool(description=TOOL_READ)
         async def read_transcript(key: str, since_seq: int = 0, limit: int = 50) -> str:
