@@ -60,6 +60,39 @@ def test_only_commits_in_the_repository_resolve(tmp_path: Path) -> None:
     assert unresolved_hashes(text, exists) == [blob[:9], "badc0de"]
 
 
+def test_a_commit_that_no_ref_reaches_is_reported(tmp_path: Path) -> None:
+    # A rebased-away tip is a commit object git will happily resolve, and no seat
+    # can fetch it by hash, so quoting it is exactly the mistake to warn about.
+    repo, sha = scratch_repo(tmp_path)
+    tree = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD^{tree}"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    orphan = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit-tree",
+            tree,
+            "-m",
+            "left behind by a rebase",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    # Full hashes are quoted rather than seven characters: the scan ignores a span
+    # of hex with no letter in it, and a short slice can be all digits by chance.
+    assert unresolved_hashes(f"tip `{orphan}`, real `{sha}`", commit_checker(repo)) == [orphan]
+
+
 def test_the_reply_names_unresolved_hashes_and_is_unchanged_without_them() -> None:
     plain = messages.next_after_post(7)
     assert messages.next_after_post(7, []) == plain
