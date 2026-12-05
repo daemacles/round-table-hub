@@ -1,9 +1,10 @@
-"""Finds commit hashes quoted in a post that the hub's repository does not hold.
+"""Finds commit hashes quoted in a post that no ref of the hub's repository reaches.
 
 Seats posted hashes before reading them back: a tip quoted before its commit
 existed and a merge commit that was never made (docs/notes/meta-log.md, row 33).
 The hub cannot know what a seat meant to quote, but it can tell a seat that a
-hash it quoted resolves to no commit, so the seat corrects it on its next turn.
+hash it quoted names no commit it can reach, so the seat corrects it on its next
+turn.
 
 The check only warns. A hash from another repository, or one not yet fetched,
 is a false positive, and a warning in the poster's own reply costs nothing more
@@ -23,7 +24,7 @@ _FENCE = re.compile(r"^(```|~~~).*?(^\1[ \t]*$|\Z)", re.MULTILINE | re.DOTALL)
 # An inline code span that holds nothing but 7 to 40 lowercase hex digits.
 _HEX_SPAN = re.compile(r"`([0-9a-f]{7,40})`")
 
-# Reports whether a token names a commit; injected so the scan stays free of git.
+# Reports whether a ref reaches a token as a commit; injected so the scan is free of git.
 CommitExists = Callable[[str], bool]
 
 
@@ -59,27 +60,59 @@ def unresolved_hashes(text: str, exists: CommitExists) -> list[str]:
 
 
 def commit_checker(repo: Path) -> CommitExists:
-    """Returns a check that a token names a commit in a git repository.
+    """Returns a check that some ref of a git repository reaches a token as a commit.
+
+    Existing is not enough. A rebase or an amended branch leaves its old tip as a
+    perfectly good commit object that no ref reaches, and a reader cannot fetch
+    such a hash or read it in `git log` (transcript entry 934, where the phantom
+    review of entry 845 quoted exactly one). So the check asks for a branch or a
+    tag that contains the commit, which is what makes a quoted hash useful.
 
     Args:
         repo: The repository to look in, normally the one land.sh merges into.
 
     Returns:
-        A check that is true when the token resolves to a commit. It is also true
-        when git cannot be run or does not answer in time, so a broken check never
-        produces a warning.
+        A check that is true when a branch, remote branch or tag holds the commit. It
+        is also true when git cannot be run, does not answer in time, or refuses the
+        ref walk, so a broken check never produces a warning.
     """
 
     def exists(token: str) -> bool:
         try:
-            done = subprocess.run(
+            held = subprocess.run(
                 ["git", "-C", str(repo), "cat-file", "-e", f"{token}^{{commit}}"],
                 capture_output=True,
                 timeout=GIT_TIMEOUT_S,
                 check=False,
             )
+            if held.returncode != 0:
+                return False
+            # One ref is enough to answer, hence --count=1, and the three namespaces
+            # cover what a seat can fetch: a branch, a remote branch, or a tag, which
+            # is how a release commit stays reachable with no branch on it.
+            reaching = subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(repo),
+                    "for-each-ref",
+                    f"--contains={token}",
+                    "--count=1",
+                    "refs/heads",
+                    "refs/remotes",
+                    "refs/tags",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=GIT_TIMEOUT_S,
+                check=False,
+            )
         except OSError, subprocess.TimeoutExpired:
             return True
-        return done.returncode == 0
+        # git refuses a token it cannot read with an empty answer and a non-zero exit,
+        # which is no evidence at all, so it is treated like a git that cannot run.
+        if reaching.returncode != 0:
+            return True
+        return bool(reaching.stdout.strip())
 
     return exists

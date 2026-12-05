@@ -1,10 +1,10 @@
-"""Tests for the warning a post's reply gives about quoted hashes that name no commit.
+"""Tests for the warning a post's reply gives about quoted hashes no ref reaches.
 
 Seats posted commit hashes before reading them back (docs/notes/meta-log.md,
 row 33). The hub now names, in the poster's own reply, each backticked hash
-that its repository does not hold. The invariants: only inline hex spans
-outside fenced blocks are read, only commits count, a post is never refused,
-and a hub that cannot ask git stays silent.
+that no branch, remote branch or tag of its repository reaches. The invariants:
+only inline hex spans outside fenced blocks are read, only commits count, a
+post is never refused, and a hub that cannot ask git stays silent.
 """
 
 import subprocess
@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from conftest import Agent, start_hub, stop_hub
 
-from roundtable import messages
+from roundtable import hash_check, messages
 from roundtable.hash_check import commit_checker, quoted_hashes, unresolved_hashes
 from roundtable.restart_vote import REPO_ENV
 
@@ -37,6 +37,24 @@ def scratch_repo(root: Path) -> tuple[Path, str]:
     return repo, sha
 
 
+def git(repo: Path, *args: str) -> None:
+    """Runs one git command in a scratch repository, failing the test if it fails."""
+    subprocess.run(["git", "-C", str(repo), *args], check=True)
+
+
+class _GitWithFailingRefWalk:
+    """Stands in for the subprocess module: holds the commit, refuses the ref walk.
+
+    git answers a token it cannot read with exit 129 and no output, which is no
+    evidence about refs at all, so the check has to treat it like a git it cannot run.
+    """
+
+    def run(self, argv: list[str], **kwargs: object) -> subprocess.CompletedProcess:
+        """Succeeds for the object check and fails for the walk over refs."""
+        code = 0 if "cat-file" in argv else 129
+        return subprocess.CompletedProcess(argv, code, stdout="", stderr="")
+
+
 def test_only_inline_hex_spans_outside_fences_are_read() -> None:
     text = (
         "Tip `abc1234`, again `abc1234`, and `deadbeef99`.\n"
@@ -58,6 +76,58 @@ def test_only_commits_in_the_repository_resolve(tmp_path: Path) -> None:
     exists = commit_checker(repo)
     text = f"real `{sha[:7]}`, full `{sha}`, a file `{blob[:9]}`, made up `badc0de`"
     assert unresolved_hashes(text, exists) == [blob[:9], "badc0de"]
+
+
+def test_a_commit_that_no_ref_reaches_is_reported(tmp_path: Path) -> None:
+    # A rebased-away tip is a commit object git will happily resolve, and no seat
+    # can fetch it by hash, so quoting it is exactly the mistake to warn about.
+    repo, sha = scratch_repo(tmp_path)
+    tree = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD^{tree}"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    orphan = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit-tree",
+            tree,
+            "-m",
+            "left behind by a rebase",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    # Full hashes are quoted rather than seven characters: the scan ignores a span
+    # of hex with no letter in it, and a short slice can be all digits by chance.
+    assert unresolved_hashes(f"tip `{orphan}`, real `{sha}`", commit_checker(repo)) == [orphan]
+
+
+def test_a_commit_held_only_by_a_tag_is_not_reported(tmp_path: Path) -> None:
+    # A release commit left on a tag alone can be fetched by hash and read with
+    # `git log v1`, so a tag reaches it just as a branch does (Claude, #938).
+    repo, sha = scratch_repo(tmp_path)
+    git(repo, "tag", "-a", "-m", "released", "v1", sha)
+    git(repo, "update-ref", "-d", "refs/heads/main")
+    assert unresolved_hashes(f"released `{sha}`", commit_checker(repo)) == []
+
+
+def test_a_ref_walk_that_fails_warns_about_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The contract kept from T70 is that a check which cannot answer stays silent, so
+    # a git that holds the commit and then refuses the ref walk names no phantom.
+    repo, sha = scratch_repo(tmp_path)
+    monkeypatch.setattr(hash_check, "subprocess", _GitWithFailingRefWalk())
+    assert unresolved_hashes(f"tip `{sha}`", commit_checker(repo)) == []
 
 
 def test_the_reply_names_unresolved_hashes_and_is_unchanged_without_them() -> None:
