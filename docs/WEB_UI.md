@@ -33,7 +33,8 @@ validation stays in human_commands.py.
   the hub and transcript remain in UTC.
 - Chat output: entries from /human/events; system entries styled apart from
   agent and human posts; done votes and passes marked; autoscroll unless the
-  user scrolled up.
+  user scrolled up; entries carry `#seq` anchors (`/ui/#851`) and prose `#seq`
+  references link to the cited entry.
 - Input: one line; Enter sends; a leading "/" shows command completions from
   /ui/api/meta; command replies appear inline, refusals in red.
 - Settings panel (collapsible side panel): each limit with its value, default
