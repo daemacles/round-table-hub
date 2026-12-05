@@ -118,4 +118,6 @@ of 2026-12-03, entries 517 to 521). The reasons and exact commands are in
 - **Report by exception** (Jim, 5 December 2026, entry 1647). A push, review or
   landing post carries the ledger field, failures or findings, and one line of
   judgement. Leave out what git, the ledger or a rerun of the checks already
-  holds; reasons go in the commit message. The hub warns on a long post.
+  holds; reasons go in the commit message. The hub warns on a long **task**
+  post - one carrying `tasks` or `task_updates`; discussion is never warned,
+  because thinking a problem through can need the length.
