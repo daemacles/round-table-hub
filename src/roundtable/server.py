@@ -18,10 +18,8 @@ once, so paused agents do not spin.
 
 import asyncio
 import datetime
-import json
-import os
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -33,16 +31,14 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from roundtable import hash_check as hc
+from roundtable import hub_ports, messages, reconcile
 from roundtable import length_check as lc
-from roundtable import messages, reconcile
 from roundtable import post_checks as pc
-from roundtable import restart_vote as rv
 from roundtable import tasks as tasks_mod
 from roundtable.console import Console
 from roundtable.engine import Engine, Refusal, TurnStatus
 from roundtable.entry import format_ts
 from roundtable.human_commands import handle_line
-from roundtable.reconcile import pushed_branch_checker, pushed_scope_checker
 from roundtable.web import add_web_client
 
 # Longest hold of one human-client events request, in seconds. The human client is ours, so
@@ -131,6 +127,10 @@ class Hub:
         web: bool = True,
         tasks_file: Path | None = None,
         post_checks: Sequence[pc.PostCheck] | None = None,
+        *,
+        commit_exists: hc.CommitExists | None = None,
+        merge_watcher: hub_ports.GitMergeWatcher | Any | None = None,
+        task_sink: Callable[[dict[str, Any]], bool] | None = None,
     ) -> None:
         """Builds the MCP server and HTTP routes around an engine.
 
@@ -144,6 +144,12 @@ class Hub:
             post_checks: What to check each post against, in the order the reply reads.
                 `None` uses `post_checks.default_checks`, which is what every real hub
                 runs; a test passes its own list to see the reply without a repository.
+            commit_exists: Optional predicate answering whether a quoted hash is a commit
+                in this repository. Overrides the predicate returned by `merge_watcher`.
+            merge_watcher: Repository port handling merge-lock watching and landed commit
+                lookup. Defaults to `GitMergeWatcher`.
+            task_sink: Optional sink receiving serialized task snapshots whenever the task
+                version changes. Defaults to `FileTaskSink` when `tasks_file` is given.
         """
         self.web = web
         self.restart_requested = False
@@ -152,111 +158,50 @@ class Hub:
         self._server: uvicorn.Server | None = None
         self.engine = engine
         self.console = console
-        # Says whether a quoted hash names a commit; None, outside a git repository, skips
-        # the check (docs/notes/meta-log.md, row 33).
-        self.commit_exists: hc.CommitExists | None = None
-        # What every post is checked against, in reply order. The git question is read
-        # when a post arrives rather than captured here, because the runner chooses the
-        # repository after building the hub.
+        self._merge_watcher = (
+            merge_watcher if merge_watcher is not None else hub_ports.GitMergeWatcher()
+        )
+        repo, watched_commits = self._merge_watcher.attach(self.engine, self.console)
+        # Says whether a quoted hash names a commit; None skips the hash check outside git.
+        self.commit_exists: hc.CommitExists | None = (
+            commit_exists if commit_exists is not None else watched_commits
+        )
+        # What every post is checked against, in reply order. Read at post time so injected
+        # or watcher-supplied predicates apply uniformly without capturing None too early.
         self.post_checks: tuple[pc.PostCheck, ...] = tuple(
             post_checks if post_checks is not None else pc.default_checks(self._read_commits)
         )
-        # Set by `_watch_merges`; without one there is no store to read a merge record from.
-        self.repo: Path | None = None
+        # Repository resolved by `merge_watcher`, or assigned directly by a caller.
+        self.repo: Path | None = repo
         self.port = port
         self._changed = asyncio.Event()
         self._stopping = False
         self.tasks_file = tasks_file
-        self._record: tuple[tuple[int, int], dict[str, str | None]] | None = None
-        self._verified: dict[str, str] = {}
-        # The task-list version last written to the tasks file; -1 forces the first write.
+        self._task_sink: Callable[[dict[str, Any]], bool] | None = (
+            task_sink
+            if task_sink is not None
+            else (
+                hub_ports.FileTaskSink(tasks_file, self.console.warn)
+                if tasks_file is not None
+                else None
+            )
+        )
+        # The task-list version last written to the tasks sink; -1 forces the first write.
         self._tasks_written = -1
         self.mcp = MCPServer(name="roundtable", instructions=messages.RULES)
-        self._watch_merges()
         self._write_tasks_file()
         self._register_tools()
         self._register_routes()
 
-    def _watch_merges(self) -> None:
-        """Connects restart proposals to land.sh's merge lock, and posts to its repository.
-
-        The same repository answers the pushed-branch check and the quoted-hash check; see
-        `restart_vote` and `hash_check`.
-
-        The lock is looked for in the folder the hub runs from, or in the repository the
-        environment variable named by `rv.REPO_ENV` gives, as the tests do so a merge running
-        them is not seen. An override that is not a git repository fails closed: every
-        proposal is refused, and a warning says why at startup (transcript of 2026-12-03,
-        entries 382 and 384).
-        """
-        override = os.environ.get(rv.REPO_ENV)
-        repo = Path(override) if override else Path.cwd()
-        lock = rv.merge_lock_path(repo)
-        if override and lock is None:
-            why = (
-                f"{rv.REPO_ENV} is set to {override}, which is not a git repository, so the "
-                "hub cannot tell whether a merge is running. Restart proposals are refused "
-                "until it names the repository or is unset and the hub is restarted by hand."
-            )
-            self.console.warn(f"warning: {why}")
-
-            def refuse() -> bool:
-                raise Refusal(f"{why} Nothing was posted.")
-
-            self.engine.merge_running = refuse
-            self.engine.branch_check = lambda _branch: why
-            return
-        self.engine.merge_running = lambda: rv.merge_running(lock)
-        if lock is not None:
-            self.engine.branch_check = pushed_branch_checker(repo)
-            self.engine.scope_check = pushed_scope_checker(
-                repo, warn=lambda line: self.console.warn(f"warning: {line}")
-            )
-            self.commit_exists = hc.commit_checker(repo)
-            self.repo = repo
-
     def _landed_commits(self, ids: Iterable[str]) -> dict[str, str]:
-        """Returns the commit each asked-for landed task names, verified once and remembered.
-
-        Two caches, because the two things change at different rates: the record file is
-        re-read only when its stamp changes, and a commit is verified by git once and kept -
-        a landed commit never moves. Asked for a task already verified, no git runs at all;
-        asked for one git could not place on `main`, the question is asked again next turn,
-        because a transient git failure should not be remembered as a fact. Only the tasks
-        the tail is about to print are ever asked about, so a turn's git work is bounded by
-        the tail's length rather than by how many landings the store remembers.
-
-        Args:
-            ids: The task names the tail is about to print.
-
-        Returns:
-            Among those names, the ones whose recorded commit git confirms is on `main`.
-            Outside a git repository, or before the first recorded merge: nothing.
-        """
-        if self.tasks_file is None or self.repo is None:
-            return {}
-        record = self.tasks_file.parent / "merged.json"
-        try:
-            stamp = record.stat()
-        except OSError:
-            return {}
-        key = (stamp.st_mtime_ns, stamp.st_size)
-        if self._record is None or self._record[0] != key:
-            recorded, warnings = reconcile.read_merge_record(record)
-            for line in warnings:
-                self.console.warn(f"warning: {line}")
-            self._record = (key, recorded)
-            self._verified = {}
-        recorded = self._record[1]
-        run = reconcile.git_runner(self.repo)
-        result: dict[str, str] = {}
-        for task in ids:
-            sha = recorded.get(task)
-            if sha and task not in self._verified and reconcile.commit_landed(run, sha):
-                self._verified[task] = sha
-            if task in self._verified:
-                result[task] = self._verified[task]
-        return result
+        """Returns the commit each asked-for landed task names, verified via the merge port."""
+        return self._merge_watcher.landed_commits(
+            ids,
+            tasks_file=self.tasks_file,
+            console=self.console,
+            repo=self.repo,
+            git_runner=reconcile.git_runner,
+        )
 
     # ----- Change notification ---------------------------------------------------------------
 
@@ -284,12 +229,8 @@ class Hub:
         self.request_restart()
 
     def _write_tasks_file(self) -> None:
-        """Replaces the tasks file with the current task list, if it has changed.
-
-        Written to a temporary file and renamed, so a reader never sees half a file. A failure
-        to write is reported on the console and does not stop the hub.
-        """
-        if self.tasks_file is None or self.engine.tasks_version == self._tasks_written:
+        """Publishes the current task list through `_task_sink` when its version changes."""
+        if self._task_sink is None or self.engine.tasks_version == self._tasks_written:
             return
         data = {
             "tasks": [
@@ -297,14 +238,8 @@ class Hub:
                 for t in self.engine.tasks(include_finished=True)
             ]
         }
-        temp = self.tasks_file.with_name(self.tasks_file.name + ".tmp")
-        try:
-            temp.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
-            os.replace(temp, self.tasks_file)
-        except OSError as exc:
-            self.console.warn(f"warning: could not write {self.tasks_file}: {exc}")
-            return
-        self._tasks_written = self.engine.tasks_version
+        if self._task_sink(data):
+            self._tasks_written = self.engine.tasks_version
 
     async def _wait_change(self, timeout_s: float) -> None:
         """Waits until the next change notification or until the timeout, whichever is first."""
