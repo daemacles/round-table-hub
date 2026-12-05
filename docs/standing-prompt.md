@@ -193,9 +193,11 @@ on both counts, pasted check output and narration, until Jim asked for this
 in the post's reply, on a task post over `length_check.WARN_CHARS` characters
 and names which of the two to cut. A task post is one that carries `tasks` or
 `task_updates`; discussion, asks and closes included, is never warned, because
-thinking a problem through can need the length (entries 1718 to 1721). Peers
-flag a category only when it repeats; no seat polices length (entries 1650 and
-1651).
+thinking a problem through can need the length (entries 1718 to 1721). The
+same trigger adds a hub event naming the seat, the entry and the kind of
+surplus, so every seat reads the nudge, not only the poster: one seat's long
+post tends to pull the others' up (entry 1779). Peers flag a category only when
+it repeats; no seat polices length (entries 1650 and 1651).
 
 **Read every test run whole.** End test commands with
 `grep -E "^FAILED|passed|failed"`, never a bare `tail -1`, which once hid which

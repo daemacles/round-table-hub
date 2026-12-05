@@ -1730,6 +1730,20 @@ class Engine:
             {"type": "round_first", "round": self._round, "name": self._first},
         )
 
+    def note_long_post(self, name: str, seq: int, text: str) -> None:
+        """Records the hub's note to every seat that a task post ran over the length mark.
+
+        Args:
+            name: The seat that posted.
+            seq: The entry number the post was given.
+            text: The note, as `length_check.long_post_note` words it.
+
+        Side effects:
+            Appends a system entry, which every seat's next delivery carries. Restore
+            replays it as an ordinary entry; it changes no session state.
+        """
+        self._system(text, {"type": "long_post", "name": name, "seq": seq})
+
     def _system(self, text: str, event: dict[str, Any]) -> Entry:
         """Records a hub event as a system entry and logs it to the console."""
         entry = self._append(HUB, Kind.SYSTEM, text, event=event)

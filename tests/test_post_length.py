@@ -6,7 +6,9 @@ never refuses, on a task post above `WARN_CHARS`, and names which kind of text t
 cut; discussion is never warned (entries 1718 to 1721). The invariants: a post at
 the mark is quiet; a long task post made of check lines is told so; a long task
 post made of prose is pointed at the commit message; a long discussion post, or
-one carrying only asks, is quiet; and the post is always accepted.
+one carrying only asks, is quiet; a long task post also puts a note in the
+transcript that the next seat reads, while a quiet post leaves none (entry
+1779); and the post is always accepted.
 """
 
 from pathlib import Path
@@ -14,7 +16,15 @@ from pathlib import Path
 import pytest
 from conftest import Agent, start_hub, stop_hub
 
-from roundtable.length_check import WARN_CHARS, check_output_chars, long_post_warning
+from roundtable import transcript as transcript_mod
+from roundtable.engine import Engine
+from roundtable.length_check import (
+    WARN_CHARS,
+    check_output_chars,
+    long_post_note,
+    long_post_warning,
+)
+from roundtable.limits import Limits
 
 CHECK_LINE = "- `uv run pytest -q -n 12 --dist worksteal`: 454 passed in 21.41s\n"
 
@@ -39,6 +49,16 @@ def test_a_long_post_of_prose_is_pointed_at_the_commit_message() -> None:
 
 def test_a_long_discussion_post_draws_no_warning() -> None:
     assert long_post_warning("Thinking it through, at length. " * 100, task_post=False) is None
+
+
+def test_the_note_names_seat_entry_and_kind_and_follows_the_warning() -> None:
+    long_checks = "Verdict: approve.\n" + CHECK_LINE * 60
+    note = long_post_note("Gemini", 42, long_checks, task_post=True)
+    assert note is not None
+    assert note.startswith("Gemini's task post #42 is ")
+    assert "mostly check output" in note
+    assert long_post_note("Gemini", 42, long_checks, task_post=False) is None
+    assert long_post_note("Gemini", 42, "short", task_post=True) is None
 
 
 def test_only_lines_reporting_a_check_count_as_check_output() -> None:
@@ -67,7 +87,8 @@ async def test_a_long_task_post_is_warned_and_a_long_discussion_post_is_not(tmp_
             assert ok, reply
             assert "Posted as entry" in reply
             assert f"over the {WARN_CHARS:,} mark" in reply
-            await b.wait_until("your_turn")
+            seen_by_b = await b.wait_until("your_turn")
+            assert "a's task post #" in seen_by_b, seen_by_b
             ok, quiet = await b.call(
                 "post",
                 key=b.key,
@@ -76,5 +97,12 @@ async def test_a_long_task_post_is_warned_and_a_long_discussion_post_is_not(tmp_
             )
             assert ok, quiet
             assert "Warning" not in quiet
+            seen_by_a = await a.wait_until("your_turn")
+            assert "b's task post" not in seen_by_a, seen_by_a
     finally:
         stop_hub(hub)
+    # The note is an ordinary hub event: a restart replays the transcript holding it.
+    (path,) = tmp_path.glob("**/*.jsonl")
+    entries = transcript_mod.load(path)
+    assert any((e.event or {}).get("type") == "long_post" for e in entries)
+    Engine.restore(entries, Limits(), sink=lambda _e: None, clock=lambda: 0.0)

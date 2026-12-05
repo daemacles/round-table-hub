@@ -66,13 +66,10 @@ def long_post_warning(text: str, task_post: bool) -> str | None:
     total = len(text)
     if not task_post or total <= WARN_CHARS:
         return None
-    checks = check_output_chars(text)
-    # Name check output when dropping it would cover at least half the overshoot;
-    # otherwise the length is prose, which no check record can replace.
-    if checks * 2 >= total - WARN_CHARS:
+    if _mostly_check_output(text):
         cut = (
-            f"{checks:,} of them are check-output lines a rerun reproduces; give "
-            "failures only"
+            f"{check_output_chars(text):,} of them are check-output lines a rerun "
+            "reproduces; give failures only"
         )
     else:
         cut = (
@@ -83,3 +80,41 @@ def long_post_warning(text: str, task_post: bool) -> str | None:
         f"This post is {total:,} characters, over the {WARN_CHARS:,} mark, and {cut}. "
         "Report what failed, what surprised you, and your judgement."
     )
+
+
+def long_post_note(name: str, seq: int, text: str, task_post: bool) -> str | None:
+    """Returns the hub's note to every seat about a long task post, or nothing.
+
+    The poster's own warning reaches only the poster, while every other seat reads
+    the long post and can take it as the norm; one seat's long post tends to pull the
+    others' up (Jim, transcript entry 1779). So the same trigger also puts one line
+    in the transcript, which every seat's next delivery carries.
+
+    Args:
+        name: The seat that posted.
+        seq: The entry number the post was given.
+        text: The post's Markdown, as accepted.
+        task_post: Whether the post carried tasks or task updates; see
+            `long_post_warning`.
+
+    Returns:
+        One line naming the seat, the entry, its length and which kind of text made
+        it long, or `None` whenever `long_post_warning` would give nothing.
+    """
+    if long_post_warning(text, task_post) is None:
+        return None
+    kind = "check output" if _mostly_check_output(text) else "prose"
+    return (
+        f"{name}'s task post #{seq} is {len(text):,} characters, over the "
+        f"{WARN_CHARS:,} mark, mostly {kind}. A reminder to every seat: report by "
+        "exception."
+    )
+
+
+def _mostly_check_output(text: str) -> bool:
+    """Says whether dropping a post's check-output lines covers at least half its overshoot.
+
+    When it does, the length came from pasted results a rerun reproduces; otherwise
+    it is prose, which no check record can replace.
+    """
+    return check_output_chars(text) * 2 >= len(text) - WARN_CHARS

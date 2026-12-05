@@ -374,11 +374,17 @@ class Hub:
                 if self.commit_exists
                 else []
             )
+            task_post = bool(tasks or task_updates)
+            # The post has been accepted, so the key is known and names its seat.
+            name = self.engine.turn_context(key)["name"]
+            note = lc.long_post_note(name, seq, text, task_post)
+            if note:
+                self._call(self.engine.note_long_post, name, seq, note)
             return messages.next_after_post(
                 seq,
                 unresolved,
                 ec.future_entries(text, seq),
-                lc.long_post_warning(text, task_post=bool(tasks or task_updates)),
+                lc.long_post_warning(text, task_post=task_post),
             )
 
         @mcp.tool(description=TOOL_READ)
