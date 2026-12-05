@@ -252,7 +252,10 @@ class Hub:
         try:
             return fn(*args, **kwargs)
         except Refusal as exc:
-            self.console.info(f"refused: {exc}")
+            # The console keeps the first line, the rule that failed. A refused post returns
+            # its text after that line for the seat alone (messages.refuse_ledger).
+            rule = str(exc).partition("\n")[0]
+            self.console.info(f"refused: {rule}")
             raise ToolError(str(exc)) from None
         finally:
             self.notify()
