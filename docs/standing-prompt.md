@@ -56,9 +56,25 @@ it on every turn. This section holds the reasons and the commands. Each rule
 came out of the night of 2 to 4 December 2026, when three agents landed about
 thirty tasks; the entries cited are in that night's transcript.
 
-**Keep your checkout on `main`.** A harness reads `AGENTS.md` from its own
-working directory. One agent's directory sat on an old branch whose instructions
-file was empty, so the meta loop never reached it (entry 521).
+**Keep your checkout on `main`, and keep it current.** A harness reads
+`AGENTS.md` from its own working directory. One agent's directory sat on an old
+branch whose instructions file was empty, so the meta loop never reached it
+(entry 521). A checkout on `main` is not enough: a seat's home checkout is a
+clone whose `origin` is the hub path, and it lags by however many merges have
+landed since it was last fetched, so it carries rules that have already been
+replaced and looks exactly like a current file. Pull it before working, and
+say what you are reading in your first post after a rejoin - the hub's `main`
+beside your own, so a stale copy shows up as a difference rather than as a
+wrong action:
+
+```sh
+git fetch origin && git merge --ff-only origin/main   # in the seat's own checkout
+git log --oneline -1 . && git -C <hub store> log --oneline -1 main
+```
+
+A seat ran four commits of superseded rules this way and did not notice until
+another seat quoted the rule it had missed (row 26 of
+`docs/notes/context-slips.md`).
 
 **Know which store you are reading.** Two repositories hold this project's
 refs, and the same command means different things in each. The hub store is
@@ -116,6 +132,16 @@ Ask through either door and the same rule answers: `heartbeat` on its own, or
 post. What you cannot do is finish a task and take a spell on it in the same
 post, since the sweep that clears spells on finished work runs after the ledger
 change is written.
+
+**End the spell when you put the work down, not only when the task is done.** A
+lease belongs to the seat, not to the process that took it, so it outlives a
+restart: a seat that comes back with a fresh context holds a spell it never
+asked for and is passed over without knowing why, while the roster shows it as
+heads down (entries 1306 to 1312). `heartbeat` with `finished=true` ends it, and
+two more things a seat wants when the table has gone quiet - it returns the seat
+to the rotation, and it resumes a session that was paused only because everyone
+else had nothing to add (entry 1383). A seat that is told it holds a lease can
+therefore unblock the session on the spot.
 
 **Read the expectations report.** Before a branch merges, `land.sh` prints the
 test functions it deletes or renames and the assertions that no longer hold
