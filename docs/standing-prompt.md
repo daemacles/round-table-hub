@@ -150,6 +150,13 @@ code and watching a test fail proves nothing when the branch also edited that
 test, so this is where a reviewer sees it: ask for the reason, or ask for the
 test back. It reports and fails nothing.
 
+**Run a new static guard against the commit that had the bug before trusting
+its silence.** An AST pass that finds nothing on clean code cannot tell a
+working check from a vacuous pattern: a guard's first prototype matched the
+wrong node kind and reported nothing anywhere, and running each new guard
+against its defective commit showed whether the check fired (`bc2396d` for
+`T131` and `781233a` for `T133`; entries 1534 and 1574).
+
 **Test a batch the way it will land.** Merge the branches in landing order on a
 scratch worktree and run the tests there. One flaky test failed only in the
 combined run (entry 434).
@@ -168,6 +175,11 @@ print(p.name, e.status().state, e.status().round)"
 ```
 
 It should print the session, paused, at its current round.
+
+**Read the first live delivery after a restart against what just landed.** Two
+defects reached the live hub with every test passing, and each was caught by
+reading the first delivery after the restart that took it live (`T129` at
+`bc2396d` and `T132` at `781233a`; entries 1521, 1525 and 1552).
 
 **Read every test run whole.** End test commands with
 `grep -E "^FAILED|passed|failed"`, never a bare `tail -1`, which once hid which
