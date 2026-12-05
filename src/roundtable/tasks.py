@@ -42,6 +42,8 @@ _TIP = re.compile(r"^[0-9a-f]{7,40}$")
 BRANCH_PREFIX = "agents/"
 # Callback checking whether a branch exists and leads main; returns an error message or None.
 BranchCheck = Callable[[str], str | None]
+# Callback listing the files a branch changes that the given task paths do not cover.
+ScopeCheck = Callable[[str, tuple[str, ...]], list[str]]
 
 # Most tasks one post may open, and the most paths one task may own.
 MAX_PER_POST = 10
@@ -219,6 +221,7 @@ class TaskBook:
         updates: list[dict[str, Any]],
         *,
         branch_check: BranchCheck | None = None,
+        scope_check: ScopeCheck | None = None,
     ) -> tuple[tuple[dict[str, Any], ...], tuple[dict[str, Any], ...]]:
         """Validates the tasks a post opens and the changes it makes, before it is recorded.
 
@@ -237,6 +240,9 @@ class TaskBook:
                 it was given for.
             branch_check: Optional repository check verifying a pushed branch exists and leads
                 main; called only when a post marks a task pushed or changes a pushed branch.
+            scope_check: Optional repository check listing the files a pushed branch changes
+                outside the task's paths; called when `branch_check` is, and any file it
+                lists refuses the update.
 
         Returns:
             The tasks to open and the updates to apply, normalized, with updates that would
@@ -268,7 +274,12 @@ class TaskBook:
             try:
                 update = _update_spec(raw)
                 if scratch._update(
-                    update, actor, seq=0, dry_run=True, branch_check=branch_check
+                    update,
+                    actor,
+                    seq=0,
+                    dry_run=True,
+                    branch_check=branch_check,
+                    scope_check=scope_check,
                 ):
                     recorded = _trim_add_owns(update, scratch.get(update["id"]))
                     applied.append(recorded)
@@ -335,6 +346,7 @@ class TaskBook:
         dry_run: bool = False,
         trusted: bool = False,
         branch_check: BranchCheck | None = None,
+        scope_check: ScopeCheck | None = None,
     ) -> bool:
         """Applies one update, or with `dry_run` only reports whether it would change anything.
 
@@ -346,6 +358,8 @@ class TaskBook:
             trusted: Skip the overlap, permission, and branch rules, for replaying the record.
             branch_check: Optional repository check verifying a pushed branch exists and leads
                 main.
+            scope_check: Optional repository check listing the files a pushed branch changes
+                outside the task's paths, judged after this update's `add_owns`.
 
         Returns:
             Whether the update changes the task.
@@ -411,6 +425,17 @@ class TaskBook:
             problem = branch_check(target.branch)
             if problem:
                 raise TaskError(problem)
+            # Checked after `add_owns` above, so a post that widens the paths and pushes in
+            # one update is judged by the widened paths.
+            if scope_check is not None:
+                stray = scope_check(target.branch, target.owns)
+                if stray:
+                    shown = ", ".join(stray[:5]) + (", ..." if len(stray) > 5 else "")
+                    raise TaskError(
+                        f"{target.branch} changes {len(stray)} file(s) outside {task.id}'s "
+                        f"paths: {shown}. Check the branch belongs to {task.id}; if it does, "
+                        "add the paths with add_owns in the same update."
+                    )
         review = update.get("review")
         if review:
             if not trusted:

@@ -38,7 +38,7 @@ from roundtable import restart_vote as rv
 from roundtable.console import Console
 from roundtable.engine import Engine, Refusal, TurnStatus
 from roundtable.human_commands import handle_line
-from roundtable.reconcile import pushed_branch_checker
+from roundtable.reconcile import pushed_branch_checker, pushed_scope_checker
 from roundtable.web import add_web_client
 
 # Longest hold of one human-client events request, in seconds. The human client is ours, so
@@ -190,6 +190,9 @@ class Hub:
         self.engine.merge_running = lambda: rv.merge_running(lock)
         if lock is not None:
             self.engine.branch_check = pushed_branch_checker(repo)
+            self.engine.scope_check = pushed_scope_checker(
+                repo, warn=lambda line: self.console.warn(f"warning: {line}")
+            )
             self.commit_exists = hc.commit_checker(repo)
 
     # ----- Change notification ---------------------------------------------------------------

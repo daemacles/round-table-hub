@@ -22,7 +22,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from roundtable.engine import Engine
-from roundtable.tasks import PUSHED, BranchCheck
+from roundtable.tasks import PUSHED, BranchCheck, ScopeCheck
 
 # The branch merges land on.
 MAIN = "main"
@@ -114,6 +114,73 @@ def pushed_branch_checker(repo: Path) -> BranchCheck:
         return None
 
     return check
+
+
+def pushed_scope_checker(
+    repo: Path, warn: Callable[[str], None] = lambda _message: None
+) -> ScopeCheck:
+    """Returns a check listing the files a branch changes that a task's paths do not cover.
+
+    A push marked against the wrong task shows up here as a branch whose changes lie outside
+    that task's paths, which land.sh's `--check-owns` would only catch at landing
+    (transcript entries 1037 and 1117).
+
+    Args:
+        repo: Git repository whose local branches are compared with `MAIN`.
+        warn: Receives one line whenever git cannot answer, so a check that has stopped
+            checking is seen rather than silent.
+
+    Returns:
+        A check taking a branch and the task's paths, and returning the changed files no path
+        covers, in git's order. It returns an empty list when git cannot answer, so a transient
+        git failure never refuses a push (transcript entry 1124); the branch check beside it
+        still refuses a branch that does not exist.
+    """
+
+    def check(branch: str, owns: tuple[str, ...]) -> list[str]:
+        try:
+            done = subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(repo),
+                    "diff",
+                    "--name-only",
+                    f"refs/heads/{MAIN}...refs/heads/{branch}",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=GIT_TIMEOUT_S,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            warn(
+                f"cannot compare {branch} with {MAIN} ({exc}); accepting the push unchecked"
+            )
+            return []
+        if done.returncode != 0:
+            why = done.stderr.strip().splitlines()[:1] or [
+                f"git exit {done.returncode}"
+            ]
+            warn(
+                f"cannot compare {branch} with {MAIN} ({why[0]}); accepting the push unchecked"
+            )
+            return []
+        changed = [line for line in done.stdout.split("\n") if line]
+        return [path for path in changed if not _covered(path, owns)]
+
+    return check
+
+
+def _covered(path: str, owns: tuple[str, ...]) -> bool:
+    """Reports whether a changed file is one of a task's paths or lies under one of its folders.
+
+    The rule is land.sh's: an entry ending in `/` is a folder, any other entry is one file
+    (scripts/task_order.py, `is_covered`).
+    """
+    return any(
+        path == own or (own.endswith("/") and path.startswith(own)) for own in owns
+    )
 
 
 def read_merge_record(path: Path | None) -> tuple[dict[str, str | None], list[str]]:
