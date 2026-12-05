@@ -299,7 +299,9 @@ RULES = (
     "the new entries, do any work you need, then call post exactly once, with kind 'pass' if "
     "you have nothing to add and done=true if you believe the work is finished. Write only your own "
     "contribution, never other participants' lines. After posting, call wait_for_turn again. "
-    "Keep calling it while paused. Stop only when its first line reads 'status: ended'."
+    "Keep calling it while paused. Stop only when its first line reads 'status: ended'. "
+    "Report by exception: what failed, what surprised you, and your judgement; git, the "
+    "ledger and a rerun of the checks hold the rest."
 )
 
 
@@ -343,6 +345,7 @@ def next_after_post(
     seq: int,
     unresolved: list[str] | None = None,
     future: list[int] | None = None,
+    long_post: str | None = None,
 ) -> str:
     """Returns the next step after an accepted post, warning of citations it cannot mean.
 
@@ -352,6 +355,8 @@ def next_after_post(
             `hash_check.unresolved_hashes` finds them. `None` or empty adds no warning.
         future: Entry numbers the post cites that are at or above `seq`, as
             `entry_check.future_entries` finds them. `None` or empty adds no warning.
+        long_post: The warning `length_check.long_post_warning` gives for the post, or
+            `None` for a post within the mark.
     """
     reply = f"Posted as entry {seq}. Your turn is over. Call wait_for_turn now."
     if unresolved:
@@ -367,6 +372,8 @@ def next_after_post(
             "this post was written: an entry's number is given when it is accepted. Read "
             "the transcript's last entry and correct the citation in your next post."
         )
+    if long_post:
+        reply += f"\nWarning: {long_post}"
     return reply
 
 

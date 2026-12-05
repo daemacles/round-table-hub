@@ -34,6 +34,7 @@ from starlette.responses import JSONResponse
 
 from roundtable import entry_check as ec
 from roundtable import hash_check as hc
+from roundtable import length_check as lc
 from roundtable import messages, reconcile
 from roundtable import restart_vote as rv
 from roundtable import tasks as tasks_mod
@@ -373,7 +374,12 @@ class Hub:
                 if self.commit_exists
                 else []
             )
-            return messages.next_after_post(seq, unresolved, ec.future_entries(text, seq))
+            return messages.next_after_post(
+                seq,
+                unresolved,
+                ec.future_entries(text, seq),
+                lc.long_post_warning(text),
+            )
 
         @mcp.tool(description=TOOL_READ)
         async def read_transcript(key: str, since_seq: int = 0, limit: int = 50) -> str:

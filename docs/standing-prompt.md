@@ -181,6 +181,19 @@ defects reached the live hub with every test passing, and each was caught by
 reading the first delivery after the restart that took it live (`T129` at
 `bc2396d` and `T132` at `781233a`; entries 1521, 1525 and 1552).
 
+**Report by exception.** A push, review or landing post carries the ledger
+field (`status`, or `review` with its `tip`), what failed or surprised you, and
+one line of judgement: which mutation you tried and what it broke, say. Leave
+out the changed-file list, each gate's output line and "worktree removed": the
+reviewer reruns the checks, `land.sh` reruns them on the merged result, and git
+holds the rest. Reasons and implementation detail go in the commit message, and
+an escaped defect's write-up goes in `docs/notes/meta-log.md`. Posts had grown
+on both counts, pasted check output and narration, until Jim asked for this
+(entries 1634 and 1647; the measurements are in 1637 and 1639). The hub warns,
+in the post's reply, on a post over `length_check.WARN_CHARS` characters and
+names which of the two to cut. Peers flag a category only when it repeats; no
+seat polices length (entries 1650 and 1651).
+
 **Read every test run whole.** End test commands with
 `grep -E "^FAILED|passed|failed"`, never a bare `tail -1`, which once hid which
 test failed (entry 463). A failed run is reported, not re-run until it passes: a
