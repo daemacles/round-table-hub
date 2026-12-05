@@ -243,6 +243,24 @@ def refuse_too_long(length: int, limit: int) -> str:
     )
 
 
+def refuse_ledger(detail: str, text: str) -> str:
+    """Returns the refusal for ledger actions that break a rule, with the post text back.
+
+    The rule comes first and the text last, so a client that shows only the start of a tool
+    error still tells the seat what it did wrong.
+
+    Args:
+        detail: Which action broke which rule, as `tasks.TaskBook.check` reported it.
+        text: The post text the hub discarded, returned so the seat corrects its ledger
+            actions and posts again instead of writing the text a second time.
+    """
+    return (
+        f"{detail} Nothing was posted. Your post text follows between the markers; correct "
+        "the ledger actions and post it again, it is still your turn.\n"
+        f"<<<refused post>>>\n{text}\n<<<end of refused post>>>"
+    )
+
+
 def refuse_not_lobby(state: str) -> str:
     """Returns the refusal for starting a session that has already started."""
     return f"The session has already started; it is {state}."
