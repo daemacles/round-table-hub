@@ -41,6 +41,39 @@ def task(**overrides: Any) -> dict[str, Any]:
     return fields
 
 
+# ----- entries_header ------------------------------------------------------------------------
+
+
+def test_delivery_header_names_the_count_and_the_range_it_covers() -> None:
+    """A delivery says how many entries follow and which numbers, so a cut read shows it."""
+    page = [entry(seq=1208), entry(seq=1209), entry(seq=1212)]
+    assert messages.entries_header(page) == "New entries: 3 (#1208-#1212)"
+
+
+def test_delivery_header_names_the_blocks_that_follow_the_entries() -> None:
+    """A turn's asks and tasks sit below the entries, so the first line says they are there.
+
+    A seat that stops reading mid-delivery loses the ledger state it plans from as easily
+    as it loses an entry, and the blocks are empty text when there is nothing to list.
+    """
+    page = [entry(seq=1208), entry(seq=1209)]
+    assert (
+        messages.entries_header(page, follows="asks and tasks")
+        == "New entries: 2 (#1208-#1209); asks and tasks below"
+    )
+    assert (
+        messages.entries_header(page, follows="tasks") == "New entries: 2 (#1208-#1209); tasks below"
+    )
+    assert messages.entries_header([], follows="tasks") == "New entries: 0; tasks below"
+
+
+def test_delivery_header_of_one_gives_no_range_and_of_none_gives_zero() -> None:
+    """One entry needs no span, and none still needs its count: zero is the finding."""
+    assert messages.entries_header([entry(seq=9)]) == "New entries: 1 (#9)"
+    assert messages.entries_header([]) == "New entries: 0"
+    assert messages.entries_header([entry(seq=9)], label="Entries") == "Entries: 1 (#9)"
+
+
 # ----- next_after_join -------------------------------------------------------------------------
 
 

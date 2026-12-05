@@ -333,7 +333,10 @@ class Hub:
                 if more_from
                 else "\n\nThat is the end of the transcript."
             )
-            return messages.render_entries(entries) + more
+            return (
+                f"{messages.entries_header(entries, 'Entries')}\n\n"
+                f"{messages.render_entries(entries)}{more}"
+            )
 
         @mcp.tool(description=TOOL_HEARTBEAT)
         async def heartbeat(key: str, task: str, finished: bool = False) -> str:
@@ -462,15 +465,22 @@ class Hub:
             )
         # Only the token holder can strike or add asks and tasks, so only its turn carries
         # the lists.
-        asks = (
-            messages.render_open_asks(self.engine.asks())
-            + messages.render_tasks(
+        # Both blocks are empty text when there is nothing to list, so the header names
+        # only what actually follows the entries.
+        asks_block, tasks_block = "", ""
+        if status is TurnStatus.YOUR_TURN:
+            asks_block = messages.render_open_asks(self.engine.asks())
+            tasks_block = messages.render_tasks(
                 [self.engine.task_json(t) for t in self.engine.tasks()]
             )
-            if status is TurnStatus.YOUR_TURN
-            else ""
+        follows = " and ".join(
+            word for word, block in (("asks", asks_block), ("tasks", tasks_block)) if block
         )
-        return f"{head}\n\nNew entries:\n\n{messages.render_entries(entries)}\n\n{hint}{asks}Next: {nxt}"
+        return (
+            f"{head}\n\n{messages.entries_header(entries, follows=follows)}\n\n"
+            f"{messages.render_entries(entries)}\n\n"
+            f"{hint}{asks_block}{tasks_block}Next: {nxt}"
+        )
 
     # ----- Human routes ----------------------------------------------------------------------
 

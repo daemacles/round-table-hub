@@ -701,6 +701,38 @@ def human_asks(asks: list[Any], include_closed: bool) -> str:
     return "\n".join(lines)
 
 
+def entries_header(entries: list[Entry], label: str = "New entries", follows: str = "") -> str:
+    """Formats the first line of a delivery so a reader who stops early sees what they skipped.
+
+    A delivery used to begin with a heading that named nothing, so a seat reading part of
+    it could not tell a complete one from a partial one and asked twice for an answer that
+    was in the tail (`docs/notes/meta-log.md`, row 45). The count and the range make the
+    mismatch visible at any cut length: a reader holding two entries against a line that
+    says four knows the read is short.
+
+    Args:
+        entries: The entries about to be delivered, oldest first.
+        label: What the delivery is called where it is read: `New entries` for a turn,
+            `Entries` for a page the caller asked for by number.
+        follows: What comes after the entries, in the order it appears, as `asks and tasks`;
+            empty when the delivery is only entries. A turn carries the open asks and the
+            unmerged tasks below the entries, and those blocks hold the ledger state a seat
+            plans from, so a cut read loses them as easily as it loses an entry.
+
+    Returns:
+        One line with no trailing newline, as `New entries: 3 (#1208-#1212); asks and tasks
+        below`. One entry gives no range, and no entries still gives a count, because zero
+        is the answer the reader needs rather than a line that could be skipped.
+    """
+    if not entries:
+        head = f"{label}: 0"
+    else:
+        first, last = entries[0].seq, entries[-1].seq
+        span = f"#{first}" if first == last else f"#{first}-#{last}"
+        head = f"{label}: {len(entries)} ({span})"
+    return f"{head}; {follows} below" if follows else head
+
+
 def render_entries(entries: list[Entry]) -> str:
     """Formats entries for a model, oldest first, or says there are none."""
     return (

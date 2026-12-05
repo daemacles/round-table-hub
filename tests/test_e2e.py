@@ -237,6 +237,66 @@ async def test_7_round_cap_ends_and_waits_return_ended(hub: HubProcess) -> None:
         assert (await b.wait()).startswith("status: ended")
 
 
+async def test_a_turn_delivery_leads_with_the_entries_it_holds(hub: HubProcess) -> None:
+    """The count and range come before any entry text, so a part-read cannot pass as whole.
+
+    A seat that reads only the start of a delivery had nothing in the bare `New entries:`
+    heading to tell it the read was short, and asked twice for an answer waiting in the
+    tail (`docs/notes/meta-log.md`, row 45).
+    """
+    async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
+        await a.join()
+        await b.join()
+        hub.human("/start lead")
+        await a.wait_until("your_turn")
+        await a.post("one")
+        text = await b.wait_until("your_turn")
+        lines = text.splitlines()
+        entry_lines = [i for i, line in enumerate(lines) if _is_entry(line)]
+        header = next(
+            line for line in lines if line.startswith("New entries: ")
+        )
+        assert header.startswith(f"New entries: {len(entry_lines)} (#"), text
+        assert min(entry_lines) > lines.index(header), text
+
+        ok, page = await b.call("read_transcript", key=b.key, since_seq=0)
+        assert ok, page
+        page_lines = page.splitlines()
+        page_entries = [line for line in page_lines if _is_entry(line)]
+        assert page_lines[0].startswith(f"Entries: {len(page_entries)} (#"), page
+
+
+async def test_a_turn_that_carries_the_ledger_says_so_before_the_entries(hub: HubProcess) -> None:
+    """The unmerged tasks come after the entries, so the first line names them.
+
+    Both blocks are empty text when nothing is open, which is why the header names only
+    what follows rather than promising blocks that are not there.
+    """
+    async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
+        await a.join()
+        await b.join()
+        hub.human("/start lead")
+        await a.wait_until("your_turn")
+
+        ok, reply = await a.call(
+            "post",
+            key=a.key,
+            text="opening work",
+            tasks=[{"title": "later work", "owns": ["src/x.py"]}],
+        )
+        assert ok, reply
+        text = await b.wait_until("your_turn")
+        assert "Tasks not yet merged:" in text, text
+        header = next(line for line in text.splitlines() if line.startswith("New entries: "))
+        assert header.endswith("; tasks below"), text
+
+
+
+def _is_entry(line: str) -> bool:
+    """Whether a line of delivered text opens an entry rather than continuing one."""
+    return line.startswith("#") and " [round " in line
+
+
 async def test_wait_holds_then_returns_waiting(hub: HubProcess) -> None:
     async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
         await a.join()
