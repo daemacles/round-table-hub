@@ -111,6 +111,12 @@ comments on a tip you have already sent, and a rule that stops the lease at
 `docs/notes/meta-log.md`). A finished task - `merged` or `cancelled` - has no
 work left to protect, and a seat that does not own the task cannot park on it.
 
+Ask through either door and the same rule answers: `heartbeat` on its own, or
+`heads_down: true` on a task update in a post - *"on it, heads down"* is one
+post. What you cannot do is finish a task and take a spell on it in the same
+post, since the sweep that clears spells on finished work runs after the ledger
+change is written.
+
 **Read the expectations report.** Before a branch merges, `land.sh` prints the
 test functions it deletes or renames and the assertions that no longer hold
 (`scripts/check_test_expectations.py`, against the merge base). Breaking the

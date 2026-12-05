@@ -100,3 +100,95 @@ def test_a_finished_task_gives_no_lease_even_to_its_owner() -> None:
 
     with pytest.raises(Refusal, match="have not claimed T1"):
         engine.heartbeat(a, "T1")
+
+
+def test_a_pushed_task_lease_survives_another_seats_post() -> None:
+    """The sweep runs on every post, so it must leave a lease on live work alone.
+
+    The bug this pins: the sweep ended any lease whose task was not `claimed`, so a spell
+    taken on a pushed task died at the next word spoken by anyone else, which is the case
+    T111 exists to serve (`docs/notes/meta-log.md`, row 46). `@Claude` reproduced it at
+    `3fb2656`; this is that scenario.
+    """
+    engine, _stored, _clock, (a, b) = started(2)
+    engine.post(
+        a,
+        "x",
+        tasks=[{"title": "x", "owns": ["x"], "claim": True}],
+        task_updates=[{"id": "T1", "status": "pushed"}],
+    )
+    engine.heartbeat(a, "T1")
+    assert engine.heads_down_until("a") is not None
+
+    engine.post(b, "a word from the token holder")
+
+    assert engine.heads_down_until("a") is not None
+
+
+def test_a_post_may_ask_for_a_spell_on_a_task_it_has_pushed() -> None:
+    """The other door: *fixing the comments, heads down* in one post, on a pushed task."""
+    engine, _stored, _clock, (a, b) = started(2)
+    engine.post(
+        a,
+        "x",
+        tasks=[{"title": "x", "owns": ["x"], "claim": True}],
+        task_updates=[{"id": "T1", "status": "pushed"}],
+    )
+    engine.post(b, "", kind="pass")
+
+    engine.post(a, "on it", task_updates=[{"id": "T1", "heads_down": True}])
+
+    assert engine.heads_down_until("a") is not None
+
+
+def test_merging_a_task_ends_the_spell_on_it() -> None:
+    """The wider rule stops at live work: finished work has nothing left to protect."""
+    engine, _stored, _clock, (a, b) = started(2)
+    engine.post(
+        a,
+        "x",
+        tasks=[{"title": "x", "owns": ["x"], "claim": True}],
+        task_updates=[{"id": "T1", "status": "pushed"}],
+    )
+    engine.heartbeat(a, "T1")
+    assert engine.heads_down_until("a") is not None
+
+    engine.post(b, "landed", task_updates=[{"id": "T1", "status": "merged"}])
+
+    assert engine.heads_down_until("a") is None
+
+
+def test_a_cancelled_task_gives_no_lease_even_to_its_owner() -> None:
+    """`cancelled` refuses as `merged` does, which is what row 46 claims of both."""
+    engine, _stored, _clock, (a, b) = started(2)
+    engine.post(a, "x", tasks=[{"title": "x", "owns": ["x"], "claim": True}])
+    engine.post(b, "", kind="pass")
+    engine.post(a, "dropped", task_updates=[{"id": "T1", "status": "cancelled"}])
+
+    with pytest.raises(Refusal, match="have not claimed T1"):
+        engine.heartbeat(a, "T1")
+
+
+def test_a_post_that_finishes_its_task_cannot_also_take_a_spell_on_it() -> None:
+    """The sweep that would end such a spell runs after the ledger change, so refuse here.
+
+    A post that merges its own task and asks to go heads down in the same breath would
+    otherwise start the spell after the sweep had already looked, leaving a seat parked on
+    finished work until its lease lapsed.
+    """
+    engine, _stored, _clock, (a, b) = started(2)
+    engine.post(a, "x", tasks=[{"title": "x", "owns": ["x"], "claim": True}])
+    engine.post(b, "", kind="pass")
+
+    with pytest.raises(Refusal, match="have not claimed T1"):
+        engine.post(
+            a,
+            "landed and resting",
+            task_updates=[
+                {"id": "T1", "status": "merged"},
+                {"id": "T1", "heads_down": True},
+            ],
+        )
+
+    assert engine.heads_down_until("a") is None
+    assert engine.tasks()[0].status == "claimed"

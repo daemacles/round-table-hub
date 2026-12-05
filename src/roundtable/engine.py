@@ -1200,13 +1200,23 @@ class Engine:
     ) -> list[str]:
         """Picks out the tasks a post asks to go heads down on, before the post is recorded.
 
+        A task at `claimed` or `pushed` may be asked for; a post that finishes its own task
+        in the same breath cannot also take a spell on it, because the sweep that would end
+        such a spell runs after the ledger change is recorded, so the request has to be
+        refused here rather than cleaned up later.
+
         Raises:
             Refusal: A heads-down request names a task the agent neither holds nor claims in
-                the same post.
+                the same post, or finishes the task it asks about.
         """
         wanted = []
         claiming = {u["id"] for u in checked if u.get("claim")} | {
             s["id"] for s in opened if s.get("claim")
+        }
+        closing = {
+            tasks_mod.normalize_id(str(u.get("id", "")))
+            for u in checked
+            if u.get("status") in (tasks_mod.MERGED, tasks_mod.CANCELLED)
         }
         for raw in raw_updates:
             if not (isinstance(raw, dict) and raw.get("heads_down")):
@@ -1216,9 +1226,9 @@ class Engine:
             holds = (
                 task is not None
                 and task.claimed_by == name
-                and task.status == tasks_mod.CLAIMED
+                and task.status in tasks_mod.ACTIVE
             )
-            if not (holds or task_id in claiming):
+            if task_id in closing or not (holds or task_id in claiming):
                 raise Refusal(messages.refuse_not_claimed(str(raw.get("id"))))
             wanted.append(task_id)
         wanted += [s["id"] for s in opened if s.get("heads_down")]
@@ -1245,12 +1255,19 @@ class Engine:
             self._touch()
 
     def _end_leases_on_finished_tasks(self) -> None:
-        """Ends the leases on tasks no longer claimed: pushed, merged, released or cancelled."""
+        """Ends the spells on work that is finished or no longer the leaseholder's.
+
+        A task at `claimed` or `pushed` still has work worth protecting, so its lease
+        survives any number of posts by other seats: the seat fixing review comments on a
+        tip it has already sent is the one most likely to be cut off (`docs/notes/meta-log.md`,
+        row 46). `tasks_mod.ACTIVE` is the set, so this sweep, `heartbeat` and
+        `_heads_down_requests` agree on one rule.
+        """
         for name, lease in list(self._leases.items()):
             task = self._tasks.get(lease.task)
             if (
                 task is None
-                or task.status != tasks_mod.CLAIMED
+                or task.status not in tasks_mod.ACTIVE
                 or task.claimed_by != name
             ):
                 self._end_lease(name, record=True)
