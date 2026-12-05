@@ -516,6 +516,27 @@ def heartbeat_ok(task_id: str, until: str) -> str:
     )
 
 
+def held_lease_note(task_id: str, until: str) -> str:
+    """Tells a seat it holds a heads-down lease, for the replies that never give it a turn.
+
+    A seat with a lease is passed over, so its waits return without a turn and without the
+    tasks block that names the lease; a client that restarted and rejoined has no other way
+    to learn it is holding one (transcript of 2026-12-05, entries 1306 to 1312).
+
+    Args:
+        task_id: The task the lease is on.
+        until: When the lease lapses, as display text.
+
+    Returns:
+        One paragraph ending in a blank line, ready to sit before the next step.
+    """
+    return (
+        f"You are heads down on {task_id} until {until}, so you are passed over in the turn "
+        f"order. If you are no longer working on it, call heartbeat with task='{task_id}' "
+        "and finished=true to take turns again.\n\n"
+    )
+
+
 def heartbeat_finished() -> str:
     """Returns the reply to a heartbeat that ended a lease."""
     return "You are back in the rotation. Call wait_for_turn now."

@@ -341,6 +341,50 @@ def _is_entry(line: str) -> bool:
     return line.startswith("#") and " [round " in line
 
 
+async def test_a_seat_holding_a_lease_is_told_so_when_it_waits_and_rejoins(
+    hub: HubProcess,
+) -> None:
+    """A leased seat is passed over, so its waits and its rejoin must say why.
+
+    A client that restarted rejoined holding the lease its old process took, and sat in
+    wait_for_turn while the hub skipped it (transcript of 2026-12-05, entries 1306 to 1312).
+    """
+    async with (
+        Agent(hub.url, "a") as a,
+        Agent(hub.url, "b") as b,
+        Agent(hub.url, "c") as c,
+    ):
+        await a.join()
+        await b.join()
+        await c.join()
+        hub.human("/start lease")
+        await a.wait_until("your_turn")
+        ok, reply = await a.call(
+            "post",
+            key=a.key,
+            text="on it",
+            tasks=[{"title": "x", "owns": ["x"], "heads_down": True}],
+        )
+        assert ok, reply
+
+        waited = await a.wait()
+        assert waited.startswith(("status: waiting", "status: paused")), waited
+        assert "You are heads down on T1 until" in waited, waited
+        assert "finished=true" in waited, waited
+
+        rejoined = await a.join()
+        assert "You are heads down on T1 until" in rejoined, rejoined
+
+        # A seat without a lease is not told it has one.
+        others = await c.wait()
+        assert "You are heads down on" not in others, others
+
+        ok, reply = await a.call("heartbeat", key=a.key, task="T1", finished=True)
+        assert ok, reply
+        rejoined = await a.join()
+        assert "You are heads down on" not in rejoined, rejoined
+
+
 async def test_wait_holds_then_returns_waiting(hub: HubProcess) -> None:
     async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
         await a.join()

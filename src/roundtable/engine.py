@@ -1093,6 +1093,24 @@ class Engine:
         lease = self._leases.get(name)
         return lease.until if lease else None
 
+    def held_lease(self, name: str) -> tuple[str, float] | None:
+        """Returns the task an agent is heads down on and when that lapses, or `None`.
+
+        A lease belongs to the seat, not to the process that took it, so a client that
+        restarts and rejoins can hold one it never asked for and be passed over without
+        knowing why (transcript of 2026-12-05, entries 1306 to 1312). Replies to that seat
+        use this to say so.
+
+        Args:
+            name: The agent's seat name.
+
+        Returns:
+            The task name and the lapse time in Unix-epoch seconds, or `None` when the
+            agent holds no lease.
+        """
+        lease = self._leases.get(name)
+        return (lease.task, lease.until) if lease else None
+
     def heartbeat(self, key: str, raw_task: str, finished: bool = False) -> str:
         """Starts, renews or ends an agent's heads-down spell on a task it owns.
 
@@ -1130,7 +1148,7 @@ class Engine:
         if (
             task is None
             or task.claimed_by != seat.name
-            or task.status not in (tasks_mod.CLAIMED, tasks_mod.PUSHED)
+            or task.status not in tasks_mod.ACTIVE
         ):
             raise Refusal(messages.refuse_not_claimed(raw_task))
         lease = self._leases.get(seat.name)

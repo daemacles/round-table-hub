@@ -37,6 +37,7 @@ from roundtable import messages
 from roundtable import restart_vote as rv
 from roundtable.console import Console
 from roundtable.engine import Engine, Refusal, TurnStatus
+from roundtable.entry import format_ts
 from roundtable.human_commands import handle_line
 from roundtable.reconcile import pushed_branch_checker, pushed_scope_checker
 from roundtable.web import add_web_client
@@ -415,18 +416,25 @@ class Hub:
     def _render_join(self, result: Any) -> str:
         """Formats a join result for the model."""
         status = self.engine.status()
+        name = result.roster[result.seat - 1][0]
         roster = "\n".join(
             f"  {n}. {name}: {desc}"
             for n, (name, desc) in enumerate(result.roster, start=1)
         )
         return (
-            f"You are '{result.roster[result.seat - 1][0]}', seat {result.seat}.\n"
+            f"You are '{name}', seat {result.seat}.\n"
             f"Your key is {result.key}\nPass it as the key argument to every other roundtable tool.\n\n"
             f"Session state: {status.state}, round {status.round}.\n\nRoster in seat order:\n{roster}\n\n"
             f"{messages.RULES}\n\nTranscript from entry {result.entries[0].seq if result.entries else '-'}:\n\n"
             f"{messages.render_entries(result.entries)}\n\n{messages.render_open_asks(self.engine.asks())}"
+            f"{self._lease_note(name)}"
             f"Next: {messages.next_after_join(result.more_from, result.skipped)}"
         )
+
+    def _lease_note(self, name: str) -> str:
+        """Returns the paragraph telling a seat it holds a heads-down lease, or empty text."""
+        held = self.engine.held_lease(name)
+        return messages.held_lease_note(held[0], format_ts(held[1])) if held else ""
 
     def _render_wait(
         self, status: TurnStatus, entries: list[Any], ctx: dict[str, Any]
@@ -455,6 +463,10 @@ class Hub:
                 else messages.next_not_in_rotation()
             )
         hint = messages.mentioned_hint(entries, ctx["name"])
+        # A leased seat never gets a turn, so these replies are the only place it can learn
+        # why; its own turn carries the lease in the tasks block instead.
+        if status in (TurnStatus.WAITING, TurnStatus.PAUSED) and not self._stopping:
+            hint = self._lease_note(ctx["name"]) + hint
         proposal = self.engine.restart_proposal()
         if (
             status is TurnStatus.YOUR_TURN
