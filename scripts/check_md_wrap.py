@@ -32,11 +32,14 @@ not fail a seat's merge (transcript of 2026-12-04, entries 769 and 771).
 Usage:
     python3 scripts/check_md_wrap.py --diff BASE [PATH ...]   the lines BASE..worktree adds
     python3 scripts/check_md_wrap.py FILE [FILE ...]          whole files
+    python3 scripts/check_md_wrap.py --fix [--diff BASE] [PATH ...]
+                                                              wrap eligible lines over the limit
     python3 scripts/check_md_wrap.py --diff BASE --max 100    a different limit (default 80)
 
 `--diff` reads `PATH`, default every `*.md` file, against `BASE` with `git diff`, so a rename or
 a deleted file cannot confuse it. `BASE` may be any revision: a commit, a branch, or `HEAD` to
-check uncommitted work.
+check uncommitted work. With `--fix`, breaks eligible over-long lines at `breakable_chunks`
+boundaries while leaving unwrappable lines, headings, tables, fences, and comments untouched.
 
 Prints one line per finding. Exit codes: 0 no findings; 1 findings; 2 bad arguments or git
 failed. Requires Python 3.9 or newer, and git for `--diff`.
@@ -47,7 +50,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 MAX_DEFAULT = 80
@@ -63,10 +66,17 @@ _HEADING = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)")
 # Bound the block a dexiotites install rewrites, whose width is not this project's to set.
 _MANAGED_BEGIN = "<!-- dexiotites:begin"
 _MANAGED_END = "<!-- dexiotites:end"
+# List markers (`- `, `* `, `+ `, `1. `) and blockquote prefix (`> `) kept aligned on wrap.
+_LIST_PREFIX = re.compile(r"^((?:[-*+]|\d+\.)\s+|>\s+)")
 # The default `--diff` scope in git's pathspec syntax: every markdown file, except the agent
 # tooling installed in the project, whose prose is not this project's to set (ruff.toml agrees),
 # and except `jim/`, which Jim writes and the merge gate commits on his behalf.
-MARKDOWN_SCOPE = ("*.md", ":(exclude).agents/*", ":(exclude).claude/*", ":(exclude)jim/*")
+MARKDOWN_SCOPE = (
+    "*.md",
+    ":(exclude).agents/*",
+    ":(exclude).claude/*",
+    ":(exclude)jim/*",
+)
 
 
 def _span_end(line: str, start: int) -> int:
@@ -90,8 +100,8 @@ def _span_end(line: str, start: int) -> int:
             hit = line.find("`" * run, rest)
             if hit == -1:
                 return start
-            if line[hit:hit + run + 1] == "`" * run + "`":
-                rest = hit + run          # a longer run is text, not the close
+            if line[hit : hit + run + 1] == "`" * run + "`":
+                rest = hit + run  # a longer run is text, not the close
                 continue
             return hit + run
     if opener == "!":
@@ -181,7 +191,55 @@ def wrap_possible(line: str, limit: int) -> bool:
     return max(len(chunk) for chunk in breakable_chunks(body)) <= limit - indent
 
 
-def check_text(text: str, label: str, limit: int, only: set[int] | None = None) -> list[str]:
+def _iter_lines(
+    text: str, only: set[int] | None = None
+) -> Iterator[tuple[int, str, str, bool]]:
+    """Yields each line with its original text and whether wrapping rules apply to it.
+
+    Tracks fenced blocks, HTML comments, and managed blocks across lines outside `only` so a
+    partial diff check sees the same context as a full-file pass.
+
+    Args:
+        text: Complete markdown file content.
+        only: Optional set of one-based line numbers eligible for checking or wrapping.
+
+    Yields:
+        Four-tuples of line number, raw line without ending, right-stripped line, and whether
+        wrapping rules apply to that line.
+    """
+    fenced = False
+    in_comment = False
+    managed = False
+    for number, raw_line in enumerate(text.splitlines(), start=1):
+        stripped = raw_line.rstrip()
+        if _FENCE.match(stripped):
+            fenced = not fenced
+            yield number, raw_line, stripped, False
+            continue
+        if stripped.startswith(_MANAGED_BEGIN):
+            managed = True
+        elif stripped.startswith(_MANAGED_END):
+            managed = False
+        report = only is None or number in only
+        if fenced or managed or not stripped.strip():
+            yield number, raw_line, stripped, False
+            continue
+        if in_comment or stripped.lstrip().startswith("<!--"):
+            in_comment = not stripped.lstrip().endswith("-->")
+            yield number, raw_line, stripped, False
+            continue
+        exempt = (
+            not report
+            or _TABLE_ROW.match(stripped)
+            or _HEADING.match(stripped)
+            or ALLOW_MARK in stripped
+        )
+        yield number, raw_line, stripped, not exempt
+
+
+def check_text(
+    text: str, label: str, limit: int, only: set[int] | None = None
+) -> list[str]:
     """Lists the over-long prose lines in one file's markdown.
 
     Args:
@@ -196,36 +254,81 @@ def check_text(text: str, label: str, limit: int, only: set[int] | None = None) 
         A line holding `ALLOW_MARK` yields nothing.
     """
     findings: list[str] = []
-    fenced = False
-    in_comment = False
-    managed = False
-    for number, line in enumerate(text.splitlines(), start=1):
-        stripped = line.rstrip()
-        if _FENCE.match(stripped):
-            fenced = not fenced
-            continue
-        if stripped.startswith(_MANAGED_BEGIN):
-            managed = True
-        elif stripped.startswith(_MANAGED_END):
-            managed = False
-        report = only is None or number in only
-        if fenced or managed or not stripped.strip():
-            continue
-        if in_comment or stripped.lstrip().startswith("<!--"):
-            in_comment = not stripped.lstrip().endswith("-->")
-            continue
-        if (
-            not report
-            or _TABLE_ROW.match(stripped)
-            or _HEADING.match(stripped)
-            or ALLOW_MARK in stripped
-        ):
+    for number, _raw, stripped, eligible in _iter_lines(text, only):
+        if not eligible:
             continue
         width = len(stripped)
         if width > limit and wrap_possible(stripped, limit):
             preview = stripped[:60].rstrip()
             findings.append(f"{label}:{number}: {width} cols over {limit}: {preview}")
     return findings
+
+
+def wrap_line(line: str, limit: int) -> list[str]:
+    """Wraps one eligible markdown line into pieces within `limit` columns.
+
+    Keeps inline code spans and links intact via `breakable_chunks`, preserves leading
+    indentation, and aligns list or blockquote continuation lines when chunks fit.
+
+    Args:
+        line: Single markdown line without trailing newline.
+        limit: Target maximum line width, in characters.
+
+    Returns:
+        Wrapped lines in order; returns the original line untouched if empty.
+    """
+    leading = len(line) - len(line.lstrip(" "))
+    indent = " " * leading
+    body = line.strip()
+    if not body:
+        return [line]
+    chunks = breakable_chunks(body)
+    prefix_match = _LIST_PREFIX.match(body)
+    cont_indent = indent
+    if prefix_match:
+        marker = prefix_match.group(1)
+        candidate = indent + (marker if marker.startswith(">") else " " * len(marker))
+        if len(chunks) <= 1 or max(len(c) for c in chunks[1:]) <= limit - len(
+            candidate
+        ):
+            cont_indent = candidate
+
+    out: list[str] = []
+    current = indent + chunks[0]
+    for chunk in chunks[1:]:
+        if len(current) + 1 + len(chunk) <= limit:
+            current += " " + chunk
+        else:
+            out.append(current)
+            current = cont_indent + chunk
+    out.append(current)
+    return out
+
+
+def fix_text(text: str, limit: int, only: set[int] | None = None) -> tuple[str, int]:
+    """Rewraps every eligible over-long markdown line in `text` to at most `limit` columns.
+
+    Args:
+        text: Complete markdown file text.
+        limit: Maximum allowed line width, in characters.
+        only: Optional one-based line numbers to rewrite; `None` fixes every eligible line.
+
+    Returns:
+        Rewritten text preserving the original trailing newline state and the count of lines
+        wrapped. Returns the input text verbatim when zero lines are wrapped.
+    """
+    out: list[str] = []
+    wrapped = 0
+    for _number, raw_line, stripped, eligible in _iter_lines(text, only):
+        if eligible and len(stripped) > limit and wrap_possible(stripped, limit):
+            out.extend(wrap_line(stripped, limit))
+            wrapped += 1
+        else:
+            out.append(raw_line)
+    if wrapped == 0:
+        return text, 0
+    suffix = "\n" if text.endswith("\n") else ""
+    return "\n".join(out) + suffix, wrapped
 
 
 def added_lines(
@@ -248,7 +351,16 @@ def added_lines(
     """
     try:
         done = subprocess.run(
-            ["git", "diff", "--no-ext-diff", "--no-color", "-U0", base, "--", *pathspecs],
+            [
+                "git",
+                "diff",
+                "--no-ext-diff",
+                "--no-color",
+                "-U0",
+                base,
+                "--",
+                *pathspecs,
+            ],
             cwd=cwd,
             capture_output=True,
             text=True,
@@ -263,7 +375,7 @@ def added_lines(
     new_line = 0
     for raw in done.stdout.splitlines():
         if raw.startswith("+++ b/"):
-            path = raw[len("+++ b/"):]
+            path = raw[len("+++ b/") :]
             added.setdefault(path, {})
         elif raw.startswith("@@"):
             hunk = _HUNK.match(raw)
@@ -273,7 +385,7 @@ def added_lines(
                 added[path][new_line] = raw[1:]
             new_line += 1
         elif raw.startswith("\\"):
-            continue        # `\ No newline at end of file` says nothing about line numbers
+            continue  # `\ No newline at end of file` says nothing about line numbers
         elif raw.startswith(" ") or not raw.startswith("-"):
             new_line += 1
     return added
@@ -290,6 +402,7 @@ def main(argv: list[str]) -> int:
     """
     limit = MAX_DEFAULT
     base = None
+    fix = False
     paths: list[str] = []
     args = list(argv)
     while args:
@@ -304,20 +417,26 @@ def main(argv: list[str]) -> int:
                 print("check_md_wrap: --max needs a number", file=sys.stderr)
                 return 2
             limit = int(args.pop(0))
+        elif arg == "--fix":
+            fix = True
         elif arg.startswith("-"):
             print(f"check_md_wrap: unknown option {arg}", file=sys.stderr)
             return 2
         else:
             paths.append(arg)
     if base is None and not paths:
-        print("usage: check_md_wrap.py --diff BASE [PATH ...] | check_md_wrap.py FILE [...]",
-              file=sys.stderr)
-        print("check_md_wrap: name the files to check, or pass --diff BASE to check a change",
-              file=sys.stderr)
+        print(
+            "usage: check_md_wrap.py [--fix] --diff BASE [PATH ...] "
+            "| check_md_wrap.py [--fix] FILE [...]",
+            file=sys.stderr,
+        )
+        print(
+            "check_md_wrap: name the files to check, or pass --diff BASE to check a change",
+            file=sys.stderr,
+        )
         return 2
 
-    findings: list[str] = []
-    checked = 0
+    targets: list[tuple[str, str, set[int] | None]] = []
     if base is not None:
         scope = tuple(paths) if paths else MARKDOWN_SCOPE
         for path, lines in sorted(added_lines(base, scope).items()):
@@ -326,10 +445,9 @@ def main(argv: list[str]) -> int:
                 continue
             try:
                 text = Path(path).read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
+            except OSError, UnicodeDecodeError:
                 continue
-            checked += 1
-            findings += check_text(text, path, limit, set(lines))
+            targets.append((path, text, set(lines)))
     else:
         for path in sorted(paths):
             try:
@@ -339,17 +457,38 @@ def main(argv: list[str]) -> int:
                 return 2
             except UnicodeDecodeError:
                 continue
-            checked += 1
-            findings += check_text(text, path, limit)
+            targets.append((path, text, None))
 
-    if findings:
-        print("\n".join(findings))
-        print(
-            f"{len(findings)} finding(s). Rewrap each line to {limit} columns or fewer. A line "
-            f"that cannot fit, such as a long URL or a table row, is already passed; one that is "
-            f"correct as written takes `{ALLOW_MARK}` on it."
-        )
-        return 1
+    checked = len(targets)
+    if fix:
+        wrapped = 0
+        files_fixed = 0
+        for label, text, only in targets:
+            fixed, count = fix_text(text, limit, only)
+            if count > 0:
+                Path(label).write_text(fixed, encoding="utf-8")
+                wrapped += count
+                files_fixed += 1
+        if wrapped > 0:
+            line_noun = "line" if wrapped == 1 else "lines"
+            file_noun = "file" if files_fixed == 1 else "files"
+            print(
+                f"markdown wrap: wrapped {wrapped} {line_noun} across {files_fixed} {file_noun}"
+            )
+            return 0
+    else:
+        findings: list[str] = []
+        for label, text, only in targets:
+            findings += check_text(text, label, limit, only)
+        if findings:
+            print("\n".join(findings))
+            print(
+                f"{len(findings)} finding(s). Rewrap each line to {limit} columns or fewer. "
+                "A line that cannot fit, such as a long URL or a table row, is already "
+                f"passed; one that is correct as written takes `{ALLOW_MARK}` on it."
+            )
+            return 1
+
     if checked == 0:
         print("markdown wrap: no files to check")
     else:

@@ -263,3 +263,76 @@ def test_summary_names_file_count_and_zero_file_diff(
     (repo / "blob.bin").write_bytes(b"\xff\xfe\x00")
     assert md_wrap.main(["blob.bin"]) == 0
     assert capsys.readouterr().out == "markdown wrap: no files to check\n"
+
+
+def test_fix_text_wraps_prose_lists_and_blockquotes_without_breaking_spans() -> None:
+    assert md_wrap.wrap_line("- A bullet line that wraps only near forty cols", LIMIT) == [
+        "- A bullet line that wraps only near",
+        "  forty cols",
+    ]
+    text = (
+        "# Heading over the limit stays on one line by definition\n"
+        "- A bullet line with `inline code with spaces` and a "
+        "[wide label](https://example.com) that must wrap cleanly\n"
+        "> Quoted sentence that runs well beyond forty columns and keeps its prefix\n"
+        "| col1 | table row stays single line even past limit |\n"
+        "```\n"
+        "code block line well past the forty column width must stay untouched\n"
+        "```\n"
+    )
+    fixed, count = md_wrap.fix_text(text, LIMIT)
+    assert count == 2
+    assert md_wrap.check_text(fixed, "doc.md", LIMIT) == []
+    # Inline code span and link stay unbroken on single continuation lines.
+    assert "`inline code with spaces`" in fixed
+    assert "[wide label](https://example.com)" in fixed
+    # Blockquote continuations preserve `> ` and bullet continuations indent cleanly.
+    fixed_lines = fixed.splitlines()
+    assert any(
+        line.startswith("  ") and "`inline code with spaces`" in line
+        for line in fixed_lines
+    )
+    assert all(
+        line.startswith("> ")
+        for line in fixed_lines
+        if "sentence" in line or "keeps" in line
+    )
+    # Second pass wraps nothing (idempotent).
+    assert md_wrap.fix_text(fixed, LIMIT) == (fixed, 0)
+
+
+def test_fix_diff_wraps_only_added_lines_and_clears_diff_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", ".")
+    old_long = _LONG + " untouched"
+    (repo / "doc.md").write_text(old_long + "\nshort\n", encoding="utf-8")
+    git(repo, "add", "doc.md")
+    git(repo, "commit", "-qm", "base")
+    base = git(repo, "rev-parse", "HEAD").strip()
+
+    monkeypatch.chdir(repo)
+    added_long = (
+        "This newly added prose paragraph exceeds eighty columns easily so running "
+        "fix should wrap it cleanly on disk."
+    )
+    (repo / "doc.md").write_text(
+        old_long + "\nshort\n" + added_long + "\n", encoding="utf-8"
+    )
+
+    # --diff --fix wraps only the newly added line and leaves pre-existing long lines untouched.
+    assert md_wrap.main(["--fix", "--diff", base]) == 0
+    assert "wrapped 1 line across 1 file" in capsys.readouterr().out
+    updated_lines = (repo / "doc.md").read_text(encoding="utf-8").splitlines()
+    assert updated_lines[0] == old_long
+    assert md_wrap.main(["--diff", base]) == 0
+    assert "no lines over 80 columns (1 file)" in capsys.readouterr().out
+
+    # Second --fix run leaves the already-wrapped diff clean and reports no wraps needed.
+    assert md_wrap.main(["--fix", "--diff", base]) == 0
+    assert "no lines over 80 columns (1 file)" in capsys.readouterr().out
+    assert md_wrap.main(["--fix", "doc.md"]) == 0
+    capsys.readouterr()
+    assert md_wrap.main(["doc.md"]) == 0
