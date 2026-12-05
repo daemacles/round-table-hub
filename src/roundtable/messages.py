@@ -8,8 +8,12 @@ engine and the server, and lets it be tuned without touching the rules.
 Functions starting `ev_` produce the text of transcript system events, `refuse_` the text of
 refusals, `reason_` the reason recorded with a pause or end, `next_` the next-step sentence
 appended to tool results, `human_` replies to the human's commands, and `log_` console lines.
+`ReplyNotes` is the one class here: the optional notes a post reply adds, holding the order
+they are read in so a new warning is a field rather than another argument at every caller.
 """
 
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from roundtable.entry import Entry, Kind
@@ -341,50 +345,86 @@ def next_ended() -> str:
     return "The session has ended. Stop: make no further roundtable calls."
 
 
-def next_after_post(
-    seq: int,
-    unresolved: list[str] | None = None,
-    future: list[int] | None = None,
-    long_post: str | None = None,
-    chars: int | None = None,
-) -> str:
-    """Returns the next step after an accepted post, warning of citations it cannot mean.
+@dataclass(frozen=True)
+class ReplyNotes:
+    """What the hub adds to a post reply beyond the entry number that leads it.
 
-    The reply names the post's length whenever it is known, so a seat that says how
-    long its own post is can read the number, not predict it: three seats once called
-    a post under the mark long within twelve seconds, and one built a test on it
-    (transcript entries 1825 to 1832).
+    One of these per accepted post, built by the server from the post checks and
+    rendered once. Each warning this board has added arrived as another optional
+    argument on `next_after_post`, which meant every new one touched every caller and
+    left the order of the notes implicit in a parameter list; the order is a contract
+    because seats quote the reply and read it in a fixed shape, so it belongs with the
+    notes it orders (docs/changes/refactor-brief-1.md, step 1).
+
+    The fields are read as given and never mutated, which is why the dataclass is
+    frozen: a note decided from the post is a fact about that post.
+
+    Attributes:
+        unresolved: Hashes the post quoted that the hub's repository does not reach, as
+            `hash_check.unresolved_hashes` finds them. Empty adds no warning.
+        future: Entry numbers the post cites that are at or above its own, as
+            `entry_check.future_entries` finds them. Empty adds no warning.
+        long_post: The warning `length_check.long_post_warning` gives for the post, or
+            `None` for a post within the mark or one that is mere discussion.
+        chars: The post's length in characters, as accepted. `None` leaves the echo out,
+            which is what a caller that did not measure the post must say.
+    """
+
+    unresolved: Sequence[str] = ()
+    future: Sequence[int] = ()
+    long_post: str | None = None
+    chars: int | None = None
+
+    def render(self, seq: int) -> str:
+        """Returns the whole reply, in the order a seat is meant to read it.
+
+        Args:
+            seq: The entry number the post was given.
+
+        The echo of the post's own length leads, so an author reads the number the hub
+        counted before reading anything about the post's contents: three seats once
+        called a post under the mark long within twelve seconds, and one built a test
+        on it (transcript entries 1825 to 1832). The two citation warnings follow, each
+        naming what to do about something the hub cannot see, and the length advice
+        comes last, where it sits after being moved out of the first position it used to
+        occupy and get skimmed.
+        """
+        size = f" ({self.chars:,} characters)" if self.chars is not None else ""
+        reply = f"Posted as entry {seq}{size}. Your turn is over. Call wait_for_turn now."
+        if self.unresolved:
+            quoted = ", ".join(f"`{h}`" for h in self.unresolved)
+            reply += (
+                f"\nWarning: {quoted} names no commit in the hub's repository. If you "
+                "meant a commit here, read its hash from git and correct it in your next "
+                "post. A hash of another repository is written `repo@hash`, which this "
+                "check leaves alone: say which repository, since the hub cannot read "
+                "past its own."
+            )
+        if self.future:
+            cited = ", ".join(f"#{n}" for n in self.future)
+            reply += (
+                f"\nWarning: {cited} is no entry the transcript holds, and cannot be one "
+                "as this post was written: an entry's number is given when it is "
+                "accepted. Read the transcript's last entry and correct the citation in "
+                "your next post."
+            )
+        if self.long_post:
+            reply += f"\nWarning: {self.long_post}"
+        return reply
+
+
+def next_after_post(seq: int, notes: ReplyNotes = ReplyNotes()) -> str:
+    """Returns the next step after an accepted post, as `notes` renders it.
+
+    Kept as a member of the `next_` family so every tool result restates the next step
+    from this module; the wording and the order of the notes are `ReplyNotes.render`'s.
 
     Args:
         seq: The entry number the post was given.
-        unresolved: Hashes the post quoted that the hub's repository does not hold, as
-            `hash_check.unresolved_hashes` finds them. `None` or empty adds no warning.
-        future: Entry numbers the post cites that are at or above `seq`, as
-            `entry_check.future_entries` finds them. `None` or empty adds no warning.
-        long_post: The warning `length_check.long_post_warning` gives for the post, or
-            `None` for a post within the mark.
-        chars: The post's length in characters, as accepted. `None` leaves it out.
+        notes: What the post checks had to say about it. The default is a reply that
+            says nothing but the entry number, for a caller with no checks to report.
     """
-    size = f" ({chars:,} characters)" if chars is not None else ""
-    reply = f"Posted as entry {seq}{size}. Your turn is over. Call wait_for_turn now."
-    if unresolved:
-        quoted = ", ".join(f"`{h}`" for h in unresolved)
-        reply += (
-            f"\nWarning: {quoted} names no commit in the hub's repository. If you meant "
-            "a commit here, read its hash from git and correct it in your next post. A "
-            "hash of another repository is written `repo@hash`, which this check leaves "
-            "alone: say which repository, since the hub cannot read past its own."
-        )
-    if future:
-        cited = ", ".join(f"#{n}" for n in future)
-        reply += (
-            f"\nWarning: {cited} is no entry the transcript holds, and cannot be one as "
-            "this post was written: an entry's number is given when it is accepted. Read "
-            "the transcript's last entry and correct the citation in your next post."
-        )
-    if long_post:
-        reply += f"\nWarning: {long_post}"
-    return reply
+    return notes.render(seq)
 
 
 def ev_merged_from_git(task_ids: list[str]) -> str:

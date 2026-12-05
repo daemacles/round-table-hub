@@ -380,13 +380,13 @@ class Hub:
             note = lc.long_post_note(name, seq, text, task_post)
             if note:
                 self._call(self.engine.note_long_post, name, seq, note)
-            return messages.next_after_post(
-                seq,
-                unresolved,
-                ec.future_entries(text, seq),
-                lc.long_post_warning(text, task_post=task_post),
+            notes = messages.ReplyNotes(
+                unresolved=unresolved,
+                future=ec.future_entries(text, seq),
+                long_post=lc.long_post_warning(text, task_post=task_post),
                 chars=len(text),
             )
+            return messages.next_after_post(seq, notes)
 
         @mcp.tool(description=TOOL_READ)
         async def read_transcript(key: str, since_seq: int = 0, limit: int = 50) -> str:

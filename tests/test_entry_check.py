@@ -42,14 +42,16 @@ def test_citations_at_or_above_the_posts_own_number_are_future() -> None:
 
 def test_the_reply_names_future_entries_and_is_unchanged_without_them() -> None:
     plain = messages.next_after_post(7)
-    assert messages.next_after_post(7, [], []) == plain
-    warned = messages.next_after_post(7, [], [1031])
+    assert messages.next_after_post(7, messages.ReplyNotes()) == plain
+    warned = messages.next_after_post(7, messages.ReplyNotes(future=[1031]))
     assert warned.startswith(plain)
     assert "#1031" in warned
 
 
 def test_both_warnings_ride_the_same_reply() -> None:
-    warned = messages.next_after_post(7, ["badc0de"], [1031])
+    warned = messages.next_after_post(
+        7, messages.ReplyNotes(unresolved=["badc0de"], future=[1031])
+    )
     assert "`badc0de`" in warned and "#1031" in warned
 
 
