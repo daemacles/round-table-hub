@@ -251,7 +251,7 @@ class Engine:
         # that passed had not heard from it.
         self._idle_pause = False
         # The open proposal to restart the hub, if any; see restart_vote.
-        self._proposal: rv.Proposal | None = None
+        self._vote = rv.VoteBook()
         # Set when the seats agreed to restart; the server then stops and re-executes the hub.
         self.restart_agreed = False
         # Reports whether land.sh is merging; the server supplies the real probe.
@@ -971,6 +971,7 @@ class Engine:
             engine._asks.apply(entry)
             engine._tasks.apply(entry)
             engine._leases.apply(entry, engine.limits.lease_s)
+            engine._vote.apply(entry)
             engine._round = max(engine._round, entry.round)
             ev = entry.event or {}
             kind = ev.get("type")
@@ -1057,7 +1058,15 @@ class Engine:
         engine._resume_to = waiting[0] if waiting else None
         engine._state = State.PAUSED
         engine._pause_reason = messages.reason_reopened()
-        engine._system(messages.ev_reopened(), {"type": "reopen"})
+        if engine._vote.proposal is not None:
+            # A stop nobody agreed to has usually loaded new code already, so the vote is
+            # stale; cancel it where every seat will read it rather than drop it silently.
+            why = messages.restart_cancelled_by_reopen()
+            engine._system(
+                messages.ev_restart_cancelled(HUB, why),
+                {"type": rv.EV_CANCELLED, "by": HUB, "reason": why},
+            )
+        engine._system(messages.ev_reopened(), {"type": rv.EV_REOPEN})
         if agreed is not None:
             engine._restore_leases(agreed)
         engine._resume_on_rejoin = True
@@ -1320,13 +1329,13 @@ class Engine:
 
     def restart_proposal(self) -> dict[str, Any] | None:
         """Returns the open restart proposal as JSON-ready data, or `None` if there is none."""
-        if self._proposal is None:
+        if self._vote.proposal is None:
             return None
         return {
-            "by": self._proposal.by,
-            "seq": self._proposal.seq,
-            "reason": self._proposal.reason,
-            "accepted": sorted(self._proposal.accepted),
+            "by": self._vote.proposal.by,
+            "seq": self._vote.proposal.seq,
+            "reason": self._vote.proposal.reason,
+            "accepted": sorted(self._vote.proposal.accepted),
             "waiting": self._restart_waiting(),
         }
 
@@ -1336,9 +1345,8 @@ class Engine:
         Raises:
             Refusal: No restart is proposed.
         """
-        if self._proposal is None:
+        if self._vote.proposal is None:
             raise Refusal(messages.refuse_no_restart_open())
-        self._proposal = None
         why = "the human cancelled it"
         self._system(
             messages.ev_restart_cancelled(by, why),
@@ -1364,37 +1372,42 @@ class Engine:
         if vote in (rv.PROPOSE, rv.OBJECT) and not text.strip():
             raise Refusal(messages.refuse_restart_reason())
         if vote == rv.PROPOSE:
-            if self._proposal is not None:
+            if self._vote.proposal is not None:
                 raise Refusal(
-                    messages.refuse_restart_open(self._proposal.by, self._proposal.seq)
+                    messages.refuse_restart_open(self._vote.proposal.by, self._vote.proposal.seq)
                 )
             if self.merge_running():
                 raise Refusal(messages.refuse_restart_merging())
             return vote
-        if self._proposal is None:
+        if self._vote.proposal is None:
             raise Refusal(messages.refuse_no_restart_open())
-        if self._proposal.by == name:
+        if self._vote.proposal.by == name:
             raise Refusal(messages.refuse_restart_own())
         return vote
 
     def _record_restart_vote(self, name: str, vote: str, post: Entry) -> None:
         """Applies a checked restart vote and records it as a hub entry after its post."""
+        # Each event changes the vote when it is applied, so the text is worked out first.
         if vote == rv.PROPOSE:
-            self._proposal = rv.Proposal(post.seq, name, post.text.strip())
             self._system(
-                messages.ev_restart_proposed(name, self._restart_waiting()),
-                {"type": rv.EV_PROPOSED, "by": name, "seq": post.seq},
+                messages.ev_restart_proposed(name, self._waiting_for(name, set())),
+                {
+                    "type": rv.EV_PROPOSED,
+                    "by": name,
+                    "seq": post.seq,
+                    "reason": post.text.strip(),
+                },
             )
         elif vote == rv.OBJECT:
-            self._proposal = None
             self._system(
                 messages.ev_restart_cancelled(name, post.text.strip()),
                 {"type": rv.EV_CANCELLED, "by": name, "reason": post.text.strip()},
             )
-        elif self._proposal is not None and name not in self._proposal.accepted:
-            self._proposal.accepted.add(name)
+        elif (proposal := self._vote.proposal) is not None and name not in proposal.accepted:
             self._system(
-                messages.ev_restart_accepted(name, self._restart_waiting()),
+                messages.ev_restart_accepted(
+                    name, self._waiting_for(proposal.by, proposal.accepted | {name})
+                ),
                 {"type": rv.EV_ACCEPTED, "by": name},
             )
 
@@ -1405,8 +1418,18 @@ class Engine:
         waited for (transcript of 2026-12-03, entry 366). A seat skipped for repeated
         timeouts is waited for neither: it cannot take a turn to vote until it asks.
         """
-        if self._proposal is None:
+        proposal = self._vote.proposal
+        if proposal is None:
             return []
+        return self._waiting_for(proposal.by, proposal.accepted)
+
+    def _waiting_for(self, by: str, accepted: set[str]) -> list[str]:
+        """Returns the seats a proposal by `by` would still need, given who has accepted.
+
+        Args:
+            by: The proposing seat, which does not vote.
+            accepted: Seats that have accepted.
+        """
         leaving = {s.name for s in self._seats if s.leaving} | self._absent()
         dropped = self._timed_out()
         return [
@@ -1415,8 +1438,8 @@ class Engine:
             if n not in self._leases
             and n not in leaving
             and n not in dropped
-            and n != self._proposal.by
-            and n not in self._proposal.accepted
+            and n != by
+            and n not in accepted
         ]
 
     def _fire_restart(self) -> None:
@@ -1425,8 +1448,8 @@ class Engine:
         The record names the seats that were taking turns and the heads-down leases to carry
         over; see `_restore_leases`. Sets `restart_agreed` for the server to act on.
         """
-        assert self._proposal is not None
-        proposal, self._proposal = self._proposal, None
+        proposal = self._vote.proposal
+        assert proposal is not None
         self._holder = None
         self._deadline = None
         self._remove_leavers()
@@ -1561,7 +1584,7 @@ class Engine:
         # 1. Human messages typed during the turn land after it, before the next speaker.
         self._flush_human_queue()
         # An agreed restart happens here, between turns, so no seat is part way through one.
-        if self._proposal is not None and not self._restart_waiting():
+        if self._vote.proposal is not None and not self._restart_waiting():
             self._fire_restart()
             return
         # 2. Choose the next speaker in this round, passing over seats that are leaving.
@@ -1779,6 +1802,7 @@ class Engine:
         self._asks.apply(entry)
         self._tasks.apply(entry)
         self._leases.apply(entry, self.limits.lease_s)
+        self._vote.apply(entry)
         self._touch()
         return entry
 

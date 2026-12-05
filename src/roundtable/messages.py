@@ -459,6 +459,14 @@ def ev_restart_cancelled(by: str, why: str) -> str:
     return f"Restart cancelled by {by}: {why}"
 
 
+def restart_cancelled_by_reopen() -> str:
+    """Returns the reason the hub gives for cancelling a vote that a restart overtook."""
+    return (
+        "the hub restarted before the vote finished, so it may already run the new "
+        "code; propose again if it is still needed"
+    )
+
+
 def ev_restart_agreed(waiting_for: list[str]) -> str:
     """Returns the event text for the hub restarting because the agents agreed."""
     back = ", ".join(waiting_for) if waiting_for else "no one"
