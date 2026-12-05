@@ -20,17 +20,25 @@ import re
 # end. The scan mirrors hash_check's; the pattern lives twice because the two
 # checks read inline code in opposite ways and sharing one mask would hide that.
 _FENCE = re.compile(r"^(```|~~~).*?(^\1[ \t]*$|\Z)", re.MULTILINE | re.DOTALL)
+# An inline code span whose whole content is a number introduced by a hash. This
+# table cites entries in backticks - of citations posted since entry 900, all but a
+# handful of each seat's are backticked (transcript entry 1041) - so a bare `#1032`
+# is a citation, unwrapped to prose below, while a span holding anything else is
+# code or an example and stays quiet. A lone `#99999` written as an example does
+# cost one false warning line, which is the agreed price (entry 1041).
+_ENTRY_SPAN = re.compile(r"`+(#\d+)`+")
 # An inline code span: whatever sits between matching runs of backticks on a line.
-# A number shown in code is an example, not a citation (transcript entry 1036).
 _CODE_SPAN = re.compile(r"(`+).+?\1")
 # A URL, whose trailing fragment such as example.com/page#12 is not a citation.
 _URL = re.compile(r"https?://\S+")
-# A citation in prose: a number introduced by a hash, as `#1032` names entry 1032.
-_CITATION = re.compile(r"#(\d+)")
+# A citation: a number introduced by a hash, as `#1032` names entry 1032. The guards
+# keep out `issue#1234` and a CSS colour like `#1234ab`, which mean other things
+# (transcript entry 1042).
+_CITATION = re.compile(r"(?<![A-Za-z0-9_])#(\d+)(?![A-Za-z0-9_])")
 
 
 def cited_entries(text: str) -> list[int]:
-    """Returns the entry numbers a post cites in prose, outside code and URLs.
+    """Returns the entry numbers a post cites, in prose and in bare code spans.
 
     Args:
         text: The post's Markdown.
@@ -38,7 +46,8 @@ def cited_entries(text: str) -> list[int]:
     Returns:
         Each distinct number once, in the order it first appears.
     """
-    outside = _CODE_SPAN.sub(" ", _URL.sub(" ", _FENCE.sub(" ", text)))
+    outside = _URL.sub(" ", _FENCE.sub(" ", text))
+    outside = _CODE_SPAN.sub(" ", _ENTRY_SPAN.sub(r"\1", outside))
     seen: dict[int, None] = {}
     for token in _CITATION.findall(outside):
         seen.setdefault(int(token))
