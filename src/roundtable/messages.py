@@ -321,9 +321,22 @@ def next_ended() -> str:
     return "The session has ended. Stop: make no further roundtable calls."
 
 
-def next_after_post(seq: int) -> str:
-    """Returns the next step after an accepted post."""
-    return f"Posted as entry {seq}. Your turn is over. Call wait_for_turn now."
+def next_after_post(seq: int, unresolved: list[str] | None = None) -> str:
+    """Returns the next step after an accepted post, warning of hashes that name no commit.
+
+    Args:
+        seq: The entry number the post was given.
+        unresolved: Hashes the post quoted that the hub's repository does not hold, as
+            `hash_check.unresolved_hashes` finds them. `None` or empty adds no warning.
+    """
+    reply = f"Posted as entry {seq}. Your turn is over. Call wait_for_turn now."
+    if not unresolved:
+        return reply
+    quoted = ", ".join(f"`{h}`" for h in unresolved)
+    return (
+        f"{reply}\nWarning: {quoted} names no commit in the hub's repository. If you meant "
+        "a commit here, read its hash from git and correct it in your next post."
+    )
 
 
 def ev_merged_from_git(task_ids: list[str]) -> str:

@@ -31,6 +31,7 @@ from mcp.server.subscriptions import ListenHandler
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from roundtable import hash_check as hc
 from roundtable import messages
 from roundtable import restart_vote as rv
 from roundtable.console import Console
@@ -137,6 +138,9 @@ class Hub:
         self._server: uvicorn.Server | None = None
         self.engine = engine
         self.console = console
+        # Says whether a quoted hash names a commit; None, outside a git repository, skips
+        # the check (docs/notes/meta-log.md, row 33).
+        self.commit_exists: hc.CommitExists | None = None
         self._watch_merges()
         self.port = port
         self._changed = asyncio.Event()
@@ -150,7 +154,10 @@ class Hub:
         self._register_routes()
 
     def _watch_merges(self) -> None:
-        """Connects restart proposals to land.sh's merge lock; see `restart_vote`.
+        """Connects restart proposals to land.sh's merge lock, and posts to its repository.
+
+        The same repository answers the pushed-branch check and the quoted-hash check; see
+        `restart_vote` and `hash_check`.
 
         The lock is looked for in the folder the hub runs from, or in the repository the
         environment variable named by `rv.REPO_ENV` gives, as the tests do so a merge running
@@ -178,6 +185,7 @@ class Hub:
         self.engine.merge_running = lambda: rv.merge_running(lock)
         if lock is not None:
             self.engine.branch_check = pushed_branch_checker(repo)
+            self.commit_exists = hc.commit_checker(repo)
 
     # ----- Change notification ---------------------------------------------------------------
 
@@ -297,7 +305,8 @@ class Hub:
                 task_updates,
                 restart,
             )
-            return messages.next_after_post(seq)
+            unresolved = hc.unresolved_hashes(text, self.commit_exists) if self.commit_exists else []
+            return messages.next_after_post(seq, unresolved)
 
         @mcp.tool(description=TOOL_READ)
         async def read_transcript(key: str, since_seq: int = 0, limit: int = 50) -> str:
