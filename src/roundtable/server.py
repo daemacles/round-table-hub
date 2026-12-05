@@ -21,6 +21,7 @@ import datetime
 import json
 import os
 import time
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -33,7 +34,7 @@ from starlette.responses import JSONResponse
 
 from roundtable import entry_check as ec
 from roundtable import hash_check as hc
-from roundtable import messages
+from roundtable import messages, reconcile
 from roundtable import restart_vote as rv
 from roundtable import tasks as tasks_mod
 from roundtable.console import Console
@@ -154,6 +155,10 @@ class Hub:
         self._changed = asyncio.Event()
         self._stopping = False
         self.tasks_file = tasks_file
+        # Set by `use_repository`; without one there is no store to read a merge record from.
+        self.repo: Path | None = None
+        self._record: tuple[tuple[int, int], dict[str, str | None]] | None = None
+        self._verified: dict[str, str] = {}
         # The task-list version last written to the tasks file; -1 forces the first write.
         self._tasks_written = -1
         self._write_tasks_file()
@@ -197,6 +202,47 @@ class Hub:
                 repo, warn=lambda line: self.console.warn(f"warning: {line}")
             )
             self.commit_exists = hc.commit_checker(repo)
+            self.repo = repo
+
+    def _landed_commits(self, ids: Iterable[str]) -> dict[str, str]:
+        """Returns the commit each asked-for landed task names, verified once and remembered.
+
+        Two caches, because the two things change at different rates: the record file is
+        re-read only when its stamp changes, and a commit is verified by git once and kept -
+        a landed commit never moves. Asked for a task already verified, no git runs at all;
+        asked for one git could not place on `main`, the question is asked again next turn,
+        because a transient git failure should not be remembered as a fact. Only the tasks
+        the tail is about to print are ever asked about, so a turn's git work is bounded by
+        the tail's length rather than by how many landings the store remembers.
+
+        Args:
+            ids: The task names the tail is about to print.
+
+        Returns:
+            Among those names, the ones whose recorded commit git confirms is on `main`.
+            Outside a git repository, or before the first recorded merge: nothing.
+        """
+        if self.tasks_file is None or self.repo is None:
+            return {}
+        record = self.tasks_file.parent / "merged.json"
+        try:
+            stamp = record.stat()
+        except OSError:
+            return {}
+        key = (stamp.st_mtime_ns, stamp.st_size)
+        if self._record is None or self._record[0] != key:
+            recorded, warnings = reconcile.read_merge_record(record)
+            for line in warnings:
+                self.console.warn(f"warning: {line}")
+            self._record = (key, recorded)
+            self._verified = {}
+        recorded = self._record[1]
+        run = reconcile.git_runner(self.repo)
+        for task in ids:
+            sha = recorded.get(task)
+            if sha and task not in self._verified and reconcile.commit_landed(run, sha):
+                self._verified[task] = sha
+        return {t: self._verified[t] for t in ids if t in self._verified}
 
     # ----- Change notification ---------------------------------------------------------------
 
@@ -490,12 +536,14 @@ class Hub:
             # A fixed tail rather than what changed since the seat's last turn: a seat whose
             # context was summarized has lost the earlier deliveries, so only a block that is
             # always present puts finished work back in front of it (entries 1459 to 1462).
+            landed = [
+                self.engine.task_json(t)
+                for t in self.engine.tasks(include_finished=True)
+                if t.status == tasks_mod.MERGED
+            ]
             merged_block = messages.render_recently_merged(
-                [
-                    self.engine.task_json(t)
-                    for t in self.engine.tasks(include_finished=True)
-                    if t.status == tasks_mod.MERGED
-                ]
+                landed,
+                self._landed_commits(t["id"] for t in messages.recent_merged(landed)),
             )
         named = [
             word
