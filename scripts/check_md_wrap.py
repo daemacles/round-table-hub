@@ -31,10 +31,18 @@ not fail a seat's merge (transcript of 2026-12-04, entries 769 and 771).
 
 Usage:
     python3 scripts/check_md_wrap.py --diff BASE [PATH ...]   the lines BASE..worktree adds
+    python3 scripts/check_md_wrap.py DIR [DIR ...]           every markdown file a project owns
     python3 scripts/check_md_wrap.py FILE [FILE ...]          whole files
     python3 scripts/check_md_wrap.py --fix [--diff BASE] [PATH ...]
                                                               wrap eligible lines over the limit
     python3 scripts/check_md_wrap.py --diff BASE --max 100    a different limit (default 80)
+
+A directory is expanded to the markdown files the project owns: those git tracks or would add,
+so anything `.gitignore` ignores is left out, minus those the dexiotites installer owns as listed
+in `.dexiotites.json`. A seat cannot durably fix an installer-owned file - it says *replaced on
+update: do not edit this copy* - so naming one would order an edit the next install overwrites
+(transcript entry 1893). The scope is the same `MARKDOWN_SCOPE` `--diff` uses, so a whole-tree run
+and a merge run disagree about no file.
 
 `--diff` reads `PATH`, default every `*.md` file, against `BASE` with `git diff`, so a rename or
 a deleted file cannot confuse it. `BASE` may be any revision: a commit, a branch, or `HEAD` to
@@ -47,6 +55,7 @@ failed. Requires Python 3.9 or newer, and git for `--diff`.
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
@@ -77,6 +86,12 @@ MARKDOWN_SCOPE = (
     ":(exclude).claude/*",
     ":(exclude)jim/*",
 )
+# The manifest dexiotites writes of the files it installs, keyed by path. Its `files` table is the
+# only list of those paths that stays correct across installs, and it is shipped by the installer.
+MANIFEST = ".dexiotites.json"
+# The top-level directories a whole-tree run leaves alone, matching MARKDOWN_SCOPE for the case
+# where the tree is not a git repository and no pathspec can be applied.
+TREE_SKIP = (".agents", ".claude", "jim")
 
 
 def _span_end(line: str, start: int) -> int:
@@ -391,6 +406,78 @@ def added_lines(
     return added
 
 
+def installer_owned(root: Path) -> set[str]:
+    """Returns the paths the dexiotites installer owns, relative to `root`.
+
+    Args:
+        root: The project directory, which may hold a `.dexiotites.json` manifest.
+
+    Returns:
+        The paths in the manifest's `files` table, empty when there is no manifest or it cannot be
+        read - a missing manifest is ordinary outside an installed project, not an error.
+    """
+    try:
+        manifest = json.loads((root / MANIFEST).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    files = manifest.get("files") if isinstance(manifest, dict) else None
+    return set(files) if isinstance(files, dict) else set()
+
+
+def tree_files(root: Path) -> list[str]:
+    """Lists the markdown files below a directory that this project's seats can durably fix.
+
+    Args:
+        root: The directory to search.
+
+    Returns:
+        Paths relative to `root`, sorted: the markdown files git tracks or would add, so ignored
+        files are excluded, minus the installer-owned ones. Outside a git repository, every
+        markdown file under a path free of dot-directories and `TREE_SKIP` instead.
+    """
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard",
+             "--", *MARKDOWN_SCOPE],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        names = done.stdout.splitlines() if done.returncode == 0 else None
+    except OSError:
+        names = None
+    if names is None:
+        names = [
+            p.relative_to(root).as_posix()
+            for p in root.rglob("*.md")
+            if not any(
+                part.startswith(".") or (i == 0 and part in TREE_SKIP)
+                for i, part in enumerate(p.relative_to(root).parts[:-1])
+            )
+        ]
+    owned = installer_owned(root)
+    return sorted(name for name in names if name not in owned)
+
+
+def expand_targets(paths: Sequence[str]) -> list[str]:
+    """Expands directory arguments to the markdown files they hold; files pass through unchanged.
+
+    Args:
+        paths: Paths named on the command line, in any order.
+
+    Returns:
+        Sorted unique paths to read, so a directory and a file inside it are checked once.
+    """
+    out: set[str] = set()
+    for name in paths:
+        target = Path(name)
+        if target.is_dir():
+            out |= {str(target / rel) for rel in tree_files(target)}
+        else:
+            out.add(name)
+    return sorted(out)
+
+
 def main(argv: list[str]) -> int:
     """Checks the markdown named on the command line and reports the lines over the limit.
 
@@ -427,7 +514,7 @@ def main(argv: list[str]) -> int:
     if base is None and not paths:
         print(
             "usage: check_md_wrap.py [--fix] --diff BASE [PATH ...] "
-            "| check_md_wrap.py [--fix] FILE [...]",
+            "| check_md_wrap.py [--fix] DIR [...] | check_md_wrap.py [--fix] FILE [...]",
             file=sys.stderr,
         )
         print(
@@ -449,7 +536,7 @@ def main(argv: list[str]) -> int:
                 continue
             targets.append((path, text, set(lines)))
     else:
-        for path in sorted(paths):
+        for path in expand_targets(paths):
             try:
                 text = Path(path).read_text(encoding="utf-8")
             except OSError:

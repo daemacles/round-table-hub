@@ -265,6 +265,112 @@ def test_summary_names_file_count_and_zero_file_diff(
     assert capsys.readouterr().out == "markdown wrap: no files to check\n"
 
 
+def _repo_with_long_lines(repo: Path) -> None:
+    """Builds a repository whose markdown holds one over-long line each, for whole-tree runs.
+
+    `keep.md` is tracked, `ignored.md` is excluded by `.gitignore`, `managed.md` is listed in the
+    dexiotites manifest, and `.agents/tool.md` is agent tooling. Only `keep.md` is the project's to
+    rewrap, so only it may be named in a report.
+    """
+    repo.mkdir()
+    git(repo, "init", "-q", ".")
+    (repo / ".gitignore").write_text("ignored.md\n", encoding="utf-8")
+    (repo / ".dexiotites.json").write_text(
+        '{"files": {"managed.md": "abc"}}\n', encoding="utf-8"
+    )
+    (repo / ".agents").mkdir()
+    for name in ("keep.md", "ignored.md", "managed.md", ".agents/tool.md"):
+        (repo / name).write_text("seed\n" + _LONG + "\n", encoding="utf-8")
+    git(repo, "add", ".gitignore", ".dexiotites.json", "keep.md", "managed.md", ".agents/tool.md")
+    git(repo, "commit", "-qm", "base")
+
+
+def test_a_directory_checks_the_files_the_project_owns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`check_md_wrap.py .` must be the command a seat's own instructions can name.
+
+    dexiotites ships a gate line ordering a whole-tree run, so ours has to take a directory or
+    every seat is told to run a command that fails, and the checker the gate does run is the one
+    whose verdict does not move when `--fix` is passed (#1878, #1893).
+    """
+    repo = tmp_path / "repo"
+    _repo_with_long_lines(repo)
+    monkeypatch.chdir(repo)
+
+    assert md_wrap.main([".", "--max", "40"]) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("keep.md:2: 59 cols over 40:")
+    for skipped in ("ignored.md", "managed.md", "tool.md"):
+        assert skipped not in out
+
+
+def test_an_ignored_or_owned_file_is_skipped_rather_than_reported_as_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The count must name only what was read, so a skipped file cannot read as a pass (row 44).
+
+    The tree holds six markdown files; the run reads two, because one is ignored, one is
+    installer-owned, one is agent tooling and one is a `*.md`-free pair of dotfiles.
+    """
+    repo = tmp_path / "repo"
+    _repo_with_long_lines(repo)
+    (repo / "clean.md").write_text("seed\nfine\n", encoding="utf-8")
+    git(repo, "add", "clean.md")
+    git(repo, "commit", "-qm", "clean")
+    monkeypatch.chdir(repo)
+
+    assert md_wrap.main([".", "--max", "80"]) == 0
+    assert capsys.readouterr().out == "markdown wrap: no lines over 80 columns (2 files)\n"
+
+
+def test_a_directory_with_no_markdown_says_there_is_nothing_to_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An empty scope is not a clean result: `no files to check` names the difference."""
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.chdir(empty)
+
+    assert md_wrap.main(["."]) == 0
+    assert capsys.readouterr().out == "markdown wrap: no files to check\n"
+
+
+def test_directory_mode_outside_a_repository_skips_tooling_and_dot_folders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No git means no pathspec, so `TREE_SKIP` carries the scope `MARKDOWN_SCOPE` would enforce."""
+    tree = tmp_path / "tree"
+    (tree / "docs").mkdir(parents=True)
+    (tree / ".venv").mkdir()
+    (tree / "jim").mkdir()
+    (tree / "docs" / "long.md").write_text("seed\n" + _LONG + "\n", encoding="utf-8")
+    (tree / ".venv" / "dep.md").write_text("seed\n" + _LONG + "\n", encoding="utf-8")
+    (tree / "jim" / "notes.md").write_text("seed\n" + _LONG + "\n", encoding="utf-8")
+    monkeypatch.chdir(tree)
+
+    assert md_wrap.main([".", "--max", "40"]) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("docs/long.md:2:")
+    assert "dep.md" not in out and "notes.md" not in out
+
+
+def test_a_directory_and_a_file_inside_it_are_checked_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Overlapping arguments must not double a file's findings or its place in the count."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", ".")
+    (repo / "keep.md").write_text("seed\nfine\n", encoding="utf-8")
+    git(repo, "add", "keep.md")
+    git(repo, "commit", "-qm", "base")
+    monkeypatch.chdir(repo)
+
+    assert md_wrap.main([".", "keep.md"]) == 0
+    assert capsys.readouterr().out == "markdown wrap: no lines over 80 columns (1 file)\n"
+
+
 def test_fix_text_wraps_prose_lists_and_blockquotes_without_breaking_spans() -> None:
     assert md_wrap.wrap_line("- A bullet line that wraps only near forty cols", LIMIT) == [
         "- A bullet line that wraps only near",
