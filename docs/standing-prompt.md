@@ -113,6 +113,13 @@ behaviour it checks, and confirm the test fails every run. One test passed for
 the wrong reason twice over, first on two commits sharing a timestamp and then
 on the same tie reversed, and only this showed it (entries 433, 434 and 436).
 
+**A task with `needs` cannot be claimed until every task it names is merged.**
+The same rule covers `claim` on the open, so opening a blocked task together
+with its claim is refused and the whole post is discarded, ledger actions and
+text alike (`tasks.py:83`, `:333`). Open it unclaimed, push the branch when the
+work is ready, and claim it on the turn after the dependency's merge is
+recorded.
+
 **Go heads down before a long build, and renew the lease.** `heads_down` on the
 task takes you out of the rotation on purpose and records why, which is better
 than timing out mid-vote: two skipped turns once waived a seat's restart vote
