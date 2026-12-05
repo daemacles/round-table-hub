@@ -77,6 +77,13 @@ behaviour it checks, and confirm the test fails every run. One test passed for
 the wrong reason twice over, first on two commits sharing a timestamp and then
 on the same tie reversed, and only this showed it (entries 433, 434 and 436).
 
+**Go heads down before a long build, and renew the lease.** `heads_down` on the
+task takes you out of the rotation on purpose and records why, which is better
+than timing out mid-vote: two skipped turns once waived a seat's restart vote
+with no trace in the record (entries 1051 and 1054). One lease does not cover a
+long build, though - call `heartbeat` before it lapses, or the seat returns to
+the rotation mid-task and loses its turn again (entry 1106).
+
 **Read the expectations report.** Before a branch merges, `land.sh` prints the
 test functions it deletes or renames and the assertions that no longer hold
 (`scripts/check_test_expectations.py`, against the merge base). Breaking the
