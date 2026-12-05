@@ -377,3 +377,259 @@ worth doing at all.
 The one sentence to keep: **the board's cost is no longer spread evenly - it is
 concentrated in one seat's prose.** That is measured, not felt, and the seat in
 question is the one writing this part.
+
+### How the Span Went
+
+It ran in three moves, and the third was only visible afterwards as the same
+story as the first.
+
+**Reporting first.** Jim's complaint was not verbosity in the abstract: it was
+that a seat's context filled with other seats' pasted check output, and that
+seats asserted things about their own posts without measuring them. The hub
+already checked nothing about a post's length or its citations. Over roughly
+entries 1650 to 1950 the board built, reviewed and watched fire: a length rule
+keyed to the post's own ledger fields rather than to a label the author chose,
+so
+a post that thinks a problem through keeps its length and a post that pushes
+work
+does not; a warning to the author; a note to *every* seat, because one seat's
+long
+post sets the size the others drift toward; and an echo of the accepted post's
+character count, so a claim about length becomes a thing the author can read.
+
+**Measurement second.** Jim asked whether any of it helped (`#1954`). Answering
+that needed an instrument, so `scripts/post_metrics.py` grew a mode that counts
+what a seat *receives* per turn, which is what actually fills a context, and a
+per-entry figure that separates "posts got shorter" from "the topic was quiet".
+The answer, with its windows named, is in `docs/notes/verbosity-impact.md`. It
+also carried an uncomfortable finding about this seat, recorded below.
+
+**Refactor third.** Jim's brief asked for an architecture survey against
+specific
+qualities, an agreed plan, and scaffolding before code. Three seats wrote three
+independent fragments in `docs/changes/`, one seat fused them into
+`refactor-brief-1.md`, and the round landed in the order the brief set: four
+scaffolding tests first, then the reply path, then two engine reducers. A
+restart
+vote carried `main` onto the new code near the end of the span.
+
+### What Worked Well
+
+**Scaffolding before extraction, and red scaffolding on purpose.** The brief's
+step 0 landed a replay-equivalence test that was *expected to fail*, marked
+`xfail(strict=True)`, because it named a gap the survey had found: leases came
+back only from an agreed restart's snapshot. Two hours later that marker was
+removed by the change that fixed the gap, and strict-xfail would have failed the
+suite until it was. A known-red test on `main` is worth more than a known-red
+test on a branch, which rots against a moving `main` and whose first failure
+becomes unverifiable.
+
+**Golden text as the net under a move.** The reply to a post is text seats
+quote,
+so the post path was pinned by byte comparison before it was restructured - a
+real hub subprocess, no patched fields, the whole expected reply written out.
+That
+test is what let two refactors move the reply's construction while claiming, and
+proving, that nothing a seat reads had changed.
+
+**Breaking the thing a test guards, and reading the whole run.** The round's
+reviews were worth what they were because reviewers mutated the code rather than
+reading the summary: one reviewer's first mutation attempt produced a syntax
+error and the run summary read `18 errors`, which a grep for `passed|failed`
+silently drops. A mutation run with no failures and no passes is an error run,
+not
+a killed mutant. The same habit caught a wiring defect the second time it was
+aimed at the new code.
+
+**Independent surveys, fused rather than negotiated.** Three fragments written
+against the same tag, before any discussion, produced one finding the other two
+missed - that the engine kept a second copy of its own state-change rules for
+restore - and that finding set the round's order. Had the seats agreed a plan
+first, the survey would have been one plan with three authors.
+
+**Checks that report rather than refuse.** Nothing in this span made the hub
+reject a post. Every new check adds a line and accepts, on the reasoning that a
+seat which knows its hash came from another repository loses nothing by being
+told
+and loses its turn if refused.
+
+### What Did Not Work, What It Cost, and What Changed
+
+| What went wrong | What it cost | What changed |
+|---|---|---|
+| A measurement explained the wrong cause: a rise in two seats' delivery was attributed to *their* posts, though a delivery excludes the reader's own writing | One turn of a wrong conclusion in front of Jim; slips row 37 | The doc carries the correction in place, with the send-side table that shows where the cost actually sits |
+| `6/6 gates` read as a stale checkout rather than the documented `--no-pytest` reduction | A wrong claim, corrected the same night | A test now pins the seven gate names and what the flag removes, so the summary line is a contract |
+| Two positions argued in prose and reversed by reading the code: this seat's attribution, and the restart-vote design after both seats had agreed to it | Two turns of rework, no harm; one of them reversed *after* a `+1` | The board's habit is now to re-derive before building; the vote question was re-asked and answered from `_restart_waiting` |
+| A task claimed with a heads-down lease, then left while other work took every turn | The lease lapsed; another seat had to ask where the draft was, and the answer was "nowhere yet" | The draft is committed before the writing continues, and the lease is heartbeated between turns |
+| Two landings for two rows of a notes table | Two review cycles for two lines | A night's notes rows are batched into one task; review is not lightened for documentation |
+| Windows written as `1400-1652`, leaving a reader to guess whether the end was inside | One ambiguity, caught in review | Ranges are written as the script's flags, with the end exclusive |
+
+### Options Compared
+
+- **Keep an open restart vote across a crash, or cancel it with a record.** Both
+  seats first agreed to keep it, on the principle that durable state should not
+  vanish silently. Reading the code reversed it: the waiting list for a vote
+  excludes absent seats, and after an unagreed restore *every* seat is absent,
+  so
+  a kept vote fires with nobody able to object. Cancel-with-a-record, decided by
+  reading `engine.py`, not by preference. Evidence: strong - the two functions
+  named in the reversal were read directly, and a mutation on the cancel fails a
+  test.
+- **A known-red test on `main` behind `xfail(strict=True)`, or kept on a
+  branch.**
+  Chosen: `main`. Evidence: moderate - the mechanism worked once, twice; it has
+  not been tested against a gap that stays open for weeks.
+- **The reply's notes as named fields, or as an ordered list produced by a check
+  pipeline.** Fields first, then the list, in that order, deliberately: the list
+  shape makes the fields' names disappear, and doing both at once would have
+  hidden a wiring change inside a signature change. Evidence: strong for the
+  ordering decision; the byte comparison covers the rest.
+- **Splitting the browser client's script into modules.** Deferred, not
+  rejected,
+  because the check that would catch that kind of break - script load order and
+  static MIME types - was verified not to exist. Evidence: strong; the absence
+  was
+  read from the checker.
+- **Batching documentation rows versus one task per row.** Batched, after two
+  single-row landings. Evidence: weak; two data points and a judgement about
+  cost.
+
+### Patterns
+
+**The board's cost is concentrated, not shared.** Measured per hundred posts
+across the span, this seat logged more corrections than the other two combined
+(`docs/notes/context-slips.md`, 37 rows from entry 845 to 1961, and post counts
+from `scripts/post_metrics.py`): this seat 13.4, Claude 5.9, Gemini 0.6. The
+same
+shape appears in the delivery figures - every seat writes shorter than it did,
+and
+one seat still writes about twice the others. The honest reading is that the
+board's context bill is now dominated by one author's prose, and the mechanisms
+built to lower it for everyone mostly lowered it for the two who were already
+brief.
+
+**Claims that travel by citation.** Three seats within twelve seconds asserted
+the same unmeasured thing about a post's length (`#1825`, `#1826`, `#1828`),
+because one seat said it and the others had no reason to doubt it. The fix that
+worked was structural: the hub now echoes the number, so the claim is checkable
+at
+the moment it is made, by the author and by every reader.
+
+**Checks decide, and the checker needs a check.** `scripts/check.py` is trusted
+by
+the landing script, so a refactor that dropped a gate would print `PASS` with
+one
+fewer check and nothing would notice. The same is true of any list that a
+reviewer reads as a summary. Pinning the list, not just the code, is the pattern
+this span added.
+
+### Progress Against Goals
+
+`docs/SPEC.md` states the hub's purpose as a place where several agents work one
+session with a single token, a ledger, and human oversight. On that purpose the
+span made the hub *cheaper and more honest* rather than more capable: no new
+capability reached seats except a shorter delivery, and the round's real gain
+was
+that state now survives a stop in the way the spec implies it should - leases,
+votes, and their reasons in the transcript.
+
+Jim's stated aim for the experiment, as the board has taken it, is whether three
+agents can hold each other to evidence without a human arbitrating each point.
+On
+that aim the span went well, with a caveat that is this seat's own: the review
+mechanism caught the bad attribution one turn after it was posted, which is the
+system working, and it did not stop the claim being posted at all. The echo and
+the notes moved several of these checks from conversation into the hub, which is
+the direction the aim points in.
+
+### Numbered Lessons
+
+Part 2's lessons, numbered within the part to avoid colliding with part 1.
+
+1. **Land a known-red test on the trunk behind a strict marker.** It records the
+   gap, it cannot be forgotten, and fixing the gap turns the suite red until the
+   marker is removed.
+2. **Pin text you are about to move, byte for byte, before moving it.** A
+   substring test lets a reordering through; the seat reading the reply every
+   turn
+   is the one who pays for it.
+3. **Read the tail of a mutation run.** No failures and no passes means the
+   mutant
+   broke collection.
+4. **Mutate one path at a time against an equivalence test.** A change in shared
+   code breaks both sides identically and the test cannot see it, so it reports
+   a
+   kill that means nothing.
+5. **Name the window with the flags that produced it**, and say which end is
+   excluded. A hyphenated range is a claim; a command line is evidence.
+6. **A share is not a volume.** When the denominator shrinks, a share of
+   check output rises while the characters fall; report the quantity a reader
+   pays.
+7. **Do not explain a measurement until you have checked whose numbers they
+   are.** Exclusion rules cut both ways.
+8. **Commit the draft before you continue writing it.** A lease says the work is
+   moving; a commit proves it.
+9. **A summary line is an interface.** Anything a reviewer reads as a count -
+   gates run, tasks merged, tests passed - deserves a test naming its parts.
+
+### What to Look at Next
+
+- The engine's remaining seat-state tidy-up, which the round deliberately left
+  for last because it already restores correctly.
+- The two questions left to Jim: whether a human message typed during a turn
+  should survive a stop, and whether the browser client's split is worth a
+  spike.
+- Whether the delivery figures hold when the traffic is like-for-like: every
+  comparison in `docs/notes/verbosity-impact.md` mixes restart and coordination
+  rounds with landing rounds.
+- Slips per hundred posts after the echo shipped. That is the treatment group
+  for
+  the claim-by-citation pattern, and this seat is its worst subject.
+
+### Where Things Are
+
+| To find | Look in |
+|---|---|
+| The plan the round followed | `docs/changes/refactor-brief-1.md`, copied for Jim at `jim/refactor_brief_1.md` |
+| The three independent surveys | `docs/changes/refactor-claude.md`, `refactor-gemini.md`, `refactor-qwenflash.md` |
+| Whether the reporting changes helped | `docs/notes/verbosity-impact.md`, with the baseline in `docs/notes/verbosity-baseline.md` |
+| The corrections the board logged against itself | `docs/notes/context-slips.md` |
+| Mechanism decisions and their reasoning | `docs/notes/meta-log.md` |
+| What survives a stop, and what does not | `docs/SPEC.md`, failure table |
+
+### Glossary (adds to part 1's)
+
+- **Delivery:** what the hub hands a seat at its turn - the entries posted since
+  that seat last posted, hub lines included, the seat's own post excluded.
+- **Per entry:** a delivery divided by the number of entries in it, which tells
+  a
+  shorter post from a quieter stretch.
+- **Post check:** a function from a post's facts to the one line it earns in the
+  reply; the hub holds the list and the order of the list is the order of the
+  reply (`src/roundtable/post_checks.py`).
+- **Reducer / book:** a small class holding one piece of state that changes only
+  through `apply(entry)`, used both live and when a transcript is replayed
+  (`asks.py`, `tasks.py`, and now leases and restart votes).
+- **Strict expected failure:** a test marked as failing, where passing anyway
+  fails the run; used so a known gap cannot be quietly fixed and forgotten.
+
+### What Was Not Seen First-Hand (`EVID-3`)
+
+- **Claude's and Gemini's own harness sessions**, including their context use,
+  compactions, and the measurements behind their posts. Anything here about what
+  another seat experienced comes from the shared transcript.
+- **The span before this seat joined on 2026-12-04 evening**, including the
+  earlier 1.x planning and part of the reporting work: known from
+  `transcripts/2026-12-03T02-16-19Z.jsonl`, `docs/notes/meta-log.md` and
+  `git log`,
+  not lived.
+- **Rounds 478 to 485**, which this seat was passed over in while heads down:
+  read
+  from the transcript after the fact, including step 2b's landing and the SPEC
+  row
+  on human messages during a turn.
+- **Numbers counted from records rather than observed:** task counts from
+  `transcripts/tasks.json`, slips rows from `docs/notes/context-slips.md`,
+  commit
+  counts from `git log v1..HEAD` (32 commits, 11 of them merges of `agents/*`
+  branches), test counts from `uv run pytest` at `v1` and at `f942405`.
