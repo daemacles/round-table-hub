@@ -6,10 +6,13 @@
 
 import { createAlertsController } from "./alerts.js";
 import { createAsksDrawer } from "./asks.js";
-import { el, storageGet, storageSet } from "./dom.js";
+import { el } from "./dom.js";
+import { createLimitsPanel } from "./limits.js";
 import { createOutboxController, parseHumanLineResponse } from "./outbox.js";
 import { createMessageRenderer, makeSeqMetaSpan } from "./render.js";
-import { createTasksDrawer, formatLeaseRemaining } from "./tasks.js";
+import { createRosterPanel } from "./roster.js";
+import { createSidebarController } from "./sidebar.js";
+import { createTasksDrawer } from "./tasks.js";
 import { formatTime } from "./time.js";
 import { createTranscriptView } from "./transcript.js";
 
@@ -32,9 +35,6 @@ import { createTranscriptView } from "./transcript.js";
   };
 
   const uiBase = window.location.pathname.endsWith("/ui") ? "/ui/" : "./";
-  const SIDEBAR_COLLAPSED_KEY = "rt:sidebar-collapsed";
-  const SIDEBAR_OPEN_KEY = "rt:sidebar-open";
-  const SIDEBAR_SECTIONS = ["tasks", "asks", "roster", "controls", "alerts", "limits"];
 
   const state = {
     lastSeq: 0,
@@ -48,9 +48,6 @@ import { createTranscriptView } from "./transcript.js";
     historyDraft: "",
     slashMatches: [],
     slashIndex: 0,
-    limitsRendered: false,
-    sidebarOpen: true,
-    collapsedSidebarSections: new Set(),
     sessionKey: null,
   };
 
@@ -146,15 +143,38 @@ import { createTranscriptView } from "./transcript.js";
 
   const alerts = createAlertsController({ els });
 
+  const sidebar = createSidebarController({
+    els,
+    onSectionExpanded: (name) => {
+      if (name === "tasks") {
+        tasksDrawer.refreshIfShowingFinished();
+      } else if (name === "asks") {
+        asksDrawer.refreshIfShowingClosed();
+      }
+    },
+  });
+
   const tasksDrawer = createTasksDrawer({
     els,
-    isExpanded: () => isSidebarSectionExpanded("tasks"),
+    isExpanded: () => sidebar.isSectionExpanded("tasks"),
   });
 
   const asksDrawer = createAsksDrawer({
     els,
-    isExpanded: () => isSidebarSectionExpanded("asks"),
+    isExpanded: () => sidebar.isSectionExpanded("asks"),
     isEnded: () => Boolean(state.status && state.status.state === "ended"),
+    sendLine,
+  });
+
+  const rosterPanel = createRosterPanel({
+    els,
+    findActiveLease: tasksDrawer.findActiveLease,
+  });
+
+  const limitsPanel = createLimitsPanel({
+    els,
+    getStatus: () => state.status,
+    getMeta: () => state.meta,
     sendLine,
   });
 
@@ -320,383 +340,10 @@ import { createTranscriptView } from "./transcript.js";
     els.btnRestart.disabled = !state.connected;
 
     tasksDrawer.syncFromStatus(s);
-    renderRoster(s);
+    rosterPanel.render(s);
     asksDrawer.syncFromStatus(s);
     alerts.syncFromStatus(s, stateName);
-    syncLimits(s.limits || {});
-  }
-
-  function loadSidebarPrefs() {
-    const rawOpen = storageGet(SIDEBAR_OPEN_KEY);
-    state.sidebarOpen = rawOpen !== "false";
-    state.collapsedSidebarSections.clear();
-    const rawCollapsed = storageGet(SIDEBAR_COLLAPSED_KEY);
-    if (!rawCollapsed) return;
-    try {
-      const parsed = JSON.parse(rawCollapsed);
-      if (Array.isArray(parsed)) {
-        for (const name of parsed) {
-          if (SIDEBAR_SECTIONS.includes(name)) {
-            state.collapsedSidebarSections.add(name);
-          }
-        }
-      }
-    } catch (err) {
-      console.warn("Ignoring unreadable sidebar sections cache", err);
-    }
-  }
-
-  function saveSidebarPrefs() {
-    storageSet(SIDEBAR_OPEN_KEY, state.sidebarOpen ? "true" : "false");
-    storageSet(
-      SIDEBAR_COLLAPSED_KEY,
-      JSON.stringify(Array.from(state.collapsedSidebarSections))
-    );
-  }
-
-  function isSidebarSectionExpanded(name) {
-    return state.sidebarOpen && !state.collapsedSidebarSections.has(name);
-  }
-
-  function applySidebarState() {
-    if (els.settingsPanel) {
-      els.settingsPanel.classList.toggle("hidden", !state.sidebarOpen);
-    }
-    if (els.toggleSettingsBtn) {
-      els.toggleSettingsBtn.setAttribute("aria-expanded", String(state.sidebarOpen));
-    }
-    for (const name of SIDEBAR_SECTIONS) {
-      const collapsed = state.collapsedSidebarSections.has(name);
-      const body = els.settingsPanel?.querySelector(`[data-sidebar-body="${name}"]`);
-      const btn = els.settingsPanel?.querySelector(`[data-sidebar-toggle="${name}"]`);
-      const chevron = els.settingsPanel?.querySelector(`[data-sidebar-chevron="${name}"]`);
-      if (body) body.classList.toggle("hidden", collapsed);
-      if (btn) btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
-      if (chevron) chevron.textContent = collapsed ? "▸" : "▾";
-    }
-    if (els.toggleTasksBtn) {
-      els.toggleTasksBtn.setAttribute("aria-expanded", String(isSidebarSectionExpanded("tasks")));
-    }
-    if (els.toggleAsksBtn) {
-      els.toggleAsksBtn.setAttribute("aria-expanded", String(isSidebarSectionExpanded("asks")));
-    }
-  }
-
-  function setSidebarOpen(open) {
-    state.sidebarOpen = Boolean(open);
-    saveSidebarPrefs();
-    applySidebarState();
-    if (isSidebarSectionExpanded("tasks")) {
-      tasksDrawer.refreshIfShowingFinished();
-    }
-    if (isSidebarSectionExpanded("asks")) {
-      asksDrawer.refreshIfShowingClosed();
-    }
-  }
-
-  function setSidebarSectionCollapsed(name, collapsed) {
-    if (!SIDEBAR_SECTIONS.includes(name)) return;
-    if (collapsed) {
-      state.collapsedSidebarSections.add(name);
-    } else {
-      state.collapsedSidebarSections.delete(name);
-    }
-    saveSidebarPrefs();
-    applySidebarState();
-    if (!collapsed && state.sidebarOpen) {
-      if (name === "tasks") {
-        tasksDrawer.refreshIfShowingFinished();
-      } else if (name === "asks") {
-        asksDrawer.refreshIfShowingClosed();
-      }
-    }
-  }
-
-  function toggleSidebarSectionFromHeader(name) {
-    if (!state.sidebarOpen || state.collapsedSidebarSections.has(name)) {
-      state.sidebarOpen = true;
-      state.collapsedSidebarSections.delete(name);
-      saveSidebarPrefs();
-      applySidebarState();
-      if (name === "tasks") {
-        tasksDrawer.refreshIfShowingFinished();
-      } else if (name === "asks") {
-        asksDrawer.refreshIfShowingClosed();
-      }
-      const sectionEl = document.getElementById(`sidebar-section-${name}`);
-      if (sectionEl && typeof sectionEl.scrollIntoView === "function") {
-        sectionEl.scrollIntoView({ block: "nearest" });
-      }
-    } else {
-      setSidebarSectionCollapsed(name, true);
-    }
-  }
-
-  // A seat's badge is the first state the hub knows the seat is in, in the order a reader
-  // would trust it. Only `quiet` is inferred, from how long the seat has been silent while
-  // the rotation still expects it; every other label is a fact the hub holds. The page used
-  // to infer `stale` from the call time alone, so a heads-down or skipped seat read as dead
-  // (docs/notes/meta-log.md row 30).
-  function seatBadge(seat, s, nowMs, quietAfterMs) {
-    const lastSeen = typeof seat.last_seen === "string" ? formatTime(seat.last_seen) : "never";
-    const lastSeenMs = typeof seat.last_seen === "string" ? Date.parse(seat.last_seen) : NaN;
-    const headsDownMs =
-      typeof seat.heads_down_until === "string" ? Date.parse(seat.heads_down_until) : NaN;
-    if (seat.claimed !== true) {
-      return {
-        label: "vacant",
-        cls: "bg-slate-800/90 border-slate-600 text-slate-400",
-        title: "Seat is vacant — waiting for agent to join",
-        dim: true,
-      };
-    }
-    if (seat.name === s.holder) {
-      return {
-        label: "your turn",
-        cls: "bg-indigo-950/70 border-indigo-700/70 text-indigo-200",
-        title: `Holds the token${s.deadline ? `, turn ends ${formatTime(s.deadline)}` : ""}`,
-        dim: false,
-      };
-    }
-    if (seat.leaving) {
-      return {
-        label: "leaving",
-        cls: "bg-amber-950/80 border-amber-700/70 text-amber-300",
-        title: `Asked to leave; the seat is removed at the next boundary. Last call ${lastSeen}`,
-        dim: true,
-      };
-    }
-    if (Number.isFinite(headsDownMs) && headsDownMs > nowMs) {
-      return {
-        label: "heads down",
-        cls: "bg-cyan-950/70 border-cyan-700/70 text-cyan-200",
-        title: `Working elsewhere; back in rotation after ${formatTime(seat.heads_down_until)}`,
-        dim: true,
-      };
-    }
-    if (seat.timed_out) {
-      return {
-        label: "skipped",
-        cls: "bg-amber-950/80 border-amber-700/70 text-amber-300",
-        title: "Missed too many turns in a row; passed over until it asks for a turn",
-        dim: true,
-      };
-    }
-    if (Number.isFinite(lastSeenMs) && nowMs - lastSeenMs > quietAfterMs) {
-      return {
-        label: "quiet",
-        cls: "bg-amber-950/80 border-amber-700/70 text-amber-300",
-        title: `No call since ${lastSeen}, over 2x wait_hold_s ago; the rotation still expects it`,
-        dim: true,
-      };
-    }
-    return {
-      label: "waiting",
-      cls: "bg-emerald-950/70 border-emerald-800/80 text-emerald-300",
-      title: `Last call ${lastSeen}`,
-      dim: false,
-    };
-  }
-
-  function renderRoster(s) {
-    const roster = s.roster || [];
-    const waitHoldS = Number(s.limits && s.limits.wait_hold_s) || 150;
-    const quietAfterMs = waitHoldS * 2 * 1000;
-    const nowMs = Date.now();
-    els.rosterCount.textContent = String(roster.length);
-    els.rosterList.replaceChildren();
-    if (!roster.length) {
-      els.rosterList.appendChild(el("li", "text-slate-500 italic", "No agents have joined."));
-      return;
-    }
-    roster.forEach((seat, idx) => {
-      const isHolder = seat.name === s.holder;
-      const hasClaimInfo = typeof seat.claimed === "boolean";
-      const badge = hasClaimInfo ? seatBadge(seat, s, nowMs, quietAfterMs) : null;
-      let cardStyle = "border-slate-800 bg-slate-950/60";
-      if (isHolder) {
-        cardStyle = "border-indigo-500/70 bg-indigo-950/30";
-      } else if (badge && badge.label === "vacant") {
-        cardStyle = "border-dashed border-slate-700 bg-slate-950/35 opacity-75";
-      } else if (badge && badge.dim) {
-        cardStyle = "border-slate-800 bg-slate-950/40 opacity-65";
-      }
-      const item = el("li", `rounded-md border px-2.5 py-2 ${cardStyle}`);
-      const top = el("div", "flex flex-wrap items-center gap-1.5");
-      top.appendChild(el("span", "font-mono text-slate-500", `${idx + 1}.`));
-      top.appendChild(el("span", "font-semibold text-slate-100", seat.name));
-
-      if (badge) {
-        const chip = el(
-          "span",
-          `${isHolder ? "" : "ml-auto "}px-1.5 py-0.5 rounded border text-[10px] font-medium ${badge.cls}`,
-          badge.label
-        );
-        chip.dataset.seatState = badge.label;
-        chip.title = badge.title;
-        if (isHolder) {
-          top.appendChild(
-            el("span", "ml-auto px-1.5 py-0.5 rounded bg-indigo-600/30 border border-indigo-500/40 text-indigo-200 text-[10px] font-medium", "holds token")
-          );
-          top.appendChild(chip);
-        } else {
-          top.appendChild(chip);
-        }
-      } else if (isHolder) {
-        top.appendChild(
-          el("span", "ml-auto px-1.5 py-0.5 rounded bg-indigo-600/30 border border-indigo-500/40 text-indigo-200 text-[10px] font-medium", "holds token")
-        );
-      }
-
-      const activeLease = tasksDrawer.findActiveLease(seat.name);
-      if (activeLease) {
-        const rem = formatLeaseRemaining(activeLease.heads_down_until);
-        if (rem) {
-          top.appendChild(
-            el(
-              "span",
-              "px-1.5 py-0.5 rounded bg-cyan-950/80 border border-cyan-700/70 text-cyan-200 text-[10px] font-mono",
-              `heads-down ${activeLease.id} · ${rem}`
-            )
-          );
-        }
-      }
-      // A seat outside the rotation for a reason the badge already names needs no second chip;
-      // the one left is a seat that has joined but waits for the next round to take turns.
-      if (badge && badge.label === "waiting" && !seat.in_rotation) {
-        top.appendChild(
-          el("span", "px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 text-[10px]", "joins next round")
-        );
-      }
-      item.appendChild(top);
-      if (seat.description) {
-        item.appendChild(el("p", "mt-1 text-slate-400 break-words", seat.description));
-      }
-      els.rosterList.appendChild(item);
-    });
-  }
-
-  function limitMetadata(name, fallbackVal) {
-    const raw = state.meta && state.meta.limits ? state.meta.limits[name] : null;
-    const defVal = raw && raw.default !== undefined ? raw.default : fallbackVal;
-    const inferredType = typeof defVal === "boolean" ? "bool" : "int";
-    return {
-      value: raw && raw.value !== undefined ? raw.value : fallbackVal,
-      default: defVal,
-      help: raw && raw.help ? raw.help : "",
-      runtime: raw && raw.runtime !== undefined ? Boolean(raw.runtime) : name !== "max_seats",
-      type: raw && raw.type ? raw.type : inferredType,
-      minimum: raw && raw.minimum !== undefined ? raw.minimum : 0,
-    };
-  }
-
-  function renderLimits() {
-    const statusLimits = (state.status && state.status.limits) || {};
-    const metaLimits = (state.meta && state.meta.limits) || {};
-    const names = Object.keys(metaLimits).length ? Object.keys(metaLimits) : Object.keys(statusLimits);
-    els.limitsList.replaceChildren();
-    if (!names.length) {
-      els.limitsList.appendChild(el("p", "text-slate-500 italic", "No limit metadata available."));
-      return;
-    }
-    state.limitsRendered = true;
-
-    for (const name of names) {
-      const info = limitMetadata(name, statusLimits[name]);
-      const currentVal = statusLimits[name] !== undefined ? statusLimits[name] : info.value;
-      const isEnded = state.status && state.status.state === "ended";
-      const editable = info.runtime && !isEnded;
-
-      const card = el("div", "rounded-md border border-slate-800 bg-slate-950/60 p-2.5 space-y-1.5");
-      card.dataset.limitCard = name;
-
-      const header = el("div", "flex items-center justify-between gap-2");
-      header.appendChild(el("span", "font-mono font-medium text-slate-200", name));
-      if (!info.runtime) {
-        header.appendChild(
-          el("span", "px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] text-slate-400", "fixed at start")
-        );
-      } else {
-        header.appendChild(el("span", "text-[10px] text-slate-500", `default: ${info.default}`));
-      }
-      card.appendChild(header);
-
-      if (info.help) {
-        card.appendChild(el("p", "text-[11px] text-slate-400 leading-snug", info.help));
-      }
-
-      if (info.type === "bool") {
-        const label = el("label", "inline-flex items-center gap-2 pt-0.5 cursor-pointer");
-        const checkbox = document.createElement("input");
-        checkbox.type = "checkbox";
-        checkbox.checked = Boolean(currentVal);
-        checkbox.disabled = !editable;
-        checkbox.dataset.limitInput = name;
-        checkbox.className = "h-4 w-4 rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500 disabled:opacity-50";
-        const statusSpan = el("span", "text-xs text-slate-300", checkbox.checked ? "on" : "off");
-        statusSpan.dataset.limitBoolLabel = name;
-        checkbox.addEventListener("change", async () => {
-          const next = checkbox.checked ? "on" : "off";
-          statusSpan.textContent = next;
-          await sendLine(`/set ${name} ${next}`);
-        });
-        label.appendChild(checkbox);
-        label.appendChild(statusSpan);
-        card.appendChild(label);
-      } else {
-        const form = el("form", "flex items-center gap-1.5 pt-0.5");
-        const input = document.createElement("input");
-        input.type = "number";
-        input.value = currentVal !== undefined ? String(currentVal) : "";
-        input.min = String(info.minimum);
-        input.step = "1";
-        input.disabled = !editable;
-        input.dataset.limitInput = name;
-        input.className = "w-24 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs font-mono text-slate-100 focus:border-indigo-500 focus:outline-none disabled:opacity-50";
-        const btn = el(
-          "button",
-          "rounded border border-slate-700 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 px-2 py-1 text-xs text-slate-200 cursor-pointer",
-          "Apply"
-        );
-        btn.type = "submit";
-        btn.disabled = !editable;
-        btn.dataset.limitApply = name;
-        form.addEventListener("submit", async (e) => {
-          e.preventDefault();
-          await sendLine(`/set ${name} ${input.value}`);
-        });
-        form.appendChild(input);
-        form.appendChild(btn);
-        card.appendChild(form);
-      }
-
-      els.limitsList.appendChild(card);
-    }
-  }
-
-  function syncLimits(statusLimits) {
-    if (!state.limitsRendered) {
-      renderLimits();
-      return;
-    }
-    const isEnded = state.status && state.status.state === "ended";
-    for (const [name, value] of Object.entries(statusLimits)) {
-      const input = els.limitsList.querySelector(`[data-limit-input="${CSS.escape(name)}"]`);
-      if (!input) continue;
-      const info = limitMetadata(name, value);
-      const editable = info.runtime && !isEnded;
-      input.disabled = !editable;
-      const applyBtn = els.limitsList.querySelector(`[data-limit-apply="${CSS.escape(name)}"]`);
-      if (applyBtn) applyBtn.disabled = !editable;
-
-      if (input.type === "checkbox") {
-        input.checked = Boolean(value);
-        const boolLabel = els.limitsList.querySelector(`[data-limit-bool-label="${CSS.escape(name)}"]`);
-        if (boolLabel) boolLabel.textContent = input.checked ? "on" : "off";
-      } else if (document.activeElement !== input) {
-        input.value = String(value);
-      }
-    }
+    limitsPanel.sync(s.limits || {});
   }
 
   async function refreshStatus() {
@@ -898,8 +545,7 @@ import { createTranscriptView } from "./transcript.js";
       const resp = await fetch(`${uiBase}api/meta`);
       if (!resp.ok) return;
       state.meta = await resp.json();
-      state.limitsRendered = false;
-      renderLimits();
+      limitsPanel.resetAndRender();
     } catch (_err) {
       // Fallback uses status.limits once fetched.
     }
@@ -967,10 +613,10 @@ import { createTranscriptView } from "./transcript.js";
         } else if (transcript.isAutoScroll() && batch.length > 0) {
           transcript.saveReadingPositionNow();
         }
-        if (sawAskEvent && isSidebarSectionExpanded("asks")) {
+        if (sawAskEvent && sidebar.isSectionExpanded("asks")) {
           await asksDrawer.refreshIfShowingClosed();
         }
-        if (sawTaskEvent && isSidebarSectionExpanded("tasks")) {
+        if (sawTaskEvent && sidebar.isSectionExpanded("tasks")) {
           await tasksDrawer.refreshIfShowingFinished();
         }
         document.documentElement.dataset.rtReady = "true";
@@ -984,30 +630,9 @@ import { createTranscriptView } from "./transcript.js";
 
   function bindEvents() {
     transcript.bindEvents();
-
-    els.toggleSettingsBtn.addEventListener("click", () => {
-      setSidebarOpen(!state.sidebarOpen);
-    });
-
-    for (const btn of els.settingsPanel.querySelectorAll("[data-sidebar-toggle]")) {
-      btn.addEventListener("click", () => {
-        const name = btn.dataset.sidebarToggle;
-        setSidebarSectionCollapsed(name, !state.collapsedSidebarSections.has(name));
-      });
-    }
-
-    els.toggleTasksBtn.addEventListener("click", () => {
-      toggleSidebarSectionFromHeader("tasks");
-    });
-
+    sidebar.bindEvents();
     tasksDrawer.bindEvents();
-
-    els.toggleAsksBtn.addEventListener("click", () => {
-      toggleSidebarSectionFromHeader("asks");
-    });
-
     asksDrawer.bindEvents();
-
     alerts.bindEvents();
 
     els.lineInput.addEventListener("input", () => {
@@ -1142,15 +767,15 @@ import { createTranscriptView } from "./transcript.js";
   async function init() {
     document.documentElement.dataset.rtMermaidPending = "0";
     document.documentElement.dataset.rtCatchupDone = "false";
-    loadSidebarPrefs();
+    sidebar.loadPrefs();
     alerts.loadPrefs();
     bindEvents();
-    applySidebarState();
+    sidebar.applyState();
     alerts.applyPrefs();
     autoResizeComposer();
     setInterval(() => {
       if (state.status) {
-        renderRoster(state.status);
+        rosterPanel.render(state.status);
         tasksDrawer.render();
       }
     }, 30000);
