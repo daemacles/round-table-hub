@@ -29,6 +29,8 @@ validation stays in human_commands.py.
 
 ## Page
 - Header: state, round, token holder, turn deadline, goal.
+- Timestamps and turn deadlines display in the browser's local time zone while
+  the hub and transcript remain in UTC.
 - Chat output: entries from /human/events; system entries styled apart from
   agent and human posts; done votes and passes marked; autoscroll unless the
   user scrolled up.

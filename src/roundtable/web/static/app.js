@@ -1,6 +1,66 @@
 (() => {
   "use strict";
 
+  // Format a Date as 24-hour local HH:MM:SS plus short timezone name (auto-detected from the
+  // browser, keeping the backend in UTC; transcript entry 849).
+  function formatLocalClock(date) {
+    try {
+      const fmt = new Intl.DateTimeFormat(undefined, {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hourCycle: "h23",
+        timeZoneName: "short",
+      });
+      const parts = {};
+      for (const part of fmt.formatToParts(date)) {
+        parts[part.type] = part.value;
+      }
+      if (parts.hour && parts.minute && parts.second) {
+        return parts.timeZoneName
+          ? `${parts.hour}:${parts.minute}:${parts.second} ${parts.timeZoneName}`
+          : `${parts.hour}:${parts.minute}:${parts.second}`;
+      }
+    } catch (_err) {
+      // Fall back to Date#toTimeString when Intl.DateTimeFormat is unavailable.
+    }
+    return date.toTimeString().replace(/\s*\(.*\)$/, "");
+  }
+
+  // Convert a UTC ISO-8601 timestamp or server deadline string ("HH:MM:SSZ (in N s)") to local
+  // time. Exported only under CommonJS so Node unit tests can exercise it without a DOM.
+  function formatTime(isoTs, nowMs = Date.now()) {
+    if (!isoTs) return "";
+    if (typeof isoTs === "string") {
+      const deadlineMatch = /^(\d{2}):(\d{2}):(\d{2})Z(\s*\(.*\))?$/.exec(isoTs.trim());
+      if (deadlineMatch) {
+        const ref = new Date(nowMs);
+        let utcMs = Date.UTC(
+          ref.getUTCFullYear(),
+          ref.getUTCMonth(),
+          ref.getUTCDate(),
+          Number(deadlineMatch[1]),
+          Number(deadlineMatch[2]),
+          Number(deadlineMatch[3])
+        );
+        // Handle UTC midnight rollover between the deadline clock and nowMs.
+        if (utcMs < nowMs - 43200000) utcMs += 86400000;
+        else if (utcMs > nowMs + 43200000) utcMs -= 86400000;
+        return `${formatLocalClock(new Date(utcMs))}${deadlineMatch[4] || ""}`;
+      }
+    }
+    const ms = Date.parse(isoTs);
+    if (Number.isFinite(ms)) {
+      return formatLocalClock(new Date(ms));
+    }
+    return String(isoTs);
+  }
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = { formatTime };
+    return;
+  }
+
   const SPEAKER_STYLES = [
     { badge: "bg-cyan-950 text-cyan-300 border-cyan-800", border: "border-l-cyan-500" },
     { badge: "bg-fuchsia-950 text-fuchsia-300 border-fuchsia-800", border: "border-l-fuchsia-500" },
@@ -135,12 +195,6 @@
       state.speakerColors.set(speaker, SPEAKER_STYLES[idx]);
     }
     return state.speakerColors.get(speaker);
-  }
-
-  function formatTime(isoTs) {
-    if (!isoTs) return "";
-    const match = /T(\d{2}:\d{2}:\d{2})/.exec(isoTs);
-    return match ? `${match[1]}Z` : isoTs;
   }
 
   function setConnected(ok) {
@@ -1003,6 +1057,11 @@
 
     const shouldScroll = state.initialCatchupDone && (state.autoScroll || isNearBottom());
     const timeText = formatTime(entry.ts);
+    const makeTimeSpan = (cls) => {
+      const span = el("span", cls, timeText);
+      if (entry.ts) span.title = entry.ts;
+      return span;
+    };
     const isHumanMessage = entry.kind !== "system" && entry.kind !== "pass" && entry.speaker === humanName();
     let entryNode = null;
 
@@ -1013,7 +1072,7 @@
       );
       row.appendChild(el("span", "font-mono text-slate-500 shrink-0", `#${entry.seq} r${entry.round}`));
       row.appendChild(el("span", "italic break-words min-w-0 flex-1", entry.text));
-      if (timeText) row.appendChild(el("span", "font-mono text-[11px] text-slate-600 shrink-0", timeText));
+      if (timeText) row.appendChild(makeTimeSpan("font-mono text-[11px] text-slate-600 shrink-0"));
       entryNode = row;
     } else if (entry.kind === "pass") {
       const isHuman = entry.speaker === humanName();
@@ -1037,7 +1096,7 @@
         renderMentionsInDom(passText, entry.mentions);
         row.appendChild(passText);
       }
-      if (timeText) row.appendChild(el("span", "ml-auto font-mono text-[11px] text-slate-600", timeText));
+      if (timeText) row.appendChild(makeTimeSpan("ml-auto font-mono text-[11px] text-slate-600"));
       const askMeta = buildAskMetaStrip(entry);
       if (askMeta) {
         askMeta.classList.add("w-full", "mt-0.5");
@@ -1061,7 +1120,7 @@
           el("span", "px-1.5 py-0.5 rounded bg-emerald-950/80 border border-emerald-800 text-emerald-300 font-medium", "votes done")
         );
       }
-      if (timeText) head.appendChild(el("span", "ml-auto font-mono text-[11px] text-slate-500", timeText));
+      if (timeText) head.appendChild(makeTimeSpan("ml-auto font-mono text-[11px] text-slate-500"));
       const body = renderMessageBody(entry.text, isHuman, shouldScroll, entry.mentions);
       card.appendChild(head);
       card.appendChild(body);
@@ -1190,7 +1249,7 @@
     els.roundBadge.textContent = `round ${s.round ?? 0}`;
 
     if (s.holder) {
-      const until = s.deadline ? ` until ${s.deadline}` : "";
+      const until = s.deadline ? ` until ${formatTime(s.deadline)}` : "";
       els.holderBadge.textContent = `token: ${s.holder}${until}`;
       els.holderBadge.classList.remove("hidden");
     } else {
