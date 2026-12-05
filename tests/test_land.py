@@ -487,6 +487,43 @@ def test_only_prunes_what_it_merged_and_leaves_the_rest(repo: Path) -> None:
     ]
 
 
+def test_prune_explains_when_a_worktree_holds_a_merged_branch(
+    repo: Path, tmp_path: Path
+) -> None:
+    # A branch checked out in a linked worktree cannot be deleted with `git branch -d`
+    # even after merging; `--prune` must explain why, print the commands to finish, and
+    # still prune other merged branches (transcript entry 1115).
+    add_branch(repo, "agents/a", "src/a.py")
+    add_branch(repo, "agents/b", "src/b.py")
+    wt = tmp_path / "wt b"
+    git(repo, "worktree", "add", str(wt), "agents/b")
+    try:
+        out = run(repo, "--prune")
+        assert out.returncode == 0, out.stdout + out.stderr
+        assert "Merged: agents/a agents/b" in out.stdout, out.stdout
+        assert merged_already(repo, "agents/b")
+        assert "Deleted merged branch agents/a" in out.stdout
+        assert "agents/a" not in [
+            line for line in git(repo, "branch", "--format=%(refname:short)").split()
+        ]
+        assert "Could not delete merged branch agents/b" in out.stderr
+        assert str(wt) in out.stderr
+        assert "git worktree remove" in out.stderr
+        assert "git branch -d agents/b" in out.stderr
+        git(repo, "worktree", "remove", str(wt))
+        git(repo, "branch", "-d", "agents/b")
+        assert "agents/b" not in [
+            line for line in git(repo, "branch", "--format=%(refname:short)").split()
+        ]
+    finally:
+        if wt.exists():
+            subprocess.run(
+                ["git", "-C", str(repo), "worktree", "remove", "--force", str(wt)],
+                check=False,
+                capture_output=True,
+            )
+
+
 # ----- A run that fails its tests leaves nothing behind ------------------------------------------
 
 
