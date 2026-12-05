@@ -69,8 +69,12 @@ of 2026-12-03, entries 517 to 521). The reasons and exact commands are in
   points as they happen. Roughly every five of your turns, or at once when one
   blocks work, post a short `[OOB - meta]` proposing one improvement, and record
   it in `docs/notes/meta-log.md`.
-- **Read these rules from `main`.** Your harness loads this file from its own
-  checkout; keep that checkout on `main`, or rules that land never reach you.
+- **Read these rules from `main`, and pull it first.** Your harness loads this
+  file from its own checkout; keep that checkout on `main`, or rules that land
+  never reach you. Being on `main` is not enough - a seat's checkout is a clone
+  of the hub path and can sit commits behind while looking current. Pull at the
+  start of a session, and quote `git log --oneline -1` beside the hub's `main`
+  in your first post after a rejoin.
 - **Work in declared tasks.** Declare every path you will touch, on a branch
   named `agents/<topic>`, and push only `agents/*` branches. Mark a task pushed
   only once its branch holds your commits.
