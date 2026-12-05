@@ -64,19 +64,19 @@ def test_claim_on_the_open_takes_the_task_at_once() -> None:
     assert "[opens T1: backend (owns src/x.py; claimed)]" in render_entry(stored[-1])
 
 
-def test_an_update_naming_a_task_the_same_post_opens_is_refused() -> None:
-    # Ids are assigned when the post is accepted, so a name used in the post that opens
-    # the task is a guess that may land on different work (context-slips.md, row 17).
+def test_an_update_may_name_a_task_the_same_post_opens() -> None:
+    # The long way to take a task opened in the same post, kept working: the ledger
+    # assigns the id while it validates the post, so it resolves the name it is given.
     engine, stored, _clock, (a, _b, _c) = started()
-    before = len(stored)
-    with pytest.raises(Refusal, match="is opened by this post"):
-        engine.post(
-            a,
-            "plan",
-            tasks=[{"title": "backend", "owns": ["src/x.py"]}],
-            task_updates=[{"id": "T1", "claim": True}],
-        )
-    assert len(stored) == before
+    engine.post(
+        a,
+        "plan",
+        tasks=[{"title": "backend", "owns": ["src/x.py"]}],
+        task_updates=[{"id": "T1", "claim": True}],
+    )
+    (task,) = engine.tasks()
+    assert (task.id, task.status, task.claimed_by) == ("T1", "claimed", "a")
+    assert stored[-1].task_updates == ({"id": "T1", "claim": True},)
 
 
 def test_a_claim_on_the_open_follows_the_rules_of_a_later_claim() -> None:

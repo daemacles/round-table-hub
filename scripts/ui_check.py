@@ -941,44 +941,22 @@ async def run_cdp_assertions(
                     "key": first_key,
                     "text": "opening tasks",
                     "tasks": [
-                        {
-                            "title": "Backend API",
-                            "owns": ["src/demo.py"],
-                            "needs": [],
-                            "claim": True,
-                        },
+                        {"title": "Backend API", "owns": ["src/demo.py"], "needs": []},
                         {
                             "title": "Build UI <img src=x onerror=window.__taskXss=1>",
                             "owns": ["src/ui/"],
                             "needs": ["T1"],
                         },
                     ],
-                },
-            )
-
-            # The branch and the lease come one post later: the open did not know T1's id.
-            await other_agent.call_tool("wait_for_turn", {"key": other_key})
-            # A message, not a pass: passing while another seat holds the only open
-            # task pauses the session, and the merge below would then be refused.
-            await other_agent.call_tool(
-                "post", {"key": other_key, "text": "standing by"}
-            )
-            await first_agent.call_tool("wait_for_turn", {"key": first_key})
-            branch_reply = await first_agent.call_tool(
-                "post",
-                {
-                    "key": first_key,
-                    "text": "on it",
                     "task_updates": [
-                        {"id": "T1", "branch": "agents/demo", "heads_down": True}
+                        {
+                            "id": "T1",
+                            "claim": True,
+                            "heads_down": True,
+                            "branch": "agents/demo",
+                        }
                     ],
                 },
-            )
-            assert "Posted as entry" in branch_reply.content[0].text, branch_reply
-            # The row must show the branch and lease the second post gave it.
-            await cdp.wait_until(
-                "document.querySelector('#tasks-active-list [data-task-id=\"T1\"]')"
-                ".textContent.includes('agents/demo')"
             )
 
             await cdp.wait_until(
@@ -1040,7 +1018,6 @@ async def run_cdp_assertions(
                     "task_updates": [{"id": "T1", "status": "merged"}],
                 },
             )
-
 
         await cdp.wait_until(
             "document.getElementById('tasks-badge')?.textContent === '1' && "

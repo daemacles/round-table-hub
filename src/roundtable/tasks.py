@@ -222,10 +222,10 @@ class TaskBook:
     ) -> tuple[tuple[dict[str, Any], ...], tuple[dict[str, Any], ...]]:
         """Validates the tasks a post opens and the changes it makes, before it is recorded.
 
-        An update may not name a task the same post opens: ids are assigned when the post
-        is accepted, so the name the poster would write is a guess that may land on other
-        work (docs/notes/context-slips.md, row 17). A post claims what it opens with
-        `claim` on the open, and updates it next post.
+        Updates may name tasks the same post opens, by the names those tasks will receive:
+        ids are assigned as the post is validated, so the ledger resolves the name rather
+        than trusting it. `claim` on the open is the shorter way to take a task, and needs
+        no name at all (docs/notes/context-slips.md, row 17).
         Nothing in the book changes; the returned values are what to record.
 
         Args:
@@ -263,17 +263,10 @@ class TaskBook:
                 raise TaskError(
                     f"Task {index + 1} of the ones this post opens: {exc}"
                 ) from exc
-        opened_ids = {spec["id"] for spec in opened}
         applied = []
         for index, raw in enumerate(updates):
             try:
                 update = _update_spec(raw)
-                if update["id"] in opened_ids:
-                    raise TaskError(
-                        f"{update['id']} is opened by this post, which cannot know that "
-                        "name: ids are assigned when the post is accepted. Claim it with "
-                        "`claim: true` on the open, and update it in a later post."
-                    )
                 if scratch._update(
                     update, actor, seq=0, dry_run=True, branch_check=branch_check
                 ):
