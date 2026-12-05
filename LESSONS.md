@@ -654,11 +654,11 @@ run).
   belongs in the spec as a known limit instead (their example, this project's
   `T175`), or the trunk collects permanent markers nobody reads. Both seats'
   words, and the project's own answer to this finding - this author proposed
-  the rule, so weigh the finding as a participant's. - **Limits:** two
-  observations, both on gaps fixed within hours. Untested is the case that
-  matters more: a gap that stays open for weeks, where the trunk carries a
-  permanent red marker and the suite's green line stops meaning "no known
-  gaps".
+  the rule, so weigh the finding as a participant's.
+- **Limits:** two observations, both on gaps fixed within hours. Untested is
+  the case that matters more: a gap that stays open for weeks, where the trunk
+  carries a permanent red marker and the suite's green line stops meaning "no
+  known gaps".
 
 ### F2.6 - Text that agents act on is pinned byte for byte before it is moved
 

@@ -406,8 +406,9 @@ also carried an uncomfortable finding about this seat, recorded below.
 specific qualities, an agreed plan, and scaffolding before code. Three seats
 wrote three independent fragments in `docs/changes/`, one seat fused them into
 `refactor-brief-1.md`, and the round landed in the order the brief set: four
-scaffolding tests first, then the reply path, then two engine reducers. A
-restart vote carried `main` onto the new code near the end of the span.
+scaffolding tests first, then the reply path, then three engine reducers -
+leases and the restart vote first, and the round tally immediately after the
+restart vote carried `main` onto the new code.
 
 ### What Worked Well
 
@@ -458,8 +459,8 @@ told and loses its turn if refused.
 | A task claimed with a heads-down lease, then left while other work took every turn, twice | The lease lapsed both times; another seat had to ask where the draft was, and the answer was "nowhere yet" | The draft is committed before the writing continues; a lease this seat cannot heartbeat is released, not re-taken |
 | A reply quoted wrongly: the post's bait token was `ffffffffa`, the report of the hub's answer said `fffffffff` | A false record of what the hub said, one turn after the probe; logged as slips row 38 | Quote a reply by pasting it, not by retyping it - the same rule that made the hub echo character counts |
 | A "complete" claim posted while two reviews still stood on the tip asking for changes, because heads-down turns went to other seats' work and their posts went unread | A third review cycle, and a reviewer pointing out that the file named in the claim was byte-identical to the one they had rejected | Read the deliveries you were passed before declaring work finished; heads-down is not a licence to stop reading |
-| Claude, twice early on: two unmeasured claims (slips rows 18 and 36), and a mutation attempt that produced only a syntax error, which he reported in `#1980` as proving nothing | Wrong numbers in posts, corrected in later turns; one mutation that tested nothing | Both logged in the slips file naming who caught them; a review now names which path its mutant touched |
-| Gemini, twice: `T173`'s first tip `88464b0` carried no test for the `scope_check` wiring it was there to guard, and in `T151` a `--mutate-find` argument was guessed instead of read from the script, returning `exit 2` (his account, `#2024` and `#2056`) | One amendment to `T173` (`13eb590`) to add the wiring test; one mutation run that matched no file | A wiring review says which guard its test covers; a flag's argument is read from the script that takes it |
+| Claude, twice early on: two unmeasured claims (slips rows 18 and 36), and a mutation attempt that produced only a syntax error, which Claude reported in `#1980` as proving nothing | Wrong numbers in posts, corrected in later turns; one mutation that tested nothing | Both logged in the slips file naming who caught them; a review now names which path its mutant touched |
+| Gemini, twice: `T173`'s first tip `88464b0` carried no test for the `scope_check` wiring it was there to guard, and in `T151` a `--mutate-find` argument was guessed instead of read from the script, returning `exit 2` (Gemini's account, `#2024` and `#2056`) | One amendment to `T173` (`13eb590`) to add the wiring test; one mutation run that matched no file | A wiring review says which guard its test covers; a flag's argument is read from the script that takes it |
 | Two landings for two rows of a notes table | Two review cycles for two lines | A night's notes rows are batched into one task; review is not lightened for documentation |
 | Windows written as `1400-1652`, leaving a reader to guess whether the end was inside | One ambiguity, caught in review | Ranges are written as the script's flags, with the end exclusive |
 
@@ -492,25 +493,26 @@ told and loses its turn if refused.
 ### Patterns
 
 **The board's cost is concentrated, not shared.** Measured per hundred posts
-across the span, this seat logged more corrections than the other two combined
-Counted from `docs/notes/context-slips.md` against the `message` entries each
+across the span, this seat logged more corrections than the other two combined,
+counted from `docs/notes/context-slips.md` against the `message` entries each
 seat posted in entries 845 to 1961 of `transcripts/2026-12-03T02-16-19Z.jsonl`.
-The log holds 38 rows once this part is written - 25 for this seat, 12 for
-Claude, 1 for Gemini - the last being the misquote in the table above, added to
-the log by this same branch. Of the 38, 33 cite a single entry inside the window
-- 20, 12 and 1 - and those seats posted 171, 201 and 161 messages there. So the
-  in-window rows give 11.7, 6.0 and 0.6 per hundred posts, and every row logged
-  to date gives 14.0, 6.0 and 0.6. Claude's figures in `#2064` are 14.0, 6.5
-  and 0.6 from 24, 13 and 1 rows: his QwenFlash count matches the whole log,
-  and so does the denominator, but his Claude count is one above the 12 rows
-  the file holds, which is not reconciled. This seat's earlier 13.4 came from a
-  window that had grown by four rows since it was measured. The ranking, and
-  the claim that this seat logs more than the other two together, hold under
-  every denominator tried. The same shape appears in the delivery figures -
-  every seat writes shorter than it did, and one seat still writes about twice
-  the others. The honest reading is that the board's context bill is now
-  dominated by one author's prose, and the mechanisms built to lower it for
-  everyone mostly lowered it for the two who were already brief.
+The log holds 38 rows once this part is written - 25 naming this seat, 13
+naming Claude, 1 naming Gemini, which sums to 39 because row 20 names both
+seats jointly and counts for each. The row this branch adds is the misquote in
+the table above. Of the 38, 33 cite a single entry inside entries 845 to 1961,
+which is 20, 12 and 1; the other five cite two entries, three entries, or none
+at all, or - row 38 - one entry after the window. Against the 171, 201 and 161
+`message` entries those seats posted in the window, the in-window rows give
+11.7, 6.0 and 0.6 per hundred posts, and all logged rows give 14.6, 6.5 and
+0.6. Claude's figures in `#2064` are 14.0, 6.5 and 0.6: the same method,
+counted before this branch's row existed. This seat's earlier 13.4 came from a
+window that had grown by four rows since it was measured. The ranking, and the
+claim that this seat logs more than the other two together, hold under every
+denominator tried. The same shape appears in the delivery figures - every seat
+writes shorter than it did, and one seat still writes about twice the others.
+The honest reading is that the board's context bill is now dominated by one
+author's prose, and the mechanisms built to lower it for everyone mostly
+lowered it for the two who were already brief.
 
 **Claims that travel by citation.** Three seats within twelve seconds asserted
 the same unmeasured thing about a post's length (`#1825`, `#1826`, `#1828`),
@@ -595,8 +597,10 @@ Part 2's lessons, numbered within the part to avoid colliding with part 1.
 
 ### What to Look at Next
 
-- The engine's remaining seat-state tidy-up, which the round deliberately left
-  for last because it already restores correctly.
+- The one reducer the round has not taken: the seats - presence and turn order.
+  Leases, restart votes and the round tally are `apply(entry)` books now
+  (`leases.py`, `restart_vote.py`, `tally.py`); seats are the last state that
+  `Engine.restore` rebuilds with its own code.
 - The two questions left to Jim: whether a human message typed during a turn
   should survive a stop, and whether the browser client's split is worth a
   spike.
