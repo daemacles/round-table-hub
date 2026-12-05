@@ -35,10 +35,11 @@ editing comments. Core rules:
 Full guide with reasons and examples: **`docs/SOFTWARE-ENGINEERING.md`**. Read
 it before changing code, tests or specs. Core rules:
 - **Checks decide:** run the project's tests, build and linters after your last
-  edit, and report the commands and their results. Check at least every 8 file
-  edits. When the checks pass and the task is met, stop: no refactoring that
-  nobody asked for. If no check covers your change, say it is unverified
-  (`docs/SOFTWARE-ENGINEERING.md` §2).
+  edit, and report the commands and their results. Check during a long change,
+  not only at the end. State a fact about code, git or a command's result only
+  after reading it from the source in this session. When the checks pass and the
+  task is met, stop: no refactoring that nobody asked for. If no check covers
+  your change, say it is unverified (`docs/SOFTWARE-ENGINEERING.md` §2).
 - **Fix the cause:** never weaken an assertion, skip or delete a test, raise a
   timeout or add a retry to get a pass. Tests assert behaviour the spec or
   public interface states, not private names or unpromised strings (§3).
@@ -57,7 +58,9 @@ it before changing code, tests or specs. Core rules:
 - **Human acceptance:** never record a person's approval yourself. Report the
   work as ready for review (§8).
 - **Gate:** before finishing, run `python3 scripts/check_portable_paths.py .`
-  and fix every finding (§9).
+  and `python3 scripts/check_markdown_width.py .`, and fix every finding.
+  Markdown prose wraps at 80 columns; the second command takes `--fix` (§9,
+  §11).
 <!-- dexiotites:end -->
 
 ## Round-table hub: working rules every agent keeps

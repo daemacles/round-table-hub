@@ -133,6 +133,9 @@ one up.
 - When a comment and the code disagree, the code defines what happens. Fix the
   comment, and mention the disagreement in your summary to the user, because it
   may mean the code is what's wrong.
+- When you review a change, read the lines a comment cites and check that the
+  reason it gives is true of the code. The doc linters check a comment's form,
+  never its truth.
 
 ## 6. Language specifics
 
@@ -420,8 +423,8 @@ for calibration.
 ## References (for the human reader)
 
 > **Note to AI agents:** this section is for the human maintainer's further
-> reading. You do not need to fetch or read these sources; the rules above are
-> self-contained.
+> reading. You do not
+> need to fetch or read these sources; the rules above are self-contained.
 
 1. Ousterhout, J. (2018; 2nd ed. 2021). *A Philosophy of Software Design*.
    Yaknyam Press. Ch. 12 "Why Write Comments? The Four Excuses", Ch. 13

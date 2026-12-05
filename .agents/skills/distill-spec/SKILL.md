@@ -207,11 +207,13 @@ transcripts cannot mask missing requirements. Use this prompt:
 
 > You are about to implement the spec below. Do not implement it, and **do not
 > read, search, or inspect any workspace files, git history, or
-> transcripts**—rely solely on the spec text provided here. Report: (1) every
-> point where you would have to guess, with the guess you would make; (2) every
-> term, quantity or instruction you find ambiguous, quoted; (3) any requirements
-> that conflict; (4) any MUST you could not verify; (5) a five-line summary of
-> what you would build. Be specific and terse.
+> transcripts**—rely solely on the spec text provided here. Report:
+> (1) every point where you would have to guess, with the guess you would make;
+> (2) every term, quantity or instruction you find ambiguous, quoted;
+> (3) any requirements that conflict;
+> (4) any MUST you could not verify;
+> (5) a five-line summary of what you would build.
+> Be specific and terse.
 
 Then compare the report against the ledger:
 

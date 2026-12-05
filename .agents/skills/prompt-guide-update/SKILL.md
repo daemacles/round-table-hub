@@ -317,8 +317,8 @@ only when at least 3 candidates share a pattern.
   old, with 3 or more relevant chats since, moves to section 4 (Habits). Say so
   in the reply.
 - **Examples (section 2):** each principle with examples shows them in one
-  two-column table under a "From your chats." label. The header row is "You
-  did" | "Do this instead (because…)".
+  two-column table under a "From your chats." label. The header row is "You did"
+  | "Do this instead (because…)".
   - **Miss rows:** what Jim did, then the fix plus the reason it matters.
   - **Strength rows:** what Jim did, then "Keep doing this, because …".
   - **Row limits:** about 4 to 8 rows per table. Add a row only if it teaches

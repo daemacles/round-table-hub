@@ -1,0 +1,398 @@
+r"""Checks that the prose in a project's Markdown files is wrapped at 80 columns.
+
+The finish gate in `docs/SOFTWARE-ENGINEERING.md` section 9 runs this script, which enforces
+that guide's section 11. With `--fix` it rewraps the lines it would report.
+
+A finding is a line longer than the limit that could be made shorter by breaking it at a
+space. These lines are never findings, because wrapping them would change what they mean:
+
+    - a table row, and anything inside a fenced code block;
+    - a heading, a link definition, a line of HTML, and the frontmatter at the top of a file;
+    - a line with no space to break at: a long link or a long piece of inline code.
+
+Which files are checked: `.md` files that git tracks, plus untracked ones git does not ignore.
+In a directory that is not in a git repository, every `.md` file outside dot-folders. Three
+kinds of file are left out:
+
+    - files the dexiotites installer owns, as listed in `.dexiotites.json`;
+    - files matching a pattern in `.markdown-width-ignore` in the checked directory, one
+      pattern per line. A pattern may use `*`; one that ends in `/` covers a whole folder.
+      `#` starts a comment;
+    - symbolic links.
+
+What `--fix` does: it joins each paragraph or list item that holds a finding and fills it
+again to the limit, keeping its indentation and its list marker. It never breaks inside
+inline code or a link's address. It leaves a block alone, and still reports it, when the
+block's indentation is irregular or a line ends with a forced line break. Fix those by hand.
+
+Usage:
+    python3 scripts/check_markdown_width.py [--fix] [--width N] [DIR]
+        DIR defaults to the current directory, N to 80.
+
+Prints one line per finding. Exit codes: 0 no findings; 1 findings, or findings that `--fix`
+could not repair; 2 the directory does not exist. Requires Python 3.9 or newer; git is used
+when the directory is in a repository.
+
+Installed by the dexiotites installer and replaced on update: do not edit this copy.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+DEFAULT_WIDTH = 80
+IGNORE_FILE = ".markdown-width-ignore"
+MANIFEST = ".dexiotites.json"
+
+_FENCE = re.compile(r"^\s*(```|~~~)")
+# The start of a list item or a quotation: indentation, then the marker and its space. A task
+# box such as `[ ]` counts as part of the marker.
+_MARKER = re.compile(r"^(\s*)((?:>\s?)*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|(?:>\s?)+)")
+# Lines that are a block of their own and are never wrapped or joined to a neighbour.
+_STANDALONE = re.compile(r"^\s*(#{1,6}\s|\||<|\[[^\]]+\]:\s|(?:[-*_]\s*){3,}$|={3,}\s*$|-{3,}\s*$)")
+# A word that would start a list, a heading or a quotation if it began a line.
+_RISKY_START = re.compile(r"^([-*+>]|#{1,6}|\d+[.)])$")
+
+
+def _words(text: str) -> list[str]:
+    """Splits text at the spaces where a line may be broken.
+
+    Args:
+        text: One block's text on a single line.
+
+    Returns:
+        The pieces between breakable spaces. A space inside inline code, or inside the
+        address of a link, is not breakable, so such a span stays in one piece.
+    """
+    words, current, in_code, depth = [], "", False, 0
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if ch == "`":
+            in_code = not in_code
+        elif not in_code and text.startswith("](", i):
+            depth = 1
+            current += "]("
+            i += 2
+            continue
+        elif not in_code and depth and ch == "(":
+            depth += 1
+        elif not in_code and depth and ch == ")":
+            depth -= 1
+        if ch == " " and not in_code and not depth:
+            if current:
+                words.append(current)
+            current = ""
+        else:
+            current += ch
+        i += 1
+    if current:
+        words.append(current)
+    return words
+
+
+def _fill(words: list[str], first: str, rest: str, width: int) -> list[str]:
+    """Lays words out in lines no longer than the limit, where a break allows it.
+
+    Args:
+        words: The pieces from `_words`.
+        first: What the first line starts with: its indentation and any list marker.
+        rest: What every later line starts with.
+        width: The limit in columns.
+
+    Returns:
+        The lines. A word that Markdown would read as a list marker, a heading or a quotation
+        at the start of a line is kept on the same line as the word before it.
+    """
+    pieces: list[str] = []
+    for word in words:
+        if pieces and _RISKY_START.match(word):
+            pieces[-1] += " " + word
+        else:
+            pieces.append(word)
+    lines: list[str] = []
+    current, empty = first, True
+    for piece in pieces:
+        if empty:
+            current, empty = current + piece, False
+        elif len(current) + 1 + len(piece) <= width:
+            current += " " + piece
+        else:
+            lines.append(current)
+            current = rest + piece
+    lines.append(current)
+    return lines
+
+
+def _lead(line: str) -> tuple[str, str]:
+    """Works out what a block's first line and its later lines start with.
+
+    Args:
+        line: The first line of a prose block.
+
+    Returns:
+        Two strings. The first is the line's indentation plus any quotation and list marker.
+        The second is what a continuation line starts with: the same quotation marker, and
+        spaces in place of the list marker.
+    """
+    marker = _MARKER.match(line)
+    if not marker:
+        indent = line[: len(line) - len(line.lstrip())]
+        return indent, indent
+    first = marker.group(0)
+    quote = re.match(r"(?:>\s?)+", marker.group(2))
+    kept = marker.group(1) + (quote.group(0) if quote else "")
+    return first, kept + " " * (len(first) - len(kept))
+
+
+def _blocks(lines: list[str]) -> list[tuple[int, int, bool]]:
+    """Divides a file's lines into blocks.
+
+    Args:
+        lines: The file's lines, without line endings.
+
+    Returns:
+        One `(start, end, prose)` triple per block, `end` exclusive. A prose block is a
+        paragraph or one list item with its continuation lines; only prose may be wrapped.
+        Frontmatter, fenced code, tables, headings, HTML and blank lines are not prose. Nor is
+        an indented paragraph that does not line up under a list item: it may be code.
+    """
+    blocks: list[tuple[int, int, bool]] = []
+    i, total = 0, len(lines)
+    columns: set[int] = set()       # where the text of each open list item starts
+    if lines and lines[0].strip() == "---":
+        end = next((k for k in range(1, total) if lines[k].strip() == "---"), None)
+        if end is not None:
+            blocks.append((0, end + 1, False))
+            i = end + 1
+    while i < total:
+        line = lines[i]
+        fence = _FENCE.match(line)
+        if fence:
+            end = next((k for k in range(i + 1, total) if lines[k].strip().startswith(fence.group(1))), total - 1)
+            blocks.append((i, end + 1, False))
+            i = end + 1
+            continue
+        if not line.strip():
+            blocks.append((i, i + 1, False))
+            i += 1
+            continue
+        if _STANDALONE.match(line):
+            if line.lstrip().startswith("#"):
+                columns.clear()
+            blocks.append((i, i + 1, False))
+            i += 1
+            continue
+        end = i + 1
+        while (end < total and lines[end].strip() and not _STANDALONE.match(lines[end])
+               and not _FENCE.match(lines[end]) and not _MARKER.match(lines[end])
+               and not lines[end - 1].endswith(("  ", "\\"))):
+            end += 1
+        first, rest = _lead(line)
+        indent = len(line) - len(line.lstrip())
+        if _MARKER.match(line):
+            columns.add(len(rest))
+            prose = True
+        elif indent == 0:
+            columns.clear()
+            prose = True
+        else:
+            prose = indent in columns
+        blocks.append((i, end, prose))
+        i = end
+    return blocks
+
+
+def _wrappable(line: str, width: int) -> bool:
+    """Says whether a line is over the limit and has a space it could be broken at."""
+    if len(line) <= width:
+        return False
+    return len(_words(line[len(_lead(line)[0]):])) > 1
+
+
+def check_text(text: str, label: str, width: int = DEFAULT_WIDTH) -> list[str]:
+    """Lists the lines of one Markdown file that are too long and could be wrapped.
+
+    Args:
+        text: The whole file.
+        label: The file's path as it should appear in the messages.
+        width: The limit in columns.
+
+    Returns:
+        One message per finding, in file order, each starting with `label` and the line number
+        counted from one.
+    """
+    lines = text.split("\n")
+    found = []
+    for start, end, prose in _blocks(lines):
+        if not prose:
+            continue
+        for k in range(start, end):
+            if _wrappable(lines[k], width):
+                found.append(f"{label}:{k + 1}: line is {len(lines[k])} columns; the limit is {width}")
+    return found
+
+
+def fix_text(text: str, width: int = DEFAULT_WIDTH) -> str:
+    """Rewraps the prose blocks of one Markdown file that hold a line over the limit.
+
+    Args:
+        text: The whole file.
+        width: The limit in columns.
+
+    Returns:
+        The file's new text. Blocks with no finding are returned unchanged. So is a block
+        that cannot be refilled safely: one whose continuation lines are not indented alike,
+        or one that ends a line with a forced break.
+    """
+    lines = text.split("\n")
+    out: list[str] = []
+    for start, end, prose in _blocks(lines):
+        block = lines[start:end]
+        if not prose or not any(_wrappable(line, width) for line in block):
+            out += block
+            continue
+        first, rest = _lead(block[0])
+        regular = all(len(line) - len(line.lstrip()) == len(rest) and line.startswith(rest)
+                      for line in block[1:])
+        forced = any(line.endswith(("  ", "\\")) for line in block)
+        if not regular or forced:
+            out += block
+            continue
+        body = " ".join([block[0][len(first):].strip(), *(line.strip() for line in block[1:])])
+        out += _fill(_words(body), first, rest, width)
+    return "\n".join(out)
+
+
+def ignore_patterns(root: Path) -> list[str]:
+    """Reads the patterns of files this check leaves out.
+
+    Args:
+        root: The checked directory, which may hold a `.markdown-width-ignore` file.
+
+    Returns:
+        The file's patterns, without comments and blank lines. Empty when there is no file.
+    """
+    try:
+        lines = (root / IGNORE_FILE).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    return [line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")]
+
+
+def installed_files(root: Path) -> set[str]:
+    """Lists the files the dexiotites installer owns in a project.
+
+    Args:
+        root: The checked directory, which may hold a `.dexiotites.json` manifest.
+
+    Returns:
+        The paths in the manifest's `files` table, relative to `root`. Empty when there is no
+        manifest or it cannot be read.
+    """
+    try:
+        manifest = json.loads((root / MANIFEST).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    files = manifest.get("files") if isinstance(manifest, dict) else None
+    return set(files) if isinstance(files, dict) else set()
+
+
+def files_to_check(root: Path) -> list[Path]:
+    """Lists the Markdown files to check below a directory, in a stable order.
+
+    Args:
+        root: The directory to search.
+
+    Returns:
+        Paths relative to `root`: `.md` files git tracks or would add, or every `.md` file
+        outside dot-folders when `root` is not in a git repository. Symbolic links, files from
+        `installed_files` and files matching `ignore_patterns` are left out.
+    """
+    try:
+        listed = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard"],
+            capture_output=True, text=True, check=False)
+        tracked = listed.returncode == 0
+    except OSError:
+        tracked = False
+    if tracked:
+        paths = [Path(line) for line in listed.stdout.splitlines() if line.endswith(".md")]
+    else:
+        paths = [p.relative_to(root) for p in root.rglob("*.md")
+                 if not any(part.startswith(".") for part in p.relative_to(root).parts[:-1])]
+    skip, owned = ignore_patterns(root), installed_files(root)
+
+    def wanted(path: Path) -> bool:
+        name = path.as_posix()
+        if name in owned or not (root / path).is_file() or (root / path).is_symlink():
+            return False
+        for pattern in skip:
+            if pattern.endswith("/") and name.startswith(pattern):
+                return False
+            if fnmatch.fnmatchcase(name, pattern):
+                return False
+        return True
+
+    return sorted(p for p in paths if wanted(p))
+
+
+def main(argv: list[str]) -> int:
+    """Checks, or with `--fix` rewraps, every Markdown file below a directory.
+
+    Args:
+        argv: The command-line arguments after the script name; see the file header.
+
+    Returns:
+        The process exit status described in the file header.
+    """
+    args = list(argv)
+    fix = "--fix" in args
+    if fix:
+        args.remove("--fix")
+    width = DEFAULT_WIDTH
+    if "--width" in args:
+        at = args.index("--width")
+        try:
+            width = int(args[at + 1])
+        except (IndexError, ValueError):
+            print("check_markdown_width: --width needs a number", file=sys.stderr)
+            return 2
+        del args[at:at + 2]
+    root = Path(args[0] if args else ".")
+    if not root.is_dir():
+        print(f"check_markdown_width: not a directory: {root}", file=sys.stderr)
+        return 2
+    findings: list[str] = []
+    fixed = 0
+    for rel in files_to_check(root):
+        try:
+            text = (root / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if fix:
+            new = fix_text(text, width)
+            if new != text:
+                (root / rel).write_text(new, encoding="utf-8")
+                fixed += 1
+                text = new
+        findings += check_text(text, rel.as_posix(), width)
+    if fix and fixed:
+        print(f"rewrapped {fixed} file(s)")
+    if findings:
+        print("\n".join(findings))
+        hint = ("These could not be rewrapped safely; wrap them by hand." if fix
+                else "Run again with --fix to rewrap them.")
+        print(f"{len(findings)} line(s) over {width} columns. {hint}")
+        return 1
+    print("markdown width: no findings")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
