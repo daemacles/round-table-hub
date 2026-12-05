@@ -11,6 +11,7 @@ seats not yet back skipped until they return (entry 374).
 """
 
 import asyncio
+import contextlib
 import fcntl
 import os
 import subprocess
@@ -256,6 +257,25 @@ def test_agreed_restart_runs_end_to_end_on_a_real_hub(
             time.sleep(0.2)
         raise AssertionError(f"hub never reached {state}")
 
+    def agree_through_the_restart(name: str, args: dict) -> None:
+        """Makes the call the hub answers by restarting itself, where no answer can be promised.
+
+        `notify` schedules the shutdown with `call_soon`, so the hub can go before this call's
+        response is written, and the client then raises whatever the broken connection gives
+        (transcript of 2026-12-04, entries 1022 and 1024). Whether the restart happened is
+        `wait_state`'s to decide, from the state the hub reports, so tolerating a lost answer
+        cannot agree a restart into passing.
+
+        Args:
+            name: Tool to call, as `call` takes it.
+            args: Arguments for it, as `call` takes them.
+        """
+        with contextlib.suppress(Exception):
+            # Every shape of a call into a hub that is dying counts: the stream ending
+            # mid-response, or the session's teardown failing to reconnect. `wait_state` is what
+            # decides whether the restart happened.
+            asyncio.run(call(name, args))
+
     try:
         keys = {
             n: key_of(asyncio.run(call("join", {"name": n, "description": n})))
@@ -269,8 +289,10 @@ def test_agreed_restart_runs_end_to_end_on_a_real_hub(
         )
         turn = asyncio.run(call("wait_for_turn", {"key": keys[other]}))
         assert "Restart proposed by" in turn
-        asyncio.run(
-            call("post", {"key": keys[other], "text": "ok", "restart": "accept"})
+        # The hub restarts in answer to this call, so the call itself may not come back: the state
+        # poll below is what proves the restart, as the rejoin loop after it already assumes.
+        agree_through_the_restart(
+            "post", {"key": keys[other], "text": "ok", "restart": "accept"}
         )
         wait_state("paused")
         # The restarted hub answers again once it is back; both rejoin and it resumes alone.
