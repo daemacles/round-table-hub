@@ -6,7 +6,7 @@ the MCP and HTTP server shell so tests can wire fakes cleanly without monkey-pat
 
 import json
 import os
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -174,3 +174,82 @@ class FileTaskSink:
             self._warn(f"warning: could not write {self._path}: {exc}")
             return False
         return True
+
+
+class MemoryHumanQueue:
+    """A `roundtable.engine.HumanQueue` that lives only as long as the process.
+
+    A hub with no writable store beside its transcript still delivers a message typed during a
+    turn, but the message does not survive a stop. `cli` names the queue it wired, so the
+    difference is visible at startup rather than discovered at a crash.
+    """
+
+    def __init__(self) -> None:
+        """Starts with nothing waiting."""
+        self._items: tuple[dict[str, Any], ...] = ()
+
+    def load(self) -> tuple[dict[str, Any], ...]:
+        """Returns the waiting messages as last saved."""
+        return self._items
+
+    def save(self, items: Sequence[dict[str, Any]]) -> None:
+        """Replaces the in-memory list with `items`."""
+        self._items = tuple(dict(item) for item in items)
+
+
+class FileHumanQueue:
+    """A `roundtable.engine.HumanQueue` as a file beside the transcript, atomic as the task sink.
+
+    The file is the only place a message exists between the moment it is typed and the moment
+    it is recorded in the transcript, so it is replaced atomically through a sibling temporary
+    file: a hub that dies mid-write leaves the previous list readable rather than a half-written
+    one, which would be read as an empty queue and lose the message.
+    """
+
+    def __init__(self, path: Path, warn: Callable[[str], None]) -> None:
+        """Stores the queue at `path`, reporting failures through `warn`.
+
+        Args:
+            path: The queue file, normally beside the transcript it belongs to.
+            warn: Receives one line when a read or write fails; a failure is reported and
+                carried past, because a session that cannot persist its queue is degraded
+                rather than broken.
+        """
+        self._path = path
+        self._warn = warn
+
+    def load(self) -> tuple[dict[str, Any], ...]:
+        """Returns the stored messages, or nothing when the file is absent or unreadable.
+
+        Returns:
+            The list as saved, oldest first. A file that is missing, empty, not JSON, or not a
+            list of objects answers empty with a warning: the reopen matters more than the
+            queue, and a queue nobody can read is reported rather than guessed at.
+        """
+        try:
+            raw = self._path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return ()
+        except OSError as exc:
+            self._warn(f"warning: could not read {self._path}: {exc}")
+            return ()
+        if not raw.strip():
+            return ()
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            self._warn(f"warning: {self._path} is not JSON; treating the queue as empty")
+            return ()
+        if not isinstance(data, list):
+            self._warn(f"warning: {self._path} does not hold a list; treating it as empty")
+            return ()
+        return tuple(item for item in data if isinstance(item, dict) and item.get("text"))
+
+    def save(self, items: Sequence[dict[str, Any]]) -> None:
+        """Replaces the file with `items`, atomically."""
+        temp = self._path.with_name(self._path.name + ".tmp")
+        try:
+            temp.write_text(json.dumps(list(items), indent=1) + "\n", encoding="utf-8")
+            os.replace(temp, self._path)
+        except OSError as exc:
+            self._warn(f"warning: could not write {self._path}: {exc}")

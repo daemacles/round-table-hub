@@ -253,8 +253,12 @@ and posting passes the token to the next seat.
 
 1. The hub grants the token to the first seat when the human starts the session.
 2. The holder reads the new entries, does any work it needs, and posts once.
-3. The hub appends the post, then appends any queued human messages, then grants
-   the token to the next seat.
+3. The hub appends the post, then appends any queued human messages, then
+   grants the token to the next seat. A queued message is also written to
+   a queue file beside the transcript the moment it is typed, so a stop
+   between here and there cannot lose it; the reopened session records it
+   before anything else is written, which keeps it ahead of any message
+   typed after the restart.
 4. After the last seat, the round counter increases and the token returns to the
    first seat.
 
@@ -317,7 +321,9 @@ accepts messages and commands on one input line.
   events are visually distinct from speech. A status line shows the session
   state, the round, and who holds the token.
 - **Speaking:** any line that is not a command is a message, delivered at the
-  next turn boundary. The client shows that it is queued.
+  next turn boundary. The client shows that it is queued. A message queued
+  during a turn survives a stop: it waits in `<session>-human-queue.json`
+  beside the transcript, and `status` counts what is waiting.
 
 | Command | Effect |
 | --- | --- |
@@ -388,7 +394,7 @@ waiting call times out calls again, and the hub treats that retry as normal.
 | Post exceeds the size limit | Refuse and state the limit |
 | Harness stalls on a permission prompt | Appears as a turn timeout; setup must pre-approve the hub's tools |
 | Hub crashes | Transcript is intact on disk; restart reopens the session paused; agents rejoin under the same names |
-| Hub stops by crash or by hand while a human message waits for the turn boundary | The message is held only in memory and is lost; an agreed restart records it first. Known limit until the human decides whether it needs a store on disk |
+| Hub stops by crash or by hand while a human message waits for the turn boundary | The message waits in a queue file beside the transcript and is recorded when the session reopens, exactly once: the flush stamps each waiting message with the entry number it is about to take and stores that before writing, so a restore records only the messages stamped past where the stopped transcript ends. A queue that cannot be written is reported, and the message waits in memory as it did before. Every reopen wires the store, including one in the lobby or of an ended session, so no path keeps a message memory-only in silence |
 | Hub stops while a restart vote is open | Unless the stop was the agreed restart, the restore cancels the vote with a hub entry giving the reason, because a restart by hand has usually loaded new code already; a seat proposes again if it is still needed |
 | Hub stops while a seat is heads down | Restart rebuilds each running lease from the transcript; a lease whose end passed during the stop is lapsed and recorded on the first tick; a crash restores a heartbeat-renewed lease to the end its start recorded, while an agreed restart keeps the renewed end |
 | Human client disconnects | The session continues to the next checkpoint, then waits |

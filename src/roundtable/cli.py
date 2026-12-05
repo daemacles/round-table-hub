@@ -18,7 +18,7 @@ import sys
 import time
 from pathlib import Path
 
-from roundtable import logfile, transcript
+from roundtable import hub_ports, logfile, transcript
 from roundtable.console import Console
 from roundtable.engine import Engine, Refusal
 from roundtable.limits import DEFAULTS, LIMIT_INFO, LimitError, Limits
@@ -90,6 +90,16 @@ def port_free(port: int) -> bool:
     return True
 
 
+def _queue_path(transcript_path: Path) -> Path:
+    """Returns the file where a session's waiting human messages are stored.
+
+    Beside the transcript and named after it, so two sessions in one directory cannot read
+    each other's queue, and the pair is recognisable as belonging together to whoever cleans
+    up after a stop.
+    """
+    return transcript_path.with_name(transcript_path.stem + "-human-queue.json")
+
+
 def main(argv: list[str] | None = None) -> int:
     """Starts the hub and serves until interrupted.
 
@@ -135,7 +145,12 @@ def main(argv: list[str] | None = None) -> int:
             entries = transcript.load(path)
             writer = transcript.TranscriptWriter(path)
             engine = Engine.restore(
-                entries, limits, sink=writer.append, clock=time.time, log=console.info
+                entries,
+                limits,
+                sink=writer.append,
+                clock=time.time,
+                log=console.info,
+                queue=hub_ports.FileHumanQueue(_queue_path(path), console.warn),
             )
             for name, value in given.items():
                 if LIMIT_INFO[name].runtime:
@@ -151,6 +166,10 @@ def main(argv: list[str] | None = None) -> int:
                         f"warning: {name} is fixed for a reopened session; ignoring --{flag}"
                     )
             console.info(f"reopened session from {path}, state {engine.state}")
+            console.info(
+                f"human messages typed during a turn wait in {_queue_path(path)} and are"
+                " recorded when the session reopens"
+            )
         else:
             for name, value in given.items():
                 limits.set_from_text(name, value, at_runtime=False)
@@ -159,7 +178,11 @@ def main(argv: list[str] | None = None) -> int:
             )
             writer = transcript.TranscriptWriter(path)
             engine = Engine(
-                limits, sink=writer.append, clock=time.time, log=console.info
+                limits,
+                sink=writer.append,
+                clock=time.time,
+                log=console.info,
+                queue=hub_ports.FileHumanQueue(_queue_path(path), console.warn),
             )
     except (
         LimitError,
