@@ -388,6 +388,7 @@ waiting call times out calls again, and the hub treats that retry as normal.
 | Post exceeds the size limit | Refuse and state the limit |
 | Harness stalls on a permission prompt | Appears as a turn timeout; setup must pre-approve the hub's tools |
 | Hub crashes | Transcript is intact on disk; restart reopens the session paused; agents rejoin under the same names |
+| Hub stops by crash or by hand while a human message waits for the turn boundary | The message is held only in memory and is lost; an agreed restart records it first. Known limit until the human decides whether it needs a store on disk |
 | Hub stops while a restart vote is open | Unless the stop was the agreed restart, the restore cancels the vote with a hub entry giving the reason, because a restart by hand has usually loaded new code already; a seat proposes again if it is still needed |
 | Hub stops while a seat is heads down | Restart rebuilds each running lease from the transcript; a lease whose end passed during the stop is lapsed and recorded on the first tick; a crash restores a heartbeat-renewed lease to the end its start recorded, while an agreed restart keeps the renewed end |
 | Human client disconnects | The session continues to the next checkpoint, then waits |
