@@ -11,16 +11,17 @@ They are the scaffolding that makes extracting reducers from `Engine` safe
 What a restore deliberately does not keep is left out of the comparison: it
 reopens the session paused with no token holder, appends its own reopening
 entry, and forgets which agents were connected, so those fields differ by
-design. Everything else must match.
+design. It also cancels an open restart vote on the record, so the vote is
+compared through a fresh replay of the same entries. Everything else must match.
 """
 
 from dataclasses import asdict
 from typing import Any
 
-import pytest
 from test_engine import FakeClock
 from test_tasks import claim_heads_down, started
 
+from roundtable import restart_vote as rv
 from roundtable.engine import Engine
 from roundtable.entry import Entry
 from roundtable.limits import Limits
@@ -52,11 +53,15 @@ def restored(stored: list[Entry], clock: FakeClock) -> Engine:
     return Engine.restore(list(stored), Limits(), sink=lambda _e: None, clock=clock)
 
 
-def without_vote(state: dict[str, Any]) -> dict[str, Any]:
-    """Drops the open restart vote, which its own expected-failure test pins below."""
-    state = dict(state)
-    state.pop("restart")
-    return state
+def replayed_vote(stored: list[Entry]) -> dict[str, Any] | None:
+    """Replays a transcript into a fresh vote book; returns the open vote as the engine shows it."""
+    book = rv.VoteBook()
+    for entry in stored:
+        book.apply(entry)
+    p = book.proposal
+    if p is None:
+        return None
+    return {"by": p.by, "seq": p.seq, "reason": p.reason, "accepted": sorted(p.accepted)}
 
 
 def test_a_restore_rebuilds_rounds_seats_asks_tasks_and_leases() -> None:
@@ -66,9 +71,17 @@ def test_a_restore_rebuilds_rounds_seats_asks_tasks_and_leases() -> None:
     names = ("a", "b", "c")
 
     def check(label: str) -> None:
-        live = without_vote(durable(engine, names))
-        again = without_vote(durable(restored(stored, clock), names))
+        live = durable(engine, names)
+        again = durable(restored(stored, clock), names)
+        # A restore cancels an open vote on purpose (the test below), so the vote is
+        # compared through a replay of the same entries into a fresh book.
+        vote = live.pop("restart")
+        again.pop("restart")
+        if vote is not None:
+            # Who is still waited for depends on who is connected, not on the record.
+            vote = {k: v for k, v in vote.items() if k != "waiting"}
         assert again == live, label
+        assert replayed_vote(stored) == vote, label
 
     check("started")
     engine.post(a, "a speaks", asks=["decide the colour"])
@@ -115,22 +128,18 @@ def test_a_restore_without_an_agreed_restart_keeps_a_running_lease() -> None:
     assert again.heads_down_until("a") == engine.heads_down_until("a")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "An open restart vote is not rebuilt on restore, and no spec says "
-        "whether it should survive a stop nobody agreed to; step 2 settles it "
-        "with the restart reducer, and the strict marker then fails the suite "
-        "until it is removed or the test is changed to the decided behaviour."
-    ),
-)
-def test_a_restore_without_an_agreed_restart_keeps_an_open_restart_vote() -> None:
-    # The transcript records the proposal; a hub that stops before the vote
-    # finishes comes back with no proposal open.
+def test_a_restore_without_an_agreed_restart_cancels_the_open_vote_on_record() -> None:
+    # A stop nobody agreed to has usually loaded new code already, so the vote is
+    # stale; the restore must close it and say so, not drop it silently.
     engine, stored, clock, (a, _b, _c) = started()
     engine.post(a, "a proposes", restart="propose")
     assert engine.restart_proposal() is not None
 
-    again = restored(stored, clock)
+    written: list[Entry] = []
+    again = Engine.restore(list(stored), Limits(), sink=written.append, clock=clock)
 
-    assert again.restart_proposal() == engine.restart_proposal()
+    assert again.restart_proposal() is None
+    assert [(e.event or {}).get("type") for e in written] == ["restart_cancelled", "reopen"]
+    assert written[0].event is not None and written[0].event["by"] == "hub"
+    # Replaying the file that now holds the cancellation agrees with it.
+    assert replayed_vote(stored + written) is None

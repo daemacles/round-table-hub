@@ -26,7 +26,9 @@ from mcp.client.streamable_http import streamable_http_client
 from test_engine import events, seated
 
 from roundtable import messages
+from roundtable import restart_vote as rv
 from roundtable.engine import Engine, Refusal, State
+from roundtable.entry import HUB, Entry, Kind
 from roundtable.human_commands import handle_line
 from roundtable.limits import Limits
 from roundtable.restart_vote import REPO_ENV, merge_lock_path, merge_running
@@ -403,3 +405,56 @@ def test_a_lock_that_cannot_be_opened_counts_as_free(tmp_path: Path) -> None:
     lock.write_text("")
     lock.chmod(0)
     assert merge_running(lock) is False
+
+
+# ----- The vote book: which entries open, extend and close a vote ----------------------------
+# The engine and a restore both feed it through `VoteBook.apply`; an equivalence test cannot
+# see a mistake in these shared rules, so they are pinned here.
+
+
+def _vote_entry(event: dict[str, object]) -> Entry:
+    """Builds a hub entry carrying one vote event."""
+    return Entry(1, "2026-12-05T00:00:00Z", HUB, Kind.SYSTEM, "x", 1, event=event)
+
+
+def _opened() -> rv.VoteBook:
+    """Returns a book holding a's open proposal, with b already accepting."""
+    book = rv.VoteBook()
+    book.apply(_vote_entry({"type": rv.EV_PROPOSED, "by": "a", "seq": 9, "reason": "new code"}))
+    book.apply(_vote_entry({"type": rv.EV_ACCEPTED, "by": "b"}))
+    return book
+
+
+def test_the_book_opens_a_vote_with_its_reason_and_adds_each_accept() -> None:
+    proposal = _opened().proposal
+    assert proposal is not None
+    assert (proposal.by, proposal.seq, proposal.reason, proposal.accepted) == (
+        "a",
+        9,
+        "new code",
+        {"b"},
+    )
+
+
+def test_a_proposal_recorded_without_its_reason_gets_an_empty_one() -> None:
+    # Transcripts from before the event carried the reason must still replay.
+    book = rv.VoteBook()
+    book.apply(_vote_entry({"type": rv.EV_PROPOSED, "by": "a", "seq": 9}))
+    assert book.proposal is not None and book.proposal.reason == ""
+
+
+def test_a_cancel_an_agreement_or_a_reopen_closes_the_vote() -> None:
+    for kind in (rv.EV_CANCELLED, rv.EV_AGREED, rv.EV_REOPEN):
+        book = _opened()
+        book.apply(_vote_entry({"type": kind, "by": "c"}))
+        assert book.proposal is None, kind
+
+
+def test_an_accept_with_no_vote_open_and_other_entries_change_nothing() -> None:
+    book = rv.VoteBook()
+    book.apply(_vote_entry({"type": rv.EV_ACCEPTED, "by": "b"}))
+    assert book.proposal is None
+    book = _opened()
+    book.apply(_vote_entry({"type": "heads_down", "name": "c", "task": "T1"}))
+    book.apply(Entry(2, "2026-12-05T00:00:01Z", "c", Kind.MESSAGE, "hi", 1))
+    assert book.proposal is not None and book.proposal.accepted == {"b"}

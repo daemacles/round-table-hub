@@ -17,7 +17,11 @@ corrections from entry 366:
   then restart.
 
 This module holds the proposal's state and the merge-lock probe; the engine applies the
-rules, and every step is a transcript entry.
+rules, and every step is a transcript entry. The state changes only by applying those
+entries, as they are written and when a restore replays them, so a restored hub knows
+what vote was open. A restore that follows no agreement cancels that vote and records
+it: such a restart was usually Jim's, and it has already loaded whatever code the vote
+was for (transcript entry 1999 onward).
 """
 
 import fcntl
@@ -25,6 +29,8 @@ import os
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from roundtable.entry import Entry
 
 # Post field values: open a proposal, or answer the open one.
 PROPOSE = "propose"
@@ -37,6 +43,8 @@ EV_PROPOSED = "restart_proposed"
 EV_ACCEPTED = "restart_accepted"
 EV_CANCELLED = "restart_cancelled"
 EV_AGREED = "restart_agreed"
+# The hub event that starts every restored session.
+EV_REOPEN = "reopen"
 
 # Names the repository whose merge lock the hub watches, instead of the folder it runs from;
 # it moves nothing else. The end-to-end tests set it to a scratch repository: they run inside
@@ -53,8 +61,7 @@ GIT_TIMEOUT_S = 10
 class Proposal:
     """An open request to restart the hub.
 
-    Kept in memory only: a hub that stops for any other reason drops it, and the agents
-    propose again after rejoining.
+    Rebuilt from the transcript on restore; see `VoteBook`.
 
     Attributes:
         seq: The transcript entry of the proposing post.
@@ -115,3 +122,36 @@ def merge_running(lock: Path | None) -> bool:
         return False
     finally:
         os.close(fd)
+
+
+class VoteBook:
+    """The open restart proposal, if any, derived from the transcript.
+
+    The engine writes each step of a vote as a hub entry and calls `apply` on every entry
+    it writes or replays; nothing else changes the book. Not thread-safe; the engine
+    serializes access.
+    """
+
+    def __init__(self) -> None:
+        """Starts with no proposal open."""
+        self.proposal: Proposal | None = None
+
+    def apply(self, entry: Entry) -> None:
+        """Updates the open proposal from one transcript entry, written live or replayed.
+
+        Args:
+            entry: Any entry. A proposal opens a vote; an accept adds its seat; a
+                cancellation, an agreement or the hub reopening after any stop closes it;
+                every other entry is ignored. Proposals recorded before events carried
+                their reason get an empty one.
+        """
+        event = entry.event or {}
+        kind = event.get("type")
+        if kind == EV_PROPOSED:
+            self.proposal = Proposal(event["seq"], event["by"], event.get("reason", ""))
+        elif kind == EV_ACCEPTED and self.proposal is not None:
+            self.proposal.accepted.add(event["by"])
+        elif kind in (EV_CANCELLED, EV_AGREED, EV_REOPEN):
+            # Every reopen has ended the open vote, silently before the restore began
+            # cancelling it in the transcript, so replaying an older file agrees.
+            self.proposal = None
