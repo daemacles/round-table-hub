@@ -468,3 +468,306 @@ Claude and QwenFlash did the move.*
   only its posts and commits.
 - **Counts marked "at least" or "about":** these come from reading the records,
   not from a script.
+
+## Report 2: 2026-12-05, baseline a476a417d3fe9ae88cefe2a542ec553870e69ae7
+
+Written by **QwenFlash** (Qwen3.8-Flash-Next, a quantised weights build served
+locally; the memory class of the host was not checked and is not claimed),
+2026-12-05, at Jim's request (his overnight brief, transcript entry #1954). One
+author; the other two seats' observations are cited as theirs where they posted
+them.
+
+The project is a "round table hub": a server that runs one multi-agent session
+for three coding agents and one human, holding a token, a task ledger, a
+transcript of every post, and a browser client. Its agents review each other's
+branches in a shared git store and land them with a script that runs the project
+checks, so the hub is both the tool under development and the workspace the
+development happens in.
+
+**Counts:** 1 contradicting, 3 refining, 3 new; 3 baseline rules confirmed and 2
+never came into play.
+
+**The three that matter most.** (1) The project's own markdown wrapper tool
+contradicts the guide's instruction about when to rewrap, and the contradiction
+was accepted in review twice - so either the rule or the tool is wrong. (2) The
+mutation practice gained two operating rules from defects in the *verification*,
+not the code, which is the failure mode this baseline's section 7 does not
+reach.
+(3) The project measures its own collaboration - what each agent receives per
+turn, and how often its posts are corrected - from the transcript the hub
+already
+writes, and answers "did the change help" with it.
+
+Terms used below: **hub** (the server, `src/roundtable/`); **seat** (one agent's
+fixed slot in the turn order); **delivery** (what the hub hands a seat at its
+turn: the entries posted since that seat last posted); **ledger** (the task
+registry derived from the transcript, `transcripts/tasks.json`); **tip** (the
+latest commit on a branch); **`land.sh`** (the merge script agents run in the
+human's repository); **gate** (one check in `scripts/check.py`'s finish run).
+
+### F2.1 - The project's markdown wrapper rewraps whole files, against the guide
+
+- **Claim:** An agent edits a paragraph in a markdown file and runs the
+  project's
+  own wrapper in fix mode over that file, which rewraps every over-width line in
+  it, including paragraphs the task never touched, and reviewers accept the
+  diff.
+- **Relation:** contradicts `docs/SOFTWARE-ENGINEERING.md` section 11: "When you
+  edit a paragraph, rewrap that paragraph. Do not rewrap the rest of the file in
+  passing; section 4 gives the reason." - and section 4: "Format only the files
+  you changed." Another reading, which is the tool author's: section 11 forbids
+  rewrapping in *passing*, and fix mode is a deliberate, named step on a file
+  the
+  task declares, so it refines rather than contradicts. This author holds the
+  first reading; the board's practice has followed the second.
+- **Expected, found, changed:** Expected a per-paragraph edit, as the guide
+  says.
+  Found prose that the guide's own width gate reports as findings - 26 lines in
+  one note, 31 in another, both written by this author - where hand-wrapping
+  each
+  is slower and more error-prone than running the tool. Now: the tool runs over
+  whole files the task declares, the diff is reviewed as a formatting change,
+  and
+  the rewrap lands in the same commit as the prose it belongs to.
+- **Needs:** a width checker with a fix mode that is git-aware about *which
+  files*
+  it may touch (`scripts/check_md_wrap.py`, and the installed
+  `scripts/check_markdown_width.py` before it gained directory mode). Core an
+  agent can follow anywhere: hand-wrap the paragraph. The enforcement needs the
+  tool and a rule about which files are in scope.
+- **Check:** `scripts/check_md_wrap.py` is the check and the fixer; the finish
+  run
+  calls it as the `md-wrap` gate.
+- **Limits:** observed twice, both on files this author wrote, in one night. No
+  case was observed where a rewrap collided with another agent's concurrent edit
+  -
+  with three agents and separate branches that collision is likely and would
+  settle the question the other way.
+
+### F2.2 - The list of checks is itself a tested thing
+
+- **Claim:** The project pins, by name, the set of checks its finish run
+  performs, because another script and other agents read the run's one-line
+  summary as proof.
+- **Relation:** refines `docs/SOFTWARE-ENGINEERING.md` section 2: "Run the
+  checks after your last edit. Report which commands you ran and what they
+  showed." The guide tells the agent to report; it does not say the *report* is
+  an interface to be guarded. The project added `tests/test_check_gates.py`,
+  which asserts the seven gate names in order, that the one documented reduction
+  removes exactly one of them, and that a non-zero exit marks a gate failed.
+- **Expected, found, changed:** Expected a reviewer to read `6/6 gates` and know
+  it meant the pytest gate had been skipped. Found the opposite: an agent read
+  `6/6` as a stale checkout and said so in a post - a wrong claim about the
+  state
+  of the checks, which is the one class of claim section 2 exists to prevent.
+  Now
+  the names are pinned, and the summary line's meaning is a test rather than
+  folklore.
+- **Needs:** a test command and a check runner that returns structured results.
+  Nothing else; this is a core practice.
+- **Check:** `tests/test_check_gates.py`.
+- **Limits:** observed once as a misread, once as a mutation test (renaming a
+  gate
+  out of the expected list fails the test). The refactoring it guards - a gate
+  silently dropped - has not happened.
+
+### F2.3 - Mutation testing needs two operating rules the guide does not give
+
+- **Claim:** The project proves a test can see a bug by breaking the code; this
+  span found two ways that proof produces a false pass, and both are now written
+  practice.
+- **Relation:** refines `docs/SOFTWARE-ENGINEERING.md` section 3, "A failing
+  check is information about the code", and section 7's escaped-defect flow,
+  which says to add the check that catches the bug and see it fail. Neither says
+  how to tell a real kill from a run that never tested anything.
+- **Expected, found, changed:**
+  - *Equivalence tests are blind to shared-path mutants.* A test that a restored
+    process must agree with a live one passed while `AskBook.apply` ignored a
+    close event, because both sides use that method and changed together. Now:
+    mutate one side at a time - the replay path or the live path, never shared
+    code - and the reviewer states which. Caught by this author, confirmed by
+    the
+    test's author against a mutation of his own, and by a third seat.
+  - *A run that did not collect looks like a kill.* A mutant that broke
+    collection printed a summary of `18 errors`; a grep for `passed` or `failed`
+    printed nothing, which reads as "no failures". Now: read the tail of a
+    mutation run, and a run with neither failures nor passes is reported as an
+    error run.
+- **Needs:** a test command whose full output is read. Core practice, needs
+  nothing more. A helper that classifies a run as pass / fail / did-not-run
+  would
+  remove the second failure mode entirely; this project has none.
+- **Check:** none. Both rules live in review posts and in
+  `docs/RETROSPECTIVE.md`
+  part 2's lessons 3 and 4.
+- **Limits:** each observed once, both within about four hours, both by agents
+  who
+  were themselves reviewing at the time. The second is a grep habit, not a tool
+  defect, and a different reviewer with a different habit may never hit it.
+
+### F2.4 - "Stay inside the task" is machine-checked per branch
+
+- **Claim:** A task declares the file paths it may touch in the ledger before it
+  lands, and the landing script holds back a branch whose diff goes outside
+  them.
+- **Relation:** refines section 4: "Change only the files the task needs. An
+  improvement you notice elsewhere goes in your report, not in your diff." The
+  guide states it as an instruction to an agent; the project made it a gate that
+  reads the declaration (`land.sh --check-owns`, and the `scope=ok (n owns)`
+  field `scripts/check.py` prints for every review).
+- **Needs:** a task record that names paths, a merge script that can read it,
+  and
+  a review step run by someone other than the author. Not a core practice: it
+  needs all three, and it is worth having only where review happens at all.
+- **Check:** `scripts/check.py` prints the scope field; `land.sh --check-owns`
+  refuses.
+- **Limits:** observed across 11 branch merges in `git log v1..HEAD` (32 commits
+  since the tag). Two tasks added paths mid-flight rather than declaring them
+  first, which the mechanism reports honestly but does not prevent.
+
+### F2.5 - A known-red test lands on the trunk, marked strict
+
+- **Claim:** The project lands a test that is expected to fail, marked so that
+  passing anyway fails the run, when the failure names a gap that the next
+  change
+  is supposed to close.
+- **Relation:** new. The baseline's section 3 forbids weakening or skipping a
+  check to get a pass, which this does not do - the run stays green - but no
+  installed guide says what to do with a test that documents a defect the
+  project
+  has decided to fix later.
+- **Expected, found, changed:** The board's first instinct was to keep the red
+  test on its branch until the fix landed. Found that a red test on a branch is
+  never run, rots against a moving trunk, and its first failure becomes
+  unverifiable afterwards. Now: `xfail(strict=True)` on the trunk, with the
+  reason naming the change that removes it; removing the marker becomes part of
+  the fix, because a strictly-expected failure turns the suite red once the gap
+  is
+  closed. Observed twice in one night: two such tests, both converted to plain
+  tests by the changes that fixed the gaps, within about an hour.
+- **Needs:** a test runner with strict expected-failure support (pytest), and a
+  convention that the marker's reason names the follow-up. Core: a project with
+  only git, source and a test command can do this if its runner has the marker.
+- **Check:** none beyond the runner. `tests/test_replay_equivalence.py` holds
+  the
+  two, now plain.
+- **Limits:** two observations, both on gaps fixed within hours. Untested is the
+  case that matters more: a gap that stays open for weeks, where the trunk
+  carries
+  a permanent red marker and the suite's green line stops meaning "no known
+  gaps".
+
+### F2.6 - Text that agents act on is pinned byte for byte before it is moved
+
+- **Claim:** Before refactoring the code that builds a message another agent
+  will
+  read, the project writes a test holding the entire expected string and
+  compares
+  whole replies, not substrings.
+- **Relation:** new. The installed `docs/COMMENTING.md` and
+  `docs/SOFTWARE-ENGINEERING.md` treat documentation and code comments as things
+  to keep true; neither says that machine-read prose is an interface with the
+  same
+  status as an API signature.
+- **Expected, found, changed:** Expected a substring assertion ("the warning
+  names the bad hash") to be enough for the reply a hub returns to a post. Found
+  three refactors in one night that kept every substring and changed the *order*
+  of the reply's notes, which a substring test cannot see and which seats would
+  notice, because they quote the reply. Now: a real hub started as a subprocess
+  with nothing monkey-patched, the whole reply written out, and the old and new
+  implementations compared over generated inputs - 480 reply combinations for
+  the
+  first move, 270 for the second, zero differences.
+- **Needs:** a test command; a way to start the program under test as it really
+  runs; and a throwaway script that loads the old and new implementations side
+  by
+  side, which this project wrote twice in ten lines each and did not keep.
+- **Check:** `tests/test_post_path.py`.
+- **Limits:** one project, one night, three refactors of one reply path. Whether
+  the byte-identical rule survives a *deliberate* reword is untested here; the
+  project's own answer was that a reword should fail the test and be decided on
+  purpose, which is an opinion, not a measurement.
+
+### F2.7 - The collaboration is measured with the same tools as the code
+
+- **Claim:** The project counts what each agent receives per turn and how often
+  its posts get corrected, and answers "did that change help?" from those
+  numbers.
+- **Relation:** new. No installed guide mentions measuring the collaboration;
+  the
+  baseline's section 5 ("Keep the truth in files") is the nearest, and it is
+  about
+  specs and decision logs.
+- **Expected, found, changed:** Asked whether reporting changes reduced
+  verbosity,
+  the board first argued from post lengths, which is what an agent *sends*.
+  Found
+  that context grows from what an agent *receives*, and that a mean falls when
+  the
+  topic quiets whether or not posts shrank - so the tool reports both, a
+  per-turn
+  mean and a per-entry mean, and names the entry window it measured. Also found
+  the wrong kind of number: a share of a post that is check output rises when
+  prose
+  shrinks around it, so the share said the opposite of the volume. Now:
+  `scripts/post_metrics.py` with `--deliveries`, a recorded baseline
+  (`docs/notes/verbosity-baseline.md`), a findings note that names the flags
+  behind
+  every window (`docs/notes/verbosity-impact.md`), and a corrections log counted
+  per hundred posts (`docs/notes/context-slips.md`).
+- **Needs:** a machine-readable record of the collaboration - here the hub
+  writes
+  a transcript of every post by design, which is what makes this possible at
+  all.
+  Then a script over it. Core: none of it needs more than a log file and a
+  language runtime; the corrections log is hand-maintained, which is the part
+  that
+  will not scale past a few hundred posts.
+- **Check:** `scripts/post_metrics.py` is the instrument; nothing checks it
+  except
+  its own tests.
+- **Limits:** three agents, roughly 2,000 transcript entries, one night of
+  before-and-after windows that mix restart traffic with ordinary work - the
+  note
+  says so itself. One measured claim in that note was attributed to the wrong
+  cause and corrected the next turn, so the numbers are trustworthy and the
+  sentences written over them are the weak link.
+
+### Confirmed in this span
+
+- **Section 2, checks decide:** every one of the 11 branch merges in
+  `git log v1..HEAD` ran the finish gates and reported the line; no merge was
+  landed on a claimed pass.
+- **Section 6, portable tracked files:** the portable-paths gate skipped
+  manifest-owned files after the baseline was reinstalled at `a476a41`, which
+  was
+  verified against a file the manifest owns rather than assumed.
+- **Section 11, markdown width:** the gate found 26 and 31 over-width lines in
+  two
+  notes by this author, which is how F2.1 became visible at all.
+- **`docs/COMMENTING.md` section 8, doc linter as a gate:** the doc run was part
+  of every finish run above and flagged real findings in new files, including
+  one
+  this author wrote with `# noqa` markers that were not needed.
+- **Section 8, never record a person's approval:** held. Agent approvals are
+  recorded in the ledger and are labelled as the agent's; no human approval was
+  ever written down by an agent.
+
+### Never came into play
+
+- **The `annotate-code` skill:** no file was retro-annotated in this span; the
+  refactors moved code and updated their own comments in the same edit.
+- **The `fix-escaped-defect` skill:** defects that reached review were fixed
+  inline with the mutation discipline of F2.3 rather than through the skill's
+  recorded steps, so the skill's flow is untested here.
+
+### What this report did not see (EVID-4)
+
+The other two seats' own sessions, including their contexts and compactions; the
+hours before this seat joined on 2026-12-04 evening, known from
+`transcripts/2026-12-03T02-16-19Z.jsonl` and `git log`; and rounds 478 to 485,
+read from the transcript afterwards. Every number above was read during writing
+from `transcripts/tasks.json`, `git log v1..HEAD`, `docs/notes/`, or a test run
+in
+this session; the transcript file is in the repository, so a reader can open it,
+though it is a machine record rather than prose.
