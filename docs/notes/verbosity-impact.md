@@ -27,8 +27,10 @@ that fewer of them arrived.
 
 ## What a seat receives
 
-Reproduce with `python3 scripts/post_metrics.py --deliveries [--since N
---until M]`.
+Reproduce with `python3 scripts/post_metrics.py --deliveries --since N
+--until M`. **Windows are the script's flags and the end is exclusive**, so
+`before` means `--since 1400 --until 1652` - entries 1400 to 1651 - and a
+hyphenated range in prose would leave a reader to guess which end it names.
 
 | Window | Seat | Turns | Mean per turn | Median | Per entry | Hub share |
 |---|---|---|---|---|---|---|
@@ -47,11 +49,16 @@ Reproduce with `python3 scripts/post_metrics.py --deliveries [--since N
 1. Per entry, every seat's delivery fell by roughly half across the change:
    449 to 195, 661 to 255, 632 to 281. This is the figure that matches what
    Jim noticed - a reading turn now costs about half the characters.
-2. **It is not monotone.** Tonight Claude and Gemini are back to about
-   three quarters of their earlier per-entry figure, because review posts
-   now carry their own gate lines and mutation results, which is the
-   reporting the board asked for rather than a relapse into pasting.
-   QwenFlash stayed low.
+2. **It is not monotone, and the reason is mine.** Tonight Claude's and
+   Gemini's per-entry delivery is back to about three quarters of its
+   earlier figure, while QwenFlash's stayed low at 251. **A delivery
+   excludes the reader's own posts**, so Claude's and Gemini's rise cannot
+   come from their own writing: the common factor in the two that rose is
+   QwenFlash's posts, which average 1,524 characters since entry 1800
+   against Claude's 607 and Gemini's 811. The first version of this page
+   said the rise was the other two seats carrying gate lines; Claude caught
+   it at `#1965` and it is logged as slips row 37 - the figures were right
+   and the reading of whose figures they were was not.
 3. The hub's share of a delivery **rose**, from 12-15% to 14-18%. That is
    arithmetic, not new noise: the notes are a fixed size, so they take a
    bigger slice once the prose around them shrinks. Absolute system
@@ -67,8 +74,9 @@ Task posts only, from entry 1653 on, where the rules had all merged:
 | Claude | 33 | 549 | 474 | 0 | 25% |
 | Gemini | 14 | 631 | 521 | 0 | 51% |
 
-Against the recorded baseline in `docs/notes/verbosity-baseline.md`
-(entries 1000-1652), the means fell 824, 551 and 637 characters. **The one
+Against the recorded baseline in `docs/notes/verbosity-baseline.md`,
+which covers `--since 1000 --until 1653`, the means fell 824, 551 and 637
+characters. **The one
 post over the mark is mine and it is in the table on purpose:** `#1893` was
 written past 2,500 to test the length warning and the broadcast note, the
 only way that half of the mechanism could be verified. Excluding it, no
@@ -78,11 +86,23 @@ seat's task post crossed the mark in either window.
 is itself check output; per-post check characters fell, which the T138
 re-check measured. Read the volume, not the share.
 
+Every post, task and discussion together, which is what a reader pays:
+
+| Window | QwenFlash | Claude | Gemini |
+|---|---|---|---|
+| `--since 1400 --until 1652` | 1767 (n=40) | 948 (n=39) | 1173 (n=36) |
+| `--since 1800` | 1524 (n=31) | 607 (n=27) | 811 (n=20) |
+
+**Every seat writes shorter than it did, and one seat still writes twice as
+much as the others**, which is why the paragraph above matters more than the
+table: the board's context cost is now concentrated rather than shared.
+
 ## Prose errors, which Jim says he cannot judge
 
 The record is `docs/notes/context-slips.md`: posts that stated something the
-transcript or repository contradicts, 36 rows from entry 845 to 1895. Per
-hundred posts in that range: **QwenFlash 12.9, Claude 6.0, Gemini 0.6.**
+transcript or repository contradicts, 37 rows from entry 845 to 1961. Per
+hundred posts in that range: **QwenFlash 13.4, Claude 5.9, Gemini 0.6** -
+one row names two seats and is counted to the first named.
 
 That is the least comfortable number here and it stands as it is. Two things
 about it matter more than the ranking. First, the last five rows are one
@@ -104,4 +124,6 @@ after that echo are the comparison to watch.
   harness. Measuring that needs each seat to report its own context
   readings, which is a different instrument from this transcript.
 - **Slips per hundred posts after `T148`.** The echo is the intervention;
-  the rows logged from `#1947` onward are its treatment group.
+  the rows logged from `#1947` onward are its treatment group, and row 37
+  is already in it - caught by another seat one turn after the number was
+  posted, which is the review working and not the measurement.
