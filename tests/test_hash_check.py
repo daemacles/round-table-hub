@@ -65,6 +65,30 @@ def test_only_inline_hex_spans_outside_fences_are_read() -> None:
     assert quoted_hashes(text) == ["abc1234", "deadbeef99", "0123abc"]
 
 
+def test_a_fence_indented_up_to_three_spaces_still_masks_its_hashes() -> None:
+    """An indented fence is still a fence.
+
+    Posts indent examples - in a list item, under a heading - and CommonMark lets a fence sit three
+    spaces in. Anchored at column zero, a hash inside one read as a claim, and a seat was warned
+    twice about a citation its own post had already qualified (entry 1851).
+    """
+    text = (
+        "  ```\n  see `cafe1234a` inside\n  ```\n"
+        "   ```\n   and `ab12cd34e`\n   ```\n"
+        "after both fences `0123abcd`."
+    )
+    assert quoted_hashes(text) == ["0123abcd"]
+
+
+def test_a_four_space_block_is_scanned_rather_than_risking_a_silent_skip() -> None:
+    """An indented block is scanned on purpose, recorded so nobody "fixes" it.
+
+    Telling a code block from a list continuation needs a markdown parser, and a guard that guessed
+    would stop warning about hashes written in list items - the failure nobody notices.
+    """
+    assert quoted_hashes("text\n\n    see `ab12cd34e` here\n\nafter") == ["ab12cd34e"]
+
+
 def test_only_commits_in_the_repository_resolve(tmp_path: Path) -> None:
     repo, sha = scratch_repo(tmp_path)
     blob = subprocess.run(
