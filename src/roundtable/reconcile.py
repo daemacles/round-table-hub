@@ -18,7 +18,7 @@ it changes neither.
 
 import json
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from roundtable.engine import Engine
@@ -102,12 +102,7 @@ def pushed_branch_checker(repo: Path) -> BranchCheck:
                 "push your commits before marking the task pushed."
             )
         code = run(
-            [
-                "merge-base",
-                "--is-ancestor",
-                f"refs/heads/{branch}",
-                f"refs/heads/{MAIN}",
-            ]
+            ["merge-base", "--is-ancestor", f"refs/heads/{branch}", f"refs/heads/{MAIN}"]
         )
         if code == 0:
             return (
@@ -231,7 +226,7 @@ def read_merge_record(path: Path | None) -> tuple[dict[str, str | None], list[st
     return recorded, warnings
 
 
-def _recorded_commit_landed(run: Runner, sha: str | None) -> bool | None:
+def commit_landed(run: Runner, sha: str | None) -> bool | None:
     """Whether the commit the record names is on main.
 
     Args:
@@ -250,7 +245,7 @@ def _recorded_commit_landed(run: Runner, sha: str | None) -> bool | None:
 
 
 def landed_commits(
-    record: Path | None, run: Runner
+    record: Path | None, run: Runner, only: Iterable[str] | None = None
 ) -> tuple[dict[str, str], list[str]]:
     """Returns each landed task's commit, keeping only what git confirms is on main.
 
@@ -263,21 +258,28 @@ def landed_commits(
         record: Where `land.sh` keeps its merge record, normally beside the ledger; `None`
             or absent means nothing has been recorded.
         run: Runs one git command and returns its exit code; see `git_runner`.
+        only: Task names to resolve, normally the handful a turn's tail will print. The
+            record holds every landing the store has ever seen - over a hundred by its own
+            count - and each one asked about costs a git call inside a seat's delivery.
+            `None` asks about all of them.
 
     Returns:
-        Task name to full commit name, for recorded tasks whose commit git places on `main`
-        - a recorded-but-absent commit names nothing, since the tip may have been amended -
-        and warnings for a record that could not be read.
+        Task name to full commit name, for the asked-for tasks whose commit git places on
+        `main` - a recorded-but-absent commit names nothing, since the tip may have been
+        amended - and warnings for a record that could not be read.
     """
     if record is None:
         return {}, []
     recorded, warnings = read_merge_record(record)
+    if only is not None:
+        wanted = set(only)
+        recorded = {k: v for k, v in recorded.items() if k in wanted}
     if not recorded:
         return {}, warnings
     landed = {
         task: sha
         for task, sha in recorded.items()
-        if sha and _recorded_commit_landed(run, sha) is True
+        if sha and commit_landed(run, sha) is True
     }
     return landed, warnings
 
@@ -315,7 +317,7 @@ def reconcile_merged(
             # a task that has one should not be trusted further than a branch that was pruned.
             if task.id not in recorded:
                 continue
-            if _recorded_commit_landed(run, recorded[task.id]) is False:
+            if commit_landed(run, recorded[task.id]) is False:
                 warnings.append(
                     f"the merge record lists {task.id} at {recorded[task.id]}, but that "
                     f"commit is not on {MAIN}; leaving it pushed"
@@ -338,7 +340,7 @@ def reconcile_merged(
             # The branch is gone, so the recorded commit is the only thing left to check, and it
             # answers the question git can: a pruned branch that was really merged is still an
             # ancestor of main by sha (transcript of 2026-12-03, entry 391).
-            if _recorded_commit_landed(run, recorded[task.id]) is False:
+            if commit_landed(run, recorded[task.id]) is False:
                 warnings.append(
                     f"the merge record lists {task.id} at {recorded[task.id]}, but git "
                     f"cannot find that commit on {MAIN}; leaving it pushed"

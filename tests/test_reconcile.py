@@ -12,8 +12,10 @@ by a newer push marks nothing (entries 379 and 380).
 import subprocess
 from pathlib import Path
 
+import pytest
 from test_engine import seated
 
+from roundtable import server
 from roundtable.engine import Engine
 from roundtable.limits import Limits
 from roundtable.messages import render_recently_merged
@@ -349,3 +351,69 @@ def test_the_merged_tail_prints_a_verified_commit_and_omits_an_unverified_one() 
     assert "T1 merged at #5: one (branch agents/one) (abc123456)" in block
     assert block.index("T1") < block.index("T2")
     assert "T2 merged at #6: two" in block and "T2 merged at #6: two ()" not in block
+
+
+# ----- The hub's cache over those commits -----------------------------------------------------
+
+
+def counting_hub(
+    tmp_path: Path, code: int, monkeypatch: pytest.MonkeyPatch
+) -> tuple[object, list, Path]:
+    """Builds a hub whose git calls are counted, with a record naming one landed task."""
+    from roundtable.console import Console
+    from roundtable.server import Hub
+
+    engine, _stored, _clock, _keys = seated(1)
+    record = tmp_path / "merged.json"
+    record.write_text('{"merged": [{"id": "T1", "sha": "' + "a" * 40 + '"}]}')
+    hub = Hub(
+        engine,
+        Console(lambda: False),
+        port=0,
+        web=False,
+        tasks_file=tmp_path / "tasks.json",
+    )
+    hub.repo = tmp_path
+    calls: list = []
+
+    def fake(args: list[str]) -> int:
+        calls.append(args)
+        return code
+
+    monkeypatch.setattr(server.reconcile, "git_runner", lambda _repo: fake)
+    return hub, calls, record
+
+
+def test_the_hub_verifies_a_landed_commit_once_and_remembers_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A turn's delivery asks git about a commit once, not once per turn."""
+    hub, calls, _record = counting_hub(tmp_path, 0, monkeypatch)
+    assert hub._landed_commits(["T1", "T2"]) == {"T1": "a" * 40}
+    first = len(calls)
+    assert hub._landed_commits(["T1", "T2"]) == {"T1": "a" * 40}
+    assert len(calls) == first
+    assert hub._landed_commits(["T2"]) == {}
+    assert len(calls) == first
+
+
+def test_the_hub_asks_again_after_a_record_change_and_never_trusts_a_stale_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A record that no longer names the task retires its cached commit."""
+    hub, calls, record = counting_hub(tmp_path, 0, monkeypatch)
+    assert hub._landed_commits(["T1"]) == {"T1": "a" * 40}
+    record.write_text('{"merged": [{"id": "T9", "sha": "' + "b" * 40 + '"}]}')
+    record.touch()
+    assert hub._landed_commits(["T1", "T9"]) == {"T9": "b" * 40}
+    assert len(calls) == 2
+
+
+def test_the_hub_remembers_nothing_git_could_not_confirm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A git answer of `False` is not a commit, and is asked again rather than cached."""
+    hub, calls, _record = counting_hub(tmp_path, 1, monkeypatch)
+    assert hub._landed_commits(["T1"]) == {}
+    assert hub._landed_commits(["T1"]) == {}
+    assert len(calls) == 2

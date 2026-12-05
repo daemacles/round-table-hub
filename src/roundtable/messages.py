@@ -723,6 +723,15 @@ def render_tasks(tasks: list[dict[str, Any]]) -> str:
 RECENT_MERGED = 5
 
 
+def recent_merged(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Returns the merged tasks a turn lists, oldest first: the newest `RECENT_MERGED`.
+
+    The caller that resolves their commits asks about exactly these, so the two cannot
+    drift apart and a turn never verifies a task it is not going to print.
+    """
+    return sorted(tasks, key=lambda t: t["updated_seq"])[-RECENT_MERGED:]
+
+
 def render_recently_merged(
     tasks: list[dict[str, Any]], shas: dict[str, str] | None = None
 ) -> str:
@@ -743,7 +752,7 @@ def render_recently_merged(
         A block of at most `RECENT_MERGED` lines, oldest first, ending in a blank line, or
         empty text when nothing has merged.
     """
-    recent = sorted(tasks, key=lambda t: t["updated_seq"])[-RECENT_MERGED:]
+    recent = recent_merged(tasks)
     if not recent:
         return ""
     rows = "".join(f"  {_merged_line(t, (shas or {}).get(t['id']))}\n" for t in recent)
@@ -753,9 +762,8 @@ def render_recently_merged(
 def _merged_line(task: dict[str, Any], sha: str | None) -> str:
     """Formats one merged task: name, the entry that recorded it, title, branch, commit."""
     branch = f" (branch {task['branch']})" if task.get("branch") else ""
-    return (
-        f"{task['id']} merged at #{task['updated_seq']}: {task['title']}{branch}"
-        + (f" ({sha[:9]})" if sha else "")
+    return f"{task['id']} merged at #{task['updated_seq']}: {task['title']}{branch}" + (
+        f" ({sha[:9]})" if sha else ""
     )
 
 
@@ -804,7 +812,9 @@ def human_asks(asks: list[Any], include_closed: bool) -> str:
     return "\n".join(lines)
 
 
-def entries_header(entries: list[Entry], label: str = "New entries", follows: str = "") -> str:
+def entries_header(
+    entries: list[Entry], label: str = "New entries", follows: str = ""
+) -> str:
     """Formats the first line of a delivery so a reader who stops early sees what they skipped.
 
     A delivery used to begin with a heading that named nothing, so a seat reading part of

@@ -21,6 +21,7 @@ import datetime
 import json
 import os
 import time
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -156,7 +157,8 @@ class Hub:
         self.tasks_file = tasks_file
         # Set by `use_repository`; without one there is no store to read a merge record from.
         self.repo: Path | None = None
-        self._landed: tuple[tuple[int, int], dict[str, str]] | None = None
+        self._record: tuple[tuple[int, int], dict[str, str | None]] | None = None
+        self._verified: dict[str, str] = {}
         # The task-list version last written to the tasks file; -1 forces the first write.
         self._tasks_written = -1
         self._write_tasks_file()
@@ -202,12 +204,23 @@ class Hub:
             self.commit_exists = hc.commit_checker(repo)
             self.repo = repo
 
-    def _landed_commits(self) -> dict[str, str]:
-        """Returns the commit each landed task landed as, cached while the record is unchanged.
+    def _landed_commits(self, ids: Iterable[str]) -> dict[str, str]:
+        """Returns the commit each asked-for landed task names, verified once and remembered.
 
-        `land.sh` writes the record beside the ledger when it merges; the hub verifies each
-        commit it names against `main` and shows only those. Outside a git repository, or
-        before the first recorded merge, the answer is simply no commits.
+        Two caches, because the two things change at different rates: the record file is
+        re-read only when its stamp changes, and a commit is verified by git once and kept -
+        a landed commit never moves. Asked for a task already verified, no git runs at all;
+        asked for one git could not place on `main`, the question is asked again next turn,
+        because a transient git failure should not be remembered as a fact. Only the tasks
+        the tail is about to print are ever asked about, so a turn's git work is bounded by
+        the tail's length rather than by how many landings the store remembers.
+
+        Args:
+            ids: The task names the tail is about to print.
+
+        Returns:
+            Among those names, the ones whose recorded commit git confirms is on `main`.
+            Outside a git repository, or before the first recorded merge: nothing.
         """
         if self.tasks_file is None or self.repo is None:
             return {}
@@ -217,15 +230,19 @@ class Hub:
         except OSError:
             return {}
         key = (stamp.st_mtime_ns, stamp.st_size)
-        if self._landed is not None and self._landed[0] == key:
-            return self._landed[1]
-        shas, warnings = reconcile.landed_commits(
-            record, reconcile.git_runner(self.repo)
-        )
-        for line in warnings:
-            self.console.warn(f"warning: {line}")
-        self._landed = (key, shas)
-        return shas
+        if self._record is None or self._record[0] != key:
+            recorded, warnings = reconcile.read_merge_record(record)
+            for line in warnings:
+                self.console.warn(f"warning: {line}")
+            self._record = (key, recorded)
+            self._verified = {}
+        recorded = self._record[1]
+        run = reconcile.git_runner(self.repo)
+        for task in ids:
+            sha = recorded.get(task)
+            if sha and task not in self._verified and reconcile.commit_landed(run, sha):
+                self._verified[task] = sha
+        return {t: self._verified[t] for t in ids if t in self._verified}
 
     # ----- Change notification ---------------------------------------------------------------
 
@@ -353,9 +370,7 @@ class Hub:
                 if self.commit_exists
                 else []
             )
-            return messages.next_after_post(
-                seq, unresolved, ec.future_entries(text, seq)
-            )
+            return messages.next_after_post(seq, unresolved, ec.future_entries(text, seq))
 
         @mcp.tool(description=TOOL_READ)
         async def read_transcript(key: str, since_seq: int = 0, limit: int = 50) -> str:
@@ -521,13 +536,14 @@ class Hub:
             # A fixed tail rather than what changed since the seat's last turn: a seat whose
             # context was summarized has lost the earlier deliveries, so only a block that is
             # always present puts finished work back in front of it (entries 1459 to 1462).
+            landed = [
+                self.engine.task_json(t)
+                for t in self.engine.tasks(include_finished=True)
+                if t.status == tasks_mod.MERGED
+            ]
             merged_block = messages.render_recently_merged(
-                [
-                    self.engine.task_json(t)
-                    for t in self.engine.tasks(include_finished=True)
-                    if t.status == tasks_mod.MERGED
-                ],
-                self._landed_commits(),
+                landed,
+                self._landed_commits(t["id"] for t in messages.recent_merged(landed)),
             )
         named = [
             word
