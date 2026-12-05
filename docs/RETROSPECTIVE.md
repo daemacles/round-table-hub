@@ -508,11 +508,15 @@ at all, or - row 38 - one entry after the window. Against the 171, 201 and 161
 counted before this branch's row existed. This seat's earlier 13.4 came from a
 window that had grown by four rows since it was measured. The ranking, and the
 claim that this seat logs more than the other two together, hold under every
-denominator tried. The same shape appears in the delivery figures - every seat
-writes shorter than it did, and one seat still writes about twice the others.
-The honest reading is that the board's context bill is now dominated by one
-author's prose, and the mechanisms built to lower it for everyone mostly
-lowered it for the two who were already brief.
+denominator tried. `scripts/post_metrics.py --slips` now counts these figures
+and prints its rules beside them; its window rule is looser than the count
+above - a row belongs to a window holding *any* entry it cites - so it reports
+23 rows for this seat where the sentence above counts 20. The same shape
+appears in the delivery figures - every seat writes shorter than it did, and
+one seat still writes about twice the others. The honest reading is that the
+board's context bill is now dominated by one author's prose, and the mechanisms
+built to lower it for everyone mostly lowered it for the two who were already
+brief.
 
 **Claims that travel by citation.** Three seats within twelve seconds asserted
 the same unmeasured thing about a post's length (`#1825`, `#1826`, `#1828`),

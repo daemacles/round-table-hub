@@ -27,6 +27,13 @@ sees, so these numbers speak to the hub's half of the cost. The first turn of a 
 window's first entry, so a window boundary can hide a few entries of one delivery - compare windows
 that start at a round boundary, where every seat is between turns.
 
+Corrections the board logged against itself are counted the same way (`--slips`), because
+a density read out of `docs/notes/context-slips.md` by hand came out three ways in one
+night: the window had grown between counts, a row credited to two seats was counted for one
+seat by one reader and for both by another, and the denominator was sometimes posts and
+sometimes posts including pass turns. The mode therefore prints all three densities and names
+each one's denominator beside it, so a figure quoted in a post can be reproduced exactly.
+
 Usage:
     python3 scripts/post_metrics.py [OPTIONS]
 
@@ -34,14 +41,18 @@ Usage:
     --until SEQ        last entry to count, exclusive (default: past the end)
     --kind KIND        `task`, `discussion` or `all` (default: all)
     --deliveries       count what each seat received per turn instead of what it posted
+    --slips PATH       count rows of a corrections log per hundred posts, rather than posts
+                       (default path when given without a value:
+                        `docs/notes/context-slips.md`)
     --transcript PATH  the hub's transcript (default: the newest file under `transcripts/`)
     --baseline PATH    recorded numbers to compare against
                        (default: `docs/notes/verbosity-baseline.md`)
     --json             emit the numbers as JSON instead of one line per seat and kind
 
-Prints one line per seat and kind, comparing with the baseline where it names that pair. Exit
-codes: 0 counted; 2 a path is missing, the transcript cannot be read, or the hub's warning mark
-could not be read.
+Prints one line per seat and kind, comparing with the baseline where it names that pair; with
+`--slips`, one line per seat with the logged rows and the three densities. Exit codes: 0
+counted; 2 a path is missing, the transcript cannot be read, or the hub's warning mark could
+not be read.
 """
 
 from __future__ import annotations
@@ -297,6 +308,143 @@ def format_delivery_lines(stats: list[DeliveryStats]) -> list[str]:
     return lines
 
 
+@dataclass
+class SlipsStats:
+    """One seat's logged corrections, against each denominator they can be read by.
+
+    A row naming two seats counts once for each, which is why the three seats' row counts can
+    sum above the number of rows in the file; every run says so in its header. `rows_in_window`
+    holds the rows citing an entry inside the window and `rows_total` every row naming the seat,
+    which are the two figures that were quoted against each other by mistake. The densities are
+    rows per hundred: over posts in the window, over the same posts with all logged rows, and
+    over posts plus pass turns with all logged rows, the last being the one a reader reaches for
+    when they count a seat's turns rather than its prose.
+    """
+
+    seat: str
+    rows_in_window: int
+    rows_total: int
+    posts: int
+    passes: int
+    per_100_in_window: float
+    per_100_all_rows: float
+    per_100_turns: float
+
+
+def load_slips(path: Path) -> list[tuple[tuple[str, ...], list[int]]]:
+    """Returns `(seats, entries)` for each row of a corrections log.
+
+    Args:
+        path: The notes file, whose rows are a markdown table with a Seat and an Entry column.
+
+    Returns:
+        Rows in file order, without the header or the separator. `seats` is the Seat cell split
+        on commas, so a row credited to two seats names both; `entries` holds the numbers found
+        in the Entry cell and is empty when the row cites none, which is how a slip that was
+        never posted is left out of a window count without leaving the file.
+
+    Raises:
+        OSError: The notes file cannot be read.
+    """
+    rows: list[tuple[tuple[str, ...], list[int]]] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.startswith("| "):
+            continue
+        cells = [cell.strip() for cell in line.split("|")[1:-1]]
+        if len(cells) < 4 or cells[0] == "#" or not cells[0].strip("- "):
+            continue
+        seats = tuple(seat.strip() for seat in cells[2].split(",") if seat.strip())
+        entries = [int(found) for found in re.findall(r"\d+", cells[3])]
+        rows.append((seats, entries))
+    return rows
+
+
+def measure_slips(
+    slips: list[tuple[tuple[str, ...], list[int]]],
+    entries: list[tuple[int, str, str, str]],
+    since: int,
+    until: int,
+) -> list[SlipsStats]:
+    """Counts logged rows per hundred posts, from `load_slips` and `load_entries`.
+
+    Args:
+        slips: From `load_slips`.
+        entries: From `load_entries`, the window to count posts in. Pass the same `since` and
+            `until` used for it: a row can cite an entry outside the window it is read against.
+        since: First entry of the window, inclusive, matching `load_entries`.
+        until: Last entry of the window, exclusive, matching `load_entries`.
+
+    Returns:
+        One `SlipsStats` per seat that posted in the window, in `SEATS` order. A seat that never
+        posted is left out: a zero denominator would answer with a zero density, which reads as
+        a careful seat rather than an absent one.
+    """
+    out: list[SlipsStats] = []
+    for seat in SEATS:
+        posts = sum(1 for _seq, speaker, kind, _t in entries if speaker == seat and kind == "message")
+        if not posts:
+            continue
+        passes = sum(1 for _seq, speaker, kind, _t in entries if speaker == seat and kind == "pass")
+        named = [(seats, cited) for seats, cited in slips if seat in seats]
+        in_window = sum(
+            1
+            for _seats, cited in named
+            if any(since <= entry < until for entry in cited)
+        )
+        total = len(named)
+        out.append(
+            SlipsStats(
+                seat=seat,
+                rows_in_window=in_window,
+                rows_total=total,
+                posts=posts,
+                passes=passes,
+                per_100_in_window=round(100 * in_window / posts, 1),
+                per_100_all_rows=round(100 * total / posts, 1),
+                per_100_turns=round(100 * total / (posts + passes), 1),
+            )
+        )
+    return out
+
+
+def format_slips_lines(
+    stats: list[SlipsStats], slips_path: Path, since: int, until: int
+) -> list[str]:
+    """Returns the corrections count, naming every denominator beside its number.
+
+    Args:
+        stats: From `measure_slips`.
+        slips_path: The corrections log read, echoed so a quoted figure carries its source.
+        since: First entry of the window, echoed as the flag that produced it.
+        until: Last entry of the window, exclusive, echoed as the flag.
+
+    Returns:
+        A header naming the file, the window and the joint-row rule, then one line per seat,
+        then a key for the three densities; or one line saying no seat posted when the window
+        holds no posts, which is not the same as a board without corrections.
+    """
+    if not stats:
+        return [f"slips {slips_path}: no seat posted between {since} and {until}"]
+    lines = [
+        (
+            f"slips {slips_path}: rows per hundred posts, --since {since} --until {until}"
+            " (end excluded)"
+        ),
+        "  a row naming two seats counts for each, so the seat counts can exceed the row count",
+        "  a row is in the window when any entry it cites falls inside it, so a row citing",
+        "  two entries counts once, in whichever window holds either", 
+    ]
+    for s in stats:
+        lines.append(
+            f"  {s.seat:10} rows={s.rows_in_window}/{s.rows_total}"
+            f" posts={s.posts} passes={s.passes}"
+            f" per-100={s.per_100_in_window} (window rows / posts in window)"
+            f" {s.per_100_all_rows} (all rows / posts in window)"
+            f" {s.per_100_turns} (all rows / posts+passes in window)"
+        )
+    return lines
+
+
 def read_baseline(path: Path) -> dict[str, dict[str, dict[str, int]]]:
     """Returns the recorded numbers by seat and kind, empty when there is no baseline file.
 
@@ -435,6 +583,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--until", type=int, default=1 << 62)
     parser.add_argument("--kind", default="all", choices=["task", "discussion", "all"])
     parser.add_argument("--deliveries", action="store_true")
+    parser.add_argument("--slips", nargs="?", type=Path, default=None, const=Path(
+        "docs/notes/context-slips.md"))
     parser.add_argument("--transcript", type=Path)
     parser.add_argument("--baseline", type=Path)
     parser.add_argument("--record", action="store_true")
@@ -446,7 +596,7 @@ def main(argv: list[str]) -> int:
             raise  # `--help` asked for usage and a clean stop: pass both through to the caller.
         print(
             "usage: post_metrics.py [--since N] [--until N] [--kind task|discussion|all]"
-            " [--deliveries]",
+            " [--deliveries | --slips [PATH]]",
             file=sys.stderr,
         )
         return 2
@@ -474,6 +624,22 @@ def main(argv: list[str]) -> int:
             file=sys.stderr,
         )
         return 2
+    if opts.slips is not None:
+        # Before `_rules` for the same reason deliveries are: a corrections count needs the
+        # transcript and the notes file, and nothing the warning module holds.
+        try:
+            slips = load_slips(opts.slips)
+            entries = load_entries(transcript, opts.since, opts.until)
+        except OSError as exc:
+            print(f"post metrics: cannot read: {exc}", file=sys.stderr)
+            return 2
+        stats = measure_slips(slips, entries, opts.since, opts.until)
+        if opts.as_json:
+            print(json.dumps([asdict(s) for s in stats]))
+            return 0
+        print("\n".join(format_slips_lines(stats, opts.slips, opts.since, opts.until)))
+        return 0
+
     if opts.deliveries:
         # Deliberately before `_rules`: what a seat received is counted from the transcript alone,
         # so a broken or absent `length_check` cannot stop this half of the measurement.

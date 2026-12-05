@@ -429,3 +429,136 @@ def test_the_repository_has_a_baseline_the_script_can_read(tmp_path: Path) -> No
     assert set(baseline) == {"QwenFlash", "Claude", "Gemini"}
     assert all("task" in baseline[s] for s in baseline)
     assert all(baseline[s]["task"]["n"] > 0 for s in baseline)
+
+
+# ----- Corrections per hundred posts (--slips) --------------------------------------------
+
+def slips_log(tmp_path: Path, rows: list[str]) -> Path:
+    """Writes a corrections log with the repository's column order and these body rows."""
+    header = (
+        "| # | Date | Seat | Entry | Kind | What was claimed | What the record shows"
+        " | Caught by | Near compaction |"
+    )
+    path = tmp_path / "context-slips.md"
+    path.write_text(
+        "\n".join([header, "|---|---|---|---|---|---|---|---|---|", *rows]) + "\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def slip_row(index: int, seat: str, entry: str) -> str:
+    """One logged row naming `seat` and citing `entry`, in the log's column order."""
+    return (
+        f"| {index} | 2026-12-05 | {seat} | {entry} | unread result | claim"
+        " | record | Claude, 900 | no |"
+    )
+
+
+def _entries(tmp_path: Path, *pairs: tuple[int, str, str]) -> list:
+    """Writes `(seq, speaker, kind)` pairs as a transcript, read back as `load_entries` gives."""
+    path = transcript(
+        tmp_path,
+        [{"seq": seq, "kind": kind, "speaker": speaker, "text": "x"} for seq, speaker, kind in pairs],
+    )
+    return _PM.load_entries(path, 0, 1 << 62)
+
+
+def test_a_row_naming_two_seats_counts_for_each(tmp_path: Path) -> None:
+    """A joint row is the difference between 12 and 13 for one seat, so it is counted twice."""
+    log = slips_log(tmp_path, [slip_row(1, "QwenFlash", "900"),
+                               slip_row(2, "QwenFlash, Claude", "901")])
+    slips = _PM.load_slips(log)
+    stats = _PM.measure_slips(
+        slips, _entries(tmp_path, (900, "QwenFlash", "message"), (901, "Claude", "message")),
+        0,
+        1 << 62,
+    )
+    by_seat = {s.seat: s for s in stats}
+    assert (by_seat["QwenFlash"].rows_total, by_seat["Claude"].rows_total) == (2, 1)
+    assert by_seat["QwenFlash"].rows_in_window + by_seat["Claude"].rows_in_window == 3
+
+
+def test_a_row_is_in_a_window_holding_any_entry_it_cites(tmp_path: Path) -> None:
+    """Rows citing several entries are counted once, in either window - and the end excludes."""
+    log = slips_log(tmp_path, [slip_row(1, "Claude", "900, 940"), slip_row(2, "Claude", "940")])
+    slips = _PM.load_slips(log)
+    entries = _entries(tmp_path, (900, "Claude", "message"), (940, "Claude", "message"))
+    early = _PM.measure_slips(slips, entries, 845, 940)
+    assert early[0].rows_in_window == 1  # the second row cites only the excluded 940
+    late = _PM.measure_slips(slips, entries, 940, 1 << 62)
+    assert late[0].rows_in_window == 2  # both rows cite 940, which this window holds
+    assert late[0].rows_total == 2  # the total never depends on the window
+
+
+def test_a_row_citing_no_entry_leaves_the_window_count_but_not_the_log(tmp_path: Path) -> None:
+    """A slip that was never posted has no entry to fall in a window, but it happened."""
+    log = slips_log(tmp_path, [slip_row(1, "Claude", "none (never posted)")])
+    stats = _PM.measure_slips(
+        _PM.load_slips(log), _entries(tmp_path, (900, "Claude", "message")), 0, 1 << 62
+    )
+    assert (stats[0].rows_in_window, stats[0].rows_total) == (0, 1)
+
+
+def test_each_density_names_the_denominator_it_divided_by(tmp_path: Path) -> None:
+    """Three figures came out of one log by hand; a number now carries its divisor beside it."""
+    log = slips_log(tmp_path, [slip_row(1, "Claude", "900"), slip_row(2, "Claude", "9999")])
+    entries = _entries(
+        tmp_path,
+        (900, "Claude", "message"),
+        (901, "Claude", "message"),
+        (902, "Claude", "pass"),
+    )
+    stats = _PM.measure_slips(_PM.load_slips(log), entries, 845, 940)
+    lines = _PM.format_slips_lines(stats, log, 845, 940)
+    body = "\n".join(lines)
+    assert "--since 845 --until 940 (end excluded)" in body
+    assert "counts for each" in body and "any entry it cites" in body
+    assert "rows=1/2 posts=2 passes=1" in body
+    assert "50.0 (window rows / posts in window)" in body
+    assert "100.0 (all rows / posts in window)" in body
+    assert "66.7 (all rows / posts+passes in window)" in body
+
+
+def test_a_seat_that_never_posted_is_left_out_rather_than_reported_as_careful(
+    tmp_path: Path,
+) -> None:
+    """A zero denominator answers with a zero density, which reads as care, not absence."""
+    log = slips_log(tmp_path, [slip_row(1, "Gemini", "900"), slip_row(2, "Claude", "900")])
+    stats = _PM.measure_slips(
+        _PM.load_slips(log), _entries(tmp_path, (900, "Claude", "message")), 0, 1 << 62
+    )
+    assert [s.seat for s in stats] == ["Claude"]
+    assert stats[0].rows_total == 1  # Gemini's row is not attributed to the seat that posted
+
+
+def test_an_empty_window_says_no_seat_posted_rather_than_a_board_without_slips(
+    tmp_path: Path,
+) -> None:
+    """Both mean "nothing here", and only one of them is a clean board."""
+    log = slips_log(tmp_path, [slip_row(1, "Claude", "900")])
+    empty = _PM.measure_slips(_PM.load_slips(log), [], 845, 940)
+    line = "\n".join(_PM.format_slips_lines(empty, log, 845, 940))
+    assert line.startswith("slips ") and line.endswith(": no seat posted between 845 and 940")
+
+
+def test_slips_are_counted_without_the_hub_warning_module(tmp_path: Path, monkeypatch) -> None:
+    """The count needs a transcript and the log, so a broken `length_check` must not stop it."""
+    log = slips_log(tmp_path, [slip_row(1, "Claude", "900")])
+    path = transcript(tmp_path, [{"seq": 900, "kind": "message", "speaker": "Claude", "text": "x"}])
+    monkeypatch.chdir(tmp_path)  # no `src/roundtable/length_check.py` here
+    assert _PM.main(["--slips", str(log), "--transcript", str(path)]) == 0
+
+
+def test_the_repositories_log_is_parsed_row_by_row() -> None:
+    """A malformed row would vanish silently, so the real log is checked against its own rows."""
+    rows = [
+        line
+        for line in (_ROOT / "docs" / "notes" / "context-slips.md")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.startswith("| ") and not line.startswith("| # ")
+    ]
+    parsed = _PM.load_slips(_ROOT / "docs" / "notes" / "context-slips.md")
+    assert len(parsed) == len(rows)
+    assert all(set(seats) <= set(_PM.SEATS) for seats, _cited in parsed), "unknown seat named"
