@@ -4,6 +4,7 @@
  * Connects to the hub status, event, and line endpoints using native ES modules.
  */
 
+import { createAlertsController } from "./alerts.js";
 import { el, storageGet, storageSet } from "./dom.js";
 import { createOutboxController, parseHumanLineResponse } from "./outbox.js";
 import { createMessageRenderer, makeSeqMetaSpan } from "./render.js";
@@ -32,16 +33,6 @@ import { createTranscriptView } from "./transcript.js";
   const SIDEBAR_COLLAPSED_KEY = "rt:sidebar-collapsed";
   const SIDEBAR_OPEN_KEY = "rt:sidebar-open";
   const SIDEBAR_SECTIONS = ["tasks", "asks", "roster", "controls", "alerts", "limits"];
-  const ALERT_PREF_KEY = "rt:alerts";
-  const CHIME_GAP_S = 0.13;
-  const CHIME_PAUSE = [
-    { hz: 740, dur: 0.16 },
-    { hz: 494, dur: 0.3 },
-  ];
-  const CHIME_ASK = [
-    { hz: 659, dur: 0.14 },
-    { hz: 988, dur: 0.24 },
-  ];
 
   const state = {
     lastSeq: 0,
@@ -66,9 +57,6 @@ import { createTranscriptView } from "./transcript.js";
     tasksShowFinished: false,
     sidebarOpen: true,
     collapsedSidebarSections: new Set(),
-    alerts: { chime: true, notify: false },
-    lastStateName: null,
-    seenAskIds: null,
     sessionKey: null,
   };
 
@@ -161,6 +149,8 @@ import { createTranscriptView } from "./transcript.js";
       els.connLabel.textContent = "reconnecting...";
     }
   }
+
+  const alerts = createAlertsController({ els });
 
   const outbox = createOutboxController({
     els,
@@ -256,8 +246,7 @@ import { createTranscriptView } from "./transcript.js";
     state.status = s;
     if (s.session && state.sessionKey !== s.session) {
       initSessionStorage(s.session);
-      state.lastStateName = null;
-      state.seenAskIds = null;
+      alerts.resetBaselines();
     } else if (outbox.hasItems()) {
       outbox.render();
     }
@@ -327,7 +316,7 @@ import { createTranscriptView } from "./transcript.js";
     syncTasksFromStatus(s);
     renderRoster(s);
     syncAsksFromStatus(s);
-    syncAlertsFromStatus(s, stateName);
+    alerts.syncFromStatus(s, stateName);
     syncLimits(s.limits || {});
   }
 
@@ -738,132 +727,6 @@ import { createTranscriptView } from "./transcript.js";
         fetchAllAsks();
       }
     }
-  }
-
-  // The chime and desktop notification for the two moments the table waits on someone who
-  // is not looking at the page: the session entering `paused`, and an ask opening. Jim asked
-  // for it in his grab bag, and a lease that lapsed during an idle pause cost the table
-  // hours on 2026-12-03 because no screen said the session had stopped.
-  function loadAlertPrefs() {
-    const raw = storageGet(ALERT_PREF_KEY);
-    if (!raw) return;
-    try {
-      const saved = JSON.parse(raw);
-      if (!saved || typeof saved !== "object") return;
-      state.alerts.chime = saved.chime !== false;
-      state.alerts.notify = saved.notify === true;
-    } catch (_err) {
-      // A corrupt preference falls back to the defaults.
-    }
-  }
-
-  function saveAlertPrefs() {
-    storageSet(ALERT_PREF_KEY, JSON.stringify(state.alerts));
-  }
-
-  function notifyPermission() {
-    if (typeof window.Notification === "undefined") return "unsupported";
-    return window.Notification.permission || "default";
-  }
-
-  function applyAlertPrefs() {
-    if (!els.alertsChime || !els.alertsNotify) return;
-    els.alertsChime.checked = state.alerts.chime;
-    els.alertsNotify.checked = state.alerts.notify;
-    if (!els.alertsNotifyNote) return;
-    const permission = notifyPermission();
-    if (permission === "unsupported") {
-      els.alertsNotifyNote.textContent = "This browser has no desktop notifications.";
-    } else if (state.alerts.notify) {
-      els.alertsNotifyNote.textContent = "The browser allows notifications from this page.";
-    } else if (permission === "denied") {
-      els.alertsNotifyNote.textContent = "Blocked in the browser's site settings for this page.";
-    } else {
-      els.alertsNotifyNote.textContent = "Turns on once you answer the browser's permission prompt.";
-    }
-  }
-
-  let alertAudioCtx = null;
-
-  // One shared AudioContext, built on first use because a browser refuses to start one
-  // before a user gesture; a context left suspended is resumed in case a gesture has
-  // happened since it was made.
-  function alertAudio() {
-    const Ctor = window.AudioContext || window.webkitAudioContext;
-    if (!Ctor) return null;
-    if (!alertAudioCtx) {
-      try {
-        alertAudioCtx = new Ctor();
-      } catch (_err) {
-        return null;
-      }
-    }
-    if (alertAudioCtx.state === "suspended" && alertAudioCtx.resume) {
-      alertAudioCtx.resume().catch(() => {});
-    }
-    return alertAudioCtx;
-  }
-
-  function playChime(notes) {
-    if (!state.alerts.chime) return;
-    const ctx = alertAudio();
-    if (!ctx) return;
-    try {
-      const start = ctx.currentTime + 0.02;
-      notes.forEach((note, i) => {
-        const t0 = start + i * CHIME_GAP_S;
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = "sine";
-        osc.frequency.value = note.hz;
-        gain.gain.setValueAtTime(0.0001, t0);
-        gain.gain.exponentialRampToValueAtTime(0.18, t0 + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + note.dur);
-        osc.connect(gain).connect(ctx.destination);
-        osc.start(t0);
-        osc.stop(t0 + note.dur + 0.02);
-      });
-    } catch (_err) {
-      // A chime that cannot be built must not break the render that noticed the change.
-    }
-  }
-
-  function notifyDesktop(title, body) {
-    if (!state.alerts.notify || notifyPermission() !== "granted") return;
-    try {
-      new window.Notification(title, { body, tag: "round-table-hub" });
-    } catch (_err) {
-      // Some browsers only allow notifications from a service worker; the chime still fired.
-    }
-  }
-
-  function raiseAlert(title, body, notes) {
-    playChime(notes);
-    notifyDesktop(title, body);
-  }
-
-  // Raises an alert on the edge into `paused`, and for ask ids not seen open since the last
-  // status. Both baselines start unset, so the first status after a load or a session change
-  // records what is already true instead of chiming for it; an ask that is closed and then
-  // reopened counts as new, because closing drops it from the baseline.
-  function syncAlertsFromStatus(s, stateName) {
-    const previous = state.lastStateName;
-    state.lastStateName = stateName;
-    if (previous !== null && previous !== "paused" && stateName === "paused") {
-      raiseAlert("Round table paused", s.pause_reason || "The session is paused.", CHIME_PAUSE);
-    }
-    const openAsks = Array.isArray(s.asks) ? s.asks : [];
-    const openIds = new Set(openAsks.map((a) => a.id));
-    const seen = state.seenAskIds;
-    if (seen) {
-      const fresh = openAsks.filter((a) => !seen.has(a.id));
-      if (fresh.length > 0) {
-        const title = fresh.length === 1 ? `New ask ${fresh[0].id}` : `${fresh.length} new asks`;
-        const body = fresh.map((a) => `${a.id}: ${a.text}`).join("\n");
-        raiseAlert(title, body, CHIME_ASK);
-      }
-    }
-    state.seenAskIds = openIds;
   }
 
   // A seat's badge is the first state the hub knows the seat is in, in the order a reader
@@ -1458,46 +1321,7 @@ import { createTranscriptView } from "./transcript.js";
       }
     });
 
-    els.alertsChime.addEventListener("change", () => {
-      state.alerts.chime = els.alertsChime.checked;
-      saveAlertPrefs();
-    });
-
-    // The request has to be made inside the click for the browser to show its prompt, and
-    // the checkbox only reads on once the answer is known, so it never promises a
-    // notification the permission would block.
-    els.alertsNotify.addEventListener("change", async () => {
-      if (!els.alertsNotify.checked) {
-        state.alerts.notify = false;
-        saveAlertPrefs();
-        applyAlertPrefs();
-        return;
-      }
-      let permission = notifyPermission();
-      if (permission === "default") {
-        try {
-          permission = await window.Notification.requestPermission();
-        } catch (_err) {
-          permission = "denied";
-        }
-      }
-      state.alerts.notify = permission === "granted";
-      saveAlertPrefs();
-      applyAlertPrefs();
-    });
-
-    // A browser starts no audio before a gesture, so the first click or key primes the
-    // context the chime uses; without it, an alert that arrives before any interaction on
-    // this page load is dropped even with the preference on.
-    const unlockAlertAudio = () => {
-      if (state.alerts.chime) {
-        alertAudio();
-      }
-      window.removeEventListener("pointerdown", unlockAlertAudio);
-      window.removeEventListener("keydown", unlockAlertAudio);
-    };
-    window.addEventListener("pointerdown", unlockAlertAudio);
-    window.addEventListener("keydown", unlockAlertAudio);
+    alerts.bindEvents();
 
     els.lineInput.addEventListener("input", () => {
       if (state.historyIndex !== -1) {
@@ -1632,10 +1456,10 @@ import { createTranscriptView } from "./transcript.js";
     document.documentElement.dataset.rtMermaidPending = "0";
     document.documentElement.dataset.rtCatchupDone = "false";
     loadSidebarPrefs();
-    loadAlertPrefs();
+    alerts.loadPrefs();
     bindEvents();
     applySidebarState();
-    applyAlertPrefs();
+    alerts.applyPrefs();
     autoResizeComposer();
     setInterval(() => {
       if (state.status) {
