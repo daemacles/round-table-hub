@@ -18,7 +18,7 @@ def test_page_and_files_are_served(hub: HubProcess) -> None:
     assert page.status_code == 200
     assert "text/html" in page.headers["content-type"]
     assert page.headers.get("cache-control") == "no-cache"
-    for name in ("app.js", "time.js", "dom.js", "render.js", "app.css"):
+    for name in ("app.js", "time.js", "dom.js", "render.js", "outbox.js", "app.css"):
         asset = httpx.get(f"{hub.base}/ui/static/{name}")
         assert asset.status_code == 200
         assert asset.headers.get("cache-control") == "no-cache"
