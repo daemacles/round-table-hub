@@ -1,0 +1,114 @@
+"""Heads-down leases, rebuilt from the transcript the same way they change live.
+
+A lease is a seat's leave from the rotation while it works on a claimed task. The
+engine records each start, end and lapse as a system entry, and the book changes
+only by applying those entries, both as they are written and when a restart
+replays the transcript. Before this module the engine changed leases directly
+and restored them only from the snapshot an agreed restart records, so a hub
+that stopped without a vote came back with none (docs/changes/refactor-brief-1.md,
+"The one new finding"; `tests/test_replay_equivalence.py`).
+
+One change is not recorded: a renewal by `heartbeat` moves a lease's end without
+writing an entry, so as not to add a line to every seat's delivery on each
+renewal. A replay therefore restores a renewed lease to the end its last start
+recorded, which can be earlier than the live one; an agreed restart's snapshot
+still carries the renewed end exactly.
+"""
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import datetime
+
+from roundtable.entry import Entry, Kind
+
+# Event types that start a lease, and that end one.
+EV_START = "heads_down"
+EV_ENDS = frozenset({"heads_down_end", "lease_expired"})
+
+
+@dataclass
+class Lease:
+    """A heads-down seat's leave from the rotation while it works on a claimed task.
+
+    Attributes:
+        task: The task being worked on.
+        started: When the lease began, in Unix-epoch seconds; renewals cannot extend it past
+            this plus the `lease_max_s` limit.
+        until: When the lease lapses unless renewed, in Unix-epoch seconds.
+    """
+
+    task: str
+    started: float
+    until: float
+
+
+class LeaseBook:
+    """The running leases, by seat name.
+
+    State changes through `apply`, which the engine calls for every entry it writes and
+    every entry a restore replays, plus two direct changes that write no entry: `renew`
+    and `load`. Not thread-safe; the engine serializes access.
+    """
+
+    def __init__(self) -> None:
+        """Starts an empty book; a restore fills it by replaying the transcript."""
+        self._by_name: dict[str, Lease] = {}
+
+    def apply(self, entry: Entry, lease_s: float) -> None:
+        """Updates the book from one transcript entry, written live or replayed.
+
+        Args:
+            entry: Any entry. A post or pass ends its speaker's lease; lease start, end
+                and lapse events change the book; every other entry is ignored.
+            lease_s: The lease length in seconds, used only for a start event written
+                before events carried their end time.
+        """
+        if entry.kind in (Kind.MESSAGE, Kind.PASS):
+            # Speaking ends a seat's heads-down spell; a spell the same post asks for
+            # starts in a later entry.
+            self._by_name.pop(entry.speaker, None)
+            return
+        event = entry.event or {}
+        kind = event.get("type")
+        if kind == EV_START:
+            started = datetime.fromisoformat(entry.ts).timestamp()
+            until = event.get("until", started + lease_s)
+            self._by_name[event["name"]] = Lease(event["task"], started, until)
+        elif kind in EV_ENDS:
+            self._by_name.pop(event["name"], None)
+
+    def renew(self, name: str, until: float) -> None:
+        """Moves a running lease's end, without a transcript entry; see the module notes.
+
+        Args:
+            name: A seat holding a lease.
+            until: The new end, in Unix-epoch seconds.
+
+        Raises:
+            KeyError: The seat holds no lease.
+        """
+        self._by_name[name].until = until
+
+    def load(self, name: str, lease: Lease) -> None:
+        """Sets a lease from an agreed restart's snapshot, which carries renewals exactly."""
+        self._by_name[name] = lease
+
+    def get(self, name: str) -> Lease | None:
+        """Returns a seat's running lease, or `None`."""
+        return self._by_name.get(name)
+
+    def items(self) -> list[tuple[str, Lease]]:
+        """Returns every running lease with its seat name, as a list safe to change during."""
+        return list(self._by_name.items())
+
+    def __contains__(self, name: object) -> bool:
+        """Says whether a seat holds a running lease."""
+        return name in self._by_name
+
+    def __iter__(self) -> Iterator[str]:
+        """Iterates the names of seats holding a lease, over a copy safe to change during."""
+        return iter(list(self._by_name))
+
+    def __len__(self) -> int:
+        """Returns how many seats hold a running lease."""
+        return len(self._by_name)

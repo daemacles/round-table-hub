@@ -28,6 +28,7 @@ from enum import StrEnum
 from typing import Any
 
 from roundtable import asks as asks_mod
+from roundtable import leases as leases_mod
 from roundtable import mentions, messages
 from roundtable import restart_vote as rv
 from roundtable import tasks as tasks_mod
@@ -165,22 +166,6 @@ class Status:
 
 
 @dataclass
-class _Lease:
-    """A heads-down agent's leave from the rotation while it works on a claimed task.
-
-    Attributes:
-        task: The task being worked on.
-        started: When the lease began, in Unix-epoch seconds; renewals cannot extend it past
-            this plus the `lease_max_s` limit.
-        until: When the lease lapses unless renewed, in Unix-epoch seconds.
-    """
-
-    task: str
-    started: float
-    until: float
-
-
-@dataclass
 class _RoundTally:
     """What each seat did in the current round, for the all-pass and all-done rules."""
 
@@ -257,9 +242,9 @@ class Engine:
         self._asks = asks_mod.AskBook()
         # Units of work and their claims, derived like the asks.
         self._tasks = tasks_mod.TaskBook()
-        # Heads-down agents by seat name. Kept only in memory: a restart ends every lease,
-        # and the agents rejoin the rotation when they join again.
-        self._leases: dict[str, _Lease] = {}
+        # Heads-down agents by seat name, derived like the asks: a restore replays each
+        # lease's start and end, so a running lease survives any restart.
+        self._leases = leases_mod.LeaseBook()
         # True while paused because everyone still taking turns passed, or no one was left
         # to take one, while some agent was heads down or had not yet rejoined after a
         # restart; that agent finishing or rejoining resumes the session, since the seats
@@ -531,8 +516,8 @@ class Engine:
             tasks=new_tasks,
             task_updates=updates,
         )
-        # Speaking ends any heads-down spell; one requested in this post starts afresh.
-        self._end_lease(seat.name, record=False)
+        # Speaking ends any heads-down spell, which the book did when the post was applied;
+        # one requested in this post starts afresh.
         self._end_leases_on_finished_tasks()
         for task_id in heads_down:
             self._start_lease(seat.name, task_id)
@@ -813,7 +798,7 @@ class Engine:
 
         In Unix-epoch seconds, or `None` when nothing is due.
         """
-        due = [lease.until for lease in self._leases.values()]
+        due = [lease.until for _name, lease in self._leases.items()]
         if self._deadline is not None:
             due.append(self._deadline)
         return min(due) if due else None
@@ -830,9 +815,9 @@ class Engine:
         """
         now = self._clock()
         lapsed = False
-        for name, lease in list(self._leases.items()):
+        for name, lease in self._leases.items():
             if lease.until <= now:
-                del self._leases[name]
+                # Recording the lapse ends the lease, through the book's `apply`.
                 lapsed = True
                 self._system(
                     messages.ev_lease_expired(name, lease.task),
@@ -905,7 +890,7 @@ class Engine:
                     # from one whose agent has simply stopped calling, so the page says which.
                     "timed_out": s.timed_out,
                     "heads_down_until": (
-                        format_ts(self._leases[s.name].until)
+                        format_ts(self._leases.get(s.name).until)
                         if s.name in self._leases
                         else None
                     ),
@@ -985,6 +970,7 @@ class Engine:
         for entry in entries:
             engine._asks.apply(entry)
             engine._tasks.apply(entry)
+            engine._leases.apply(entry, engine.limits.lease_s)
             engine._round = max(engine._round, entry.round)
             ev = entry.event or {}
             kind = ev.get("type")
@@ -1191,7 +1177,7 @@ class Engine:
         if finished:
             if lease is None:
                 return messages.heartbeat_not_heads_down()
-            self._end_lease(seat.name, record=True)
+            self._end_lease(seat.name)
             if self._state is State.PAUSED and self._idle_pause:
                 try:
                     self.resume()
@@ -1202,15 +1188,15 @@ class Engine:
             return messages.heartbeat_finished()
         now = self._clock()
         if lease is None or lease.task != task.id:
-            self._end_lease(seat.name, record=False)
+            # A new start replaces the running lease when its event is applied.
             self._start_lease(seat.name, task.id)
         else:
             cap = lease.started + self.limits.lease_max_s
             if now >= cap:
                 raise Refusal(messages.refuse_lease_cap())
-            lease.until = min(now + self.limits.lease_s, cap)
+            self._leases.renew(seat.name, min(now + self.limits.lease_s, cap))
             self._touch()
-        return messages.heartbeat_ok(task.id, format_ts(self._leases[seat.name].until))
+        return messages.heartbeat_ok(task.id, format_ts(self._leases.get(seat.name).until))
 
     def mark_merged_by_hub(self, task_ids: list[str]) -> list[str]:
         """Records pushed tasks as merged on the hub's own authority, from evidence in git.
@@ -1294,23 +1280,21 @@ class Engine:
 
     def _start_lease(self, name: str, task_id: str) -> None:
         """Takes an agent out of the rotation while it works, and records that it did."""
-        now = self._clock()
-        self._leases[name] = _Lease(task_id, now, now + self.limits.lease_s)
+        until = self._clock() + self.limits.lease_s
+        # The event carries the end time, so a replay rebuilds the same lease.
         self._system(
-            messages.ev_heads_down(name, task_id, format_ts(now + self.limits.lease_s)),
-            {"type": "heads_down", "name": name, "task": task_id},
+            messages.ev_heads_down(name, task_id, format_ts(until)),
+            {"type": "heads_down", "name": name, "task": task_id, "until": until},
         )
 
-    def _end_lease(self, name: str, *, record: bool) -> None:
-        """Returns an agent to the rotation; with `record`, says so in the transcript."""
-        lease = self._leases.pop(name, None)
-        if lease is not None and record:
+    def _end_lease(self, name: str) -> None:
+        """Returns an agent to the rotation and records it; the record ends the lease."""
+        lease = self._leases.get(name)
+        if lease is not None:
             self._system(
                 messages.ev_back_from_heads_down(name, lease.task),
                 {"type": "heads_down_end", "name": name, "task": lease.task},
             )
-        elif lease is not None:
-            self._touch()
 
     def _end_leases_on_finished_tasks(self) -> None:
         """Ends the spells on work that is finished or no longer the leaseholder's.
@@ -1321,14 +1305,14 @@ class Engine:
         row 46). `tasks_mod.ACTIVE` is the set, so this sweep, `heartbeat` and
         `_heads_down_requests` agree on one rule.
         """
-        for name, lease in list(self._leases.items()):
+        for name, lease in self._leases.items():
             task = self._tasks.get(lease.task)
             if (
                 task is None
                 or task.status not in tasks_mod.ACTIVE
                 or task.claimed_by != name
             ):
-                self._end_lease(name, record=True)
+                self._end_lease(name)
 
     # ----- Requests to the human ------------------------------------------------------------
 
@@ -1464,16 +1448,18 @@ class Engine:
         self.restart_agreed = True
 
     def _restore_leases(self, agreed: dict[str, Any]) -> None:
-        """Gives back the heads-down leases recorded with an agreed restart, if still running.
+        """Sets each running lease to the end an agreed restart recorded for it.
 
-        Agents working in the background keep their leave from the rotation across the
-        restart, so the session does not wait on them (transcript of 2026-12-03, entry 365).
+        Replay already rebuilds every running lease, but only to the end its start
+        recorded; renewals write no entry (`roundtable.leases`). The snapshot carries the
+        renewed ends, so agents working in the background keep their full leave across
+        the restart (transcript of 2026-12-03, entry 365).
         """
         now = self._clock()
         for name, lease in (agreed.get("leases") or {}).items():
             if self._seat_by_name(name) is not None and lease["until"] > now:
-                self._leases[name] = _Lease(
-                    lease["task"], lease["started"], lease["until"]
+                self._leases.load(
+                    name, leases_mod.Lease(lease["task"], lease["started"], lease["until"])
                 )
 
     def asks(self, include_closed: bool = False) -> list[asks_mod.Ask]:
@@ -1792,6 +1778,7 @@ class Engine:
         self._entries.append(entry)
         self._asks.apply(entry)
         self._tasks.apply(entry)
+        self._leases.apply(entry, self.limits.lease_s)
         self._touch()
         return entry
 
