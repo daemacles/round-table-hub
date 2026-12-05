@@ -54,10 +54,16 @@ def decisions(
     tasks: dict[str, dict] | None,
     check_owns: bool = False,
     repo: Path = Path("."),
+    check_reviews: bool = False,
 ) -> list[tuple[str, str | None]]:
     """Runs `order` over branch names dated by their position and returns its decisions."""
     dated = [(b, str(1_700_000_000 + i)) for i, b in enumerate(rows)]
-    return task_order.order(dated, tasks, check_owns, "main", repo)
+    return task_order.order(dated, tasks, check_owns, "main", repo, check_reviews)
+
+
+def head_of(repo: Path, branch: str) -> str:
+    """Returns the full commit sha a branch points at, as a review's tip would name it."""
+    return git(repo, "rev-parse", f"{branch}^{{commit}}").strip()
 
 
 def commit_on(repo: Path, branch: str, path: str, content: str) -> None:
@@ -628,3 +634,108 @@ def test_a_missing_ledger_leaves_the_record_command_silent_on_stdout(
     )
     assert not record.exists()
     assert capsys.readouterr().out == ""
+
+
+# ----- A branch needs an approval at the commit being merged ----------------------------------
+
+
+def test_a_pushed_task_without_a_review_is_held(repo: Path) -> None:
+    # The rule that a seat reviews a tip before it lands is enforced today only by seats reading the
+    # ledger; T82 reached main that way with the approval recorded after the merge (#1002).
+    commit_on(repo, "agents/a", "src/a.py", "work\n")
+    tasks = ledger(
+        {
+            "id": "T1",
+            "branch": "agents/a",
+            "status": "pushed",
+            "needs": [],
+            "owns": ["src/a.py"],
+            "reviews": [],
+        }
+    )
+    held = decisions(["agents/a"], tasks, check_reviews=True, repo=repo)
+    assert len(held) == 1
+    branch, reason = held[0]
+    assert branch == "agents/a"
+    assert reason is not None and "T1" in reason and "no approve review" in reason
+
+
+def test_an_approval_of_an_older_tip_does_not_let_a_newer_commit_land(repo: Path) -> None:
+    # A force-push after the review is exactly the case: T83 moved 6bffdd3 -> 1a6c5c3 (#1002), so an
+    # approval must name the commit being merged, not any commit the branch once had.
+    commit_on(repo, "agents/a", "src/a.py", "reviewed\n")
+    reviewed = head_of(repo, "agents/a")
+    commit_on(repo, "agents/a", "src/a.py", "added after the review\n")
+    tasks = ledger(
+        {
+            "id": "T1",
+            "branch": "agents/a",
+            "status": "pushed",
+            "needs": [],
+            "owns": ["src/a.py"],
+            "reviews": [{"by": "other", "verdict": "approve", "tip": reviewed}],
+        }
+    )
+    assert decisions(["agents/a"], tasks, check_reviews=True, repo=repo)[0][1] is not None
+    # The same approval does license the commit it was made at.
+    git(repo, "reset", "-q", "--hard", reviewed)
+    assert decisions(["agents/a"], tasks, check_reviews=True, repo=repo) == [
+        ("agents/a", None)
+    ]
+
+
+def test_an_approval_at_the_tip_lets_the_branch_land(repo: Path) -> None:
+    # Seats record a short sha, so a prefix of the commit being merged is the same commit.
+    commit_on(repo, "agents/a", "src/a.py", "work\n")
+    tip = head_of(repo, "agents/a")
+    for recorded in (tip, tip[:7]):
+        tasks = ledger(
+            {
+                "id": "T1",
+                "branch": "agents/a",
+                "status": "pushed",
+                "needs": [],
+                "owns": ["src/a.py"],
+                "reviews": [{"by": "other", "verdict": "approve", "tip": recorded}],
+            }
+        )
+        assert decisions(["agents/a"], tasks, check_reviews=True, repo=repo) == [
+            ("agents/a", None)
+        ]
+
+
+def test_a_changes_verdict_is_not_an_approval(repo: Path) -> None:
+    commit_on(repo, "agents/a", "src/a.py", "work\n")
+    tasks = ledger(
+        {
+            "id": "T1",
+            "branch": "agents/a",
+            "status": "pushed",
+            "needs": [],
+            "owns": ["src/a.py"],
+            "reviews": [{"by": "other", "verdict": "changes", "tip": head_of(repo, "agents/a")}],
+        }
+    )
+    assert decisions(["agents/a"], tasks, check_reviews=True, repo=repo)[0][1] is not None
+
+
+def test_the_review_gate_says_nothing_about_a_branch_with_no_ledger(repo: Path) -> None:
+    # The override flag exists for this: a repository, or a branch, the table never tracked.
+    commit_on(repo, "agents/a", "src/a.py", "work\n")
+    assert decisions(["agents/a"], None, check_reviews=True, repo=repo) == [
+        ("agents/a", None)
+    ]
+    assert decisions(["agents/a"], ledger(), check_reviews=True, repo=repo) == [
+        ("agents/a", None)
+    ]
+
+
+def test_a_task_that_is_not_ready_needs_no_review_yet(repo: Path) -> None:
+    # Only work claiming to be ready is asked for an approval; an open task's branch is already
+    # held by its status, and asking twice would bury the real reason.
+    commit_on(repo, "agents/a", "src/a.py", "work\n")
+    tasks = ledger(
+        {"id": "T1", "branch": "agents/a", "status": "claimed", "needs": [], "owns": []}
+    )
+    held = decisions(["agents/a"], tasks, check_reviews=True, repo=repo)[0][1]
+    assert held is not None and "no approve review" not in held

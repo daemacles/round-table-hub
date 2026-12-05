@@ -44,10 +44,21 @@ def add_branch(repo: Path, branch: str, path: str) -> None:
     git(repo, "checkout", "-q", "main")
 
 
+def approval(repo: Path, branch: str) -> dict:
+    """Returns an approve review recorded at `branch`'s tip, as a reviewing seat writes one."""
+    tip = git(repo, "rev-parse", f"{branch}^{{commit}}").strip()
+    return {"by": "other", "verdict": "approve", "tip": tip[:7]}
+
+
 def write_ledger(repo: Path, *tasks: dict) -> None:
     """Writes the ledger the way the hub writes it, so the script reads a real shape."""
     body = {"tasks": list(tasks)}
     (repo / "transcripts" / "tasks.json").write_text(json.dumps(body, indent=1) + "\n")
+
+
+def approve_at_tip(repo: Path, branch: str, task_id: str) -> str:
+    """Returns the tip of `branch` as the seat who reviewed it would record it."""
+    return git(repo, "rev-parse", f"{branch}^{{commit}}").strip()
 
 
 def run(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -84,6 +95,7 @@ def test_a_pushed_task_lands_and_the_script_says_what_to_post(repo: Path) -> Non
             "id": "T1",
             "branch": "agents/a",
             "status": "pushed",
+            "reviews": [approval(repo, "agents/a")],
             "owns": ["src/a.py"],
             "needs": [],
         },
@@ -153,6 +165,7 @@ def test_an_untracked_branch_lands_and_is_named(repo: Path) -> None:
             "id": "T1",
             "branch": "agents/a",
             "status": "pushed",
+            "reviews": [approval(repo, "agents/a")],
             "owns": ["src/a.py"],
             "needs": [],
         },
@@ -200,6 +213,7 @@ def test_a_merge_records_the_task_so_a_restart_can_see_it(repo: Path) -> None:
             "id": "T1",
             "branch": "agents/a",
             "status": "pushed",
+            "reviews": [approval(repo, "agents/a")],
             "owns": ["src/a.py"],
             "needs": [],
         },
@@ -221,6 +235,7 @@ def test_two_runs_accumulate(repo: Path) -> None:
             "id": "T1",
             "branch": "agents/a",
             "status": "pushed",
+            "reviews": [approval(repo, "agents/a")],
             "owns": ["src/a.py"],
             "needs": [],
         },
@@ -240,6 +255,7 @@ def test_two_runs_accumulate(repo: Path) -> None:
             "id": "T2",
             "branch": "agents/b",
             "status": "pushed",
+            "reviews": [approval(repo, "agents/b")],
             "owns": ["src/b.py"],
             "needs": [],
         },
@@ -268,6 +284,7 @@ def test_the_restart_is_offered_before_the_paste(repo: Path) -> None:
             "id": "T1",
             "branch": "agents/a",
             "status": "pushed",
+            "reviews": [approval(repo, "agents/a")],
             "owns": ["src/a.py"],
             "needs": [],
         },
@@ -380,6 +397,11 @@ def test_only_keeps_the_ledgers_order(
     # Two versions of this test have now passed by accident — once with no ledger at all, then with
     # one whose tasks were unordered — both times because the commits shared a second and the tie
     # fell to the ref name (entry 434).
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-12-03T00:00:00")
+    add_branch(repo, "agents/b", "src/b.py")
+    monkeypatch.delenv("GIT_COMMITTER_DATE")
+    add_branch(repo, "agents/a", "src/a.py")
+    # The ledger is written after the commits because each approval names the commit it reviewed.
     write_ledger(
         repo,
         {
@@ -388,6 +410,7 @@ def test_only_keeps_the_ledgers_order(
             "status": "pushed",
             "owns": ["src/a.py"],
             "needs": [],
+            "reviews": [approval(repo, "agents/a")],
         },
         {
             "id": "T2",
@@ -395,12 +418,9 @@ def test_only_keeps_the_ledgers_order(
             "status": "pushed",
             "owns": ["src/b.py"],
             "needs": ["T1"],
+            "reviews": [approval(repo, "agents/b")],
         },
     )
-    monkeypatch.setenv("GIT_COMMITTER_DATE", "2026-12-03T00:00:00")
-    add_branch(repo, "agents/b", "src/b.py")
-    monkeypatch.delenv("GIT_COMMITTER_DATE")
-    add_branch(repo, "agents/a", "src/a.py")
     out = run(repo, "--only", "agents/a", "--only", "agents/b")
     assert out.returncode == 0, out.stdout + out.stderr
     assert merged_already(repo, "agents/a") and merged_already(repo, "agents/b")
@@ -463,6 +483,7 @@ def test_failed_tests_write_no_record_and_keep_the_branch(repo: Path) -> None:
             "id": "T1",
             "branch": "agents/a",
             "status": "pushed",
+            "reviews": [approval(repo, "agents/a")],
             "owns": ["src/a.py"],
             "needs": [],
         },
@@ -488,6 +509,7 @@ def test_the_default_test_command_fails_a_repository_with_no_tests(
             "id": "T1",
             "branch": "agents/a",
             "status": "pushed",
+            "reviews": [approval(repo, "agents/a")],
             "owns": ["src/a.py"],
             "needs": [],
         },
@@ -523,6 +545,7 @@ def test_only_succeeds_although_an_unrelated_branch_is_held(repo: Path) -> None:
             "id": "T1",
             "branch": "agents/a",
             "status": "pushed",
+            "reviews": [approval(repo, "agents/a")],
             "owns": ["src/a.py"],
             "needs": [],
         },
@@ -654,5 +677,64 @@ def test_the_width_check_can_be_skipped(repo: Path) -> None:
     commit_on(repo, "agents/a", "docs/note.md", WIDE + "\n")
     git(repo, "checkout", "-q", "main")
     out = run(repo, "--no-md-wrap")
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert merged_already(repo, "agents/a")
+
+
+# ----- A pushed task needs an approval at its tip before the script merges it -------------------
+
+
+def test_a_pushed_task_without_a_review_is_held_and_a_flag_lands_it(repo: Path) -> None:
+    # The rule that another seat reviews a tip before it lands was enforced only by seats reading
+    # the ledger, so a reviewer that landed first and approved second merged unreviewed work and
+    # nobody stopped it (#1002). The script is where that becomes a check.
+    add_branch(repo, "agents/a", "src/a.py")
+    write_ledger(
+        repo,
+        {
+            "id": "T1",
+            "branch": "agents/a",
+            "status": "pushed",
+            "owns": ["src/a.py"],
+            "needs": [],
+            "reviews": [],
+        },
+    )
+    out = run(repo)
+    assert out.returncode == 1, out.stdout + out.stderr
+    assert "Held back by the task ledger: agents/a" in out.stdout
+    assert "no approve review" in out.stdout
+    assert not merged_already(repo, "agents/a")
+
+    allowed = run(repo, "--allow-unreviewed")
+    assert allowed.returncode == 0, allowed.stdout + allowed.stderr
+    assert merged_already(repo, "agents/a")
+
+
+def test_an_approval_at_the_tip_lands_without_the_flag(repo: Path) -> None:
+    add_branch(repo, "agents/a", "src/a.py")
+    tip = approve_at_tip(repo, "agents/a", "T1")
+    write_ledger(
+        repo,
+        {
+            "id": "T1",
+            "branch": "agents/a",
+            "status": "pushed",
+            "owns": ["src/a.py"],
+            "needs": [],
+            "reviews": [{"by": "other", "verdict": "approve", "tip": tip[:7]}],
+        },
+    )
+    out = run(repo)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert merged_already(repo, "agents/a")
+
+
+def test_a_branch_the_ledger_does_not_know_still_lands(repo: Path) -> None:
+    # The override flag exists for a repository the table never tracked, so the gate must not
+    # invent a ledger requirement where there is no task to review.
+    add_branch(repo, "agents/a", "src/a.py")
+    write_ledger(repo)
+    out = run(repo)
     assert out.returncode == 0, out.stdout + out.stderr
     assert merged_already(repo, "agents/a")

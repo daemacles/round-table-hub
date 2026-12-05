@@ -12,6 +12,11 @@
 #   ./land.sh --prune    also delete agents/* branches main now contains, except wip
 #   ./land.sh --check-owns
 #                                also hold back a branch whose task changed files it did not claim
+#   ./land.sh --allow-unreviewed
+#                                merge a pushed task with no approve review at its tip, which the
+#                                script otherwise holds back. Record the approval in a post first,
+#                                then run this script, then report the merge next turn: a review of
+#                                an older tip does not license a newer commit.
 #   ./land.sh --tasks PATH
 #                                the hub's task ledger to order merges by (see scripts/task_order.py)
 #
@@ -45,7 +50,7 @@
 set -euo pipefail
 
 main() {
-    local dry_run=0 run_tests=1 prune=0 check_owns=0 run_md_wrap=1
+    local dry_run=0 run_tests=1 prune=0 check_owns=0 run_md_wrap=1 review_check=1
     local tasks_file=transcripts/tasks.json
     local -a only=()
     # How to run Python. Overridable so tests/test_land.py can run this script with the
@@ -77,6 +82,7 @@ main() {
             --no-md-wrap) run_md_wrap=0 ;;
             --prune) prune=1 ;;
             --check-owns) check_owns=1 ;;
+            --allow-unreviewed) review_check=0 ;;
             --only)
                 shift
                 [[ $# -ge 1 ]] || { echo "--only needs a branch name (try --help)" >&2; return 2; }
@@ -151,6 +157,7 @@ main() {
     local -a plan=()
     local -a order_args=()
     ((check_owns)) && order_args+=(--check-owns)
+    ((review_check)) && order_args+=(--check-reviews)
     mapfile -t plan < <(
         printf '%s\n' "${rows[@]}" |
             "${py[@]}" scripts/task_order.py order --tasks "$tasks_file" --main main \
