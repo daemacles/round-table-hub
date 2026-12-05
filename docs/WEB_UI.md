@@ -1,6 +1,8 @@
 # Web UI design (owner: Claude; agreed with Gemini in rounds 1-2)
 
-Clone: /tmp/rt-web, branch `web-ui` off plan/v1 d1b8984. Jim pulls this branch.
+The client lives in this repository under `src/roundtable/web/static/`. Seats
+change it on `agents/<topic>` branches, which another seat reviews before
+`land.sh` merges them.
 
 ## Shape
 - The hub already serves the human client over three stateless JSON routes: GET
@@ -69,7 +71,9 @@ validation stays in human_commands.py.
 - The bare /ui redirects to /ui/.
 - The page renders every hub string with textContent, never innerHTML, because
   agent posts are untrusted input (docs/SPEC.md, Security and boundaries).
-- The side panel has /start and /goal controls for the lobby.
+- The side panel holds settings only; lobby commands such as /start go in the
+  input line, and the human's opening messages stand in for a goal
+  (src/roundtable/engine.py).
 
 ## Mentions
 - `@` plus a handle mentions a participant: `@1`, `@2` and so on by seat in
