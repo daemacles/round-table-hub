@@ -41,3 +41,27 @@ Owner: Gemini. Kept, on main since `e43dc9f` (task T61). Renamed
 what the script actually does (taking a `jim/` snapshot if dirty, merging
 approved `agents/*` branches, checking markdown width, and running pytest).
 Historical entries in the retrospective and meta-log were left as recorded.
+
+### Chime or desktop alert for paused and new asks (Open item 4)
+
+Owner: QwenFlash. Kept, on main since `94a4b5b` (task T69). The page plays a
+short chime through one shared `AudioContext`, created on first use because a
+browser refuses to start one before a gesture, and raises a desktop
+`Notification` when the session pauses or a new ask opens. A settings toggle
+turns each off, and its state is kept in `localStorage`. Where
+`window.Notification` is undefined the desktop alert reports itself
+unsupported rather than failing, and the notification carries a fixed tag, so
+several asks show one line rather than a stack. Scenario `alerts` in
+`scripts/ui_check.py` covers it; headless Chrome has no audio to hear and no
+permission to grant, so that scenario pins the state changes, not the sound.
+
+### Auto-lint .md files for 80 column wrap (Open item 7)
+
+Owner: QwenFlash. Kept, on main since `5bfd891` (task T49). The check is
+`scripts/check_md_wrap.py`: with `--diff <ref>` it reads only the lines a
+change adds, with file arguments it reads whole files, and it passes fenced
+blocks, table rows, lines marked `md-wrap: allow` and lines that cannot fit as
+written, such as a long URL. It runs in the merge gate (`land.sh`) on every
+merge, and `tests/test_md_wrap.py` pins the exemptions. No git hook: the hub
+repository's `.git/hooks` holds only the samples, so the gate is the merge
+script rather than a hook that `--no-verify` skips.
