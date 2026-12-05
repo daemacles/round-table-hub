@@ -19,8 +19,13 @@ from pathlib import Path
 # Longest one git call may take, in seconds, before that token is let through unchecked.
 GIT_TIMEOUT_S = 10
 
-# A fenced code block, from its opening fence to the matching closing fence or the end.
-_FENCE = re.compile(r"^(```|~~~).*?(^\1[ \t]*$|\Z)", re.MULTILINE | re.DOTALL)
+# A fenced code block, from its opening fence to the matching closing fence or the end. CommonMark
+# lets a fence sit up to three spaces in, and posts indent examples inside list items and under
+# headings, so an anchored fence let a hash inside an indented example read as a claim (entry 1851).
+# A four-space indented block is code too, and is deliberately not masked: telling a code block from
+# a list continuation needs a markdown parser, and a guard that silently skipped real claims inside
+# list items would fail the one way nobody notices.
+_FENCE = re.compile(r"^ {0,3}(```|~~~).*?(?:^ {0,3}\1[ \t]*$|\Z)", re.MULTILINE | re.DOTALL)
 # An inline code span that holds nothing but 7 to 40 lowercase hex digits.
 _HEX_SPAN = re.compile(r"`([0-9a-f]{7,40})`")
 
