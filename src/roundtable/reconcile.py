@@ -102,7 +102,12 @@ def pushed_branch_checker(repo: Path) -> BranchCheck:
                 "push your commits before marking the task pushed."
             )
         code = run(
-            ["merge-base", "--is-ancestor", f"refs/heads/{branch}", f"refs/heads/{MAIN}"]
+            [
+                "merge-base",
+                "--is-ancestor",
+                f"refs/heads/{branch}",
+                f"refs/heads/{MAIN}",
+            ]
         )
         if code == 0:
             return (
@@ -242,6 +247,39 @@ def _recorded_commit_landed(run: Runner, sha: str | None) -> bool | None:
         return True
     code = run(["merge-base", "--is-ancestor", sha, MAIN])
     return {0: True, 1: False}.get(code)
+
+
+def landed_commits(
+    record: Path | None, run: Runner
+) -> tuple[dict[str, str], list[str]]:
+    """Returns each landed task's commit, keeping only what git confirms is on main.
+
+    The merged tail a seat reads on every turn names the commit its task landed as, and a
+    name a seat typed is worth nothing - tonight's slips log is seven rows of exactly that.
+    `land.sh` writes the record, and each commit it names is verified here with the same
+    ancestor check the reconciler uses, so the hub states only what the store can show.
+
+    Args:
+        record: Where `land.sh` keeps its merge record, normally beside the ledger; `None`
+            or absent means nothing has been recorded.
+        run: Runs one git command and returns its exit code; see `git_runner`.
+
+    Returns:
+        Task name to full commit name, for recorded tasks whose commit git places on `main`
+        - a recorded-but-absent commit names nothing, since the tip may have been amended -
+        and warnings for a record that could not be read.
+    """
+    if record is None:
+        return {}, []
+    recorded, warnings = read_merge_record(record)
+    if not recorded:
+        return {}, warnings
+    landed = {
+        task: sha
+        for task, sha in recorded.items()
+        if sha and _recorded_commit_landed(run, sha) is True
+    }
+    return landed, warnings
 
 
 def reconcile_merged(

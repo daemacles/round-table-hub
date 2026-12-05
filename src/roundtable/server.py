@@ -33,7 +33,7 @@ from starlette.responses import JSONResponse
 
 from roundtable import entry_check as ec
 from roundtable import hash_check as hc
-from roundtable import messages
+from roundtable import messages, reconcile
 from roundtable import restart_vote as rv
 from roundtable import tasks as tasks_mod
 from roundtable.console import Console
@@ -154,6 +154,9 @@ class Hub:
         self._changed = asyncio.Event()
         self._stopping = False
         self.tasks_file = tasks_file
+        # Set by `use_repository`; without one there is no store to read a merge record from.
+        self.repo: Path | None = None
+        self._landed: tuple[tuple[int, int], dict[str, str]] | None = None
         # The task-list version last written to the tasks file; -1 forces the first write.
         self._tasks_written = -1
         self._write_tasks_file()
@@ -197,6 +200,32 @@ class Hub:
                 repo, warn=lambda line: self.console.warn(f"warning: {line}")
             )
             self.commit_exists = hc.commit_checker(repo)
+            self.repo = repo
+
+    def _landed_commits(self) -> dict[str, str]:
+        """Returns the commit each landed task landed as, cached while the record is unchanged.
+
+        `land.sh` writes the record beside the ledger when it merges; the hub verifies each
+        commit it names against `main` and shows only those. Outside a git repository, or
+        before the first recorded merge, the answer is simply no commits.
+        """
+        if self.tasks_file is None or self.repo is None:
+            return {}
+        record = self.tasks_file.parent / "merged.json"
+        try:
+            stamp = record.stat()
+        except OSError:
+            return {}
+        key = (stamp.st_mtime_ns, stamp.st_size)
+        if self._landed is not None and self._landed[0] == key:
+            return self._landed[1]
+        shas, warnings = reconcile.landed_commits(
+            record, reconcile.git_runner(self.repo)
+        )
+        for line in warnings:
+            self.console.warn(f"warning: {line}")
+        self._landed = (key, shas)
+        return shas
 
     # ----- Change notification ---------------------------------------------------------------
 
@@ -324,7 +353,9 @@ class Hub:
                 if self.commit_exists
                 else []
             )
-            return messages.next_after_post(seq, unresolved, ec.future_entries(text, seq))
+            return messages.next_after_post(
+                seq, unresolved, ec.future_entries(text, seq)
+            )
 
         @mcp.tool(description=TOOL_READ)
         async def read_transcript(key: str, since_seq: int = 0, limit: int = 50) -> str:
@@ -495,7 +526,8 @@ class Hub:
                     self.engine.task_json(t)
                     for t in self.engine.tasks(include_finished=True)
                     if t.status == tasks_mod.MERGED
-                ]
+                ],
+                self._landed_commits(),
             )
         named = [
             word

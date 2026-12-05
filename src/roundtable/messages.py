@@ -723,7 +723,9 @@ def render_tasks(tasks: list[dict[str, Any]]) -> str:
 RECENT_MERGED = 5
 
 
-def render_recently_merged(tasks: list[dict[str, Any]]) -> str:
+def render_recently_merged(
+    tasks: list[dict[str, Any]], shas: dict[str, str] | None = None
+) -> str:
     """Lists the last few merged tasks for the token holder, so finished work stays in view.
 
     A seat whose context is summarized loses which tasks finished: one summary kept none of
@@ -734,6 +736,8 @@ def render_recently_merged(tasks: list[dict[str, Any]]) -> str:
 
     Args:
         tasks: Merged tasks as the engine's JSON-ready mappings, in any order.
+        shas: Task name to commit name, for the tasks whose landing the hub could verify;
+            a task missing from it is listed without a commit rather than with a guess.
 
     Returns:
         A block of at most `RECENT_MERGED` lines, oldest first, ending in a blank line, or
@@ -742,14 +746,17 @@ def render_recently_merged(tasks: list[dict[str, Any]]) -> str:
     recent = sorted(tasks, key=lambda t: t["updated_seq"])[-RECENT_MERGED:]
     if not recent:
         return ""
-    rows = "".join(f"  {_merged_line(t)}\n" for t in recent)
+    rows = "".join(f"  {_merged_line(t, (shas or {}).get(t['id']))}\n" for t in recent)
     return f"Recently merged:\n{rows}\n"
 
 
-def _merged_line(task: dict[str, Any]) -> str:
-    """Formats one merged task as a line: name, the entry that recorded it, title, branch."""
+def _merged_line(task: dict[str, Any], sha: str | None) -> str:
+    """Formats one merged task: name, the entry that recorded it, title, branch, commit."""
     branch = f" (branch {task['branch']})" if task.get("branch") else ""
-    return f"{task['id']} merged at #{task['updated_seq']}: {task['title']}{branch}"
+    return (
+        f"{task['id']} merged at #{task['updated_seq']}: {task['title']}{branch}"
+        + (f" ({sha[:9]})" if sha else "")
+    )
 
 
 def _task_line(task: dict[str, Any]) -> str:

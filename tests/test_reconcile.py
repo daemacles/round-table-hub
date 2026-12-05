@@ -16,7 +16,8 @@ from test_engine import seated
 
 from roundtable.engine import Engine
 from roundtable.limits import Limits
-from roundtable.reconcile import git_runner, reconcile_merged
+from roundtable.messages import render_recently_merged
+from roundtable.reconcile import git_runner, landed_commits, reconcile_merged
 
 
 def pushed_ledger() -> tuple[Engine, list, object]:
@@ -251,3 +252,100 @@ def test_a_commit_git_cannot_answer_about_still_leaves_the_record_in_charge(
         # T2 earns its own warning for the same silence, which is the rule from entry 380; what
         # must not happen is the recorded commit being read as evidence against the record.
         assert not any("sha-1" in w for w in warnings), branchless
+
+
+# ----- The commit a task landed as, for the merged tail ----------------------------------------
+
+
+def landed_repo(tmp_path: Path) -> tuple[object, Path]:
+    """Builds a repository with one commit on `main` and one only on a branch.
+
+    Returns:
+        The git runner for that repository, and where its merge record should live.
+    """
+
+    def git(*args: str) -> None:
+        subprocess.run(
+            ["git", "-C", str(tmp_path), *args], check=True, capture_output=True
+        )
+
+    git("init", "-q", "-b", "main")
+    git(
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.invalid",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "on main",
+    )
+    git("checkout", "-q", "-b", "off-main")
+    git(
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.invalid",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "not on main",
+    )
+    return git_runner(tmp_path), tmp_path / "merged.json"
+
+
+def test_landed_commits_returns_only_commits_git_confirms_on_main(
+    tmp_path: Path,
+) -> None:
+    """The tail names a commit the store checked, never one a seat typed."""
+    run, record = landed_repo(tmp_path)
+    on_main = subprocess.run(
+        ["git", "-C", str(tmp_path), "rev-parse", "main"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    record.write_text(
+        f'{{"merged": [{{"id": "T1", "sha": "{on_main}"}}, {{"id": "T2", '
+        f'"sha": "{"0" * 40}"}}, {{"id": "T3", "sha": "{"d" * 40}"}}, {{"id": "T4"}}]}}'
+    )
+    shas, warnings = landed_commits(record, run)
+    assert shas == {"T1": on_main}
+    assert warnings == []
+
+
+def test_landed_commits_says_so_when_the_record_or_git_is_missing(
+    tmp_path: Path,
+) -> None:
+    """No record and no git are both answered with no commits, and a warning, not a guess."""
+    missing = tmp_path / "merged.json"
+    shas, warnings = landed_commits(missing, git_runner(tmp_path / "no-repo"))
+    assert shas == {} and warnings == []
+    run, record = landed_repo(tmp_path)
+    record.write_text("not json")
+    shas, warnings = landed_commits(record, run)
+    assert shas == {} and len(warnings) == 1 and "cannot read" in warnings[0]
+
+
+def test_landed_commits_reads_both_shapes_the_record_has_ever_used(
+    tmp_path: Path,
+) -> None:
+    """Bare names predate the sha; they are read, and they answer with no commit."""
+    run, record = landed_repo(tmp_path)
+    record.write_text('{"merged": ["T5", {"id": "T6"}]}')
+    shas, warnings = landed_commits(record, run)
+    assert shas == {} and warnings == []
+
+
+def test_the_merged_tail_prints_a_verified_commit_and_omits_an_unverified_one() -> None:
+    """The line a seat reads: a commit for the task git confirmed, nothing for the rest."""
+    tasks = [
+        {"id": "T1", "title": "one", "updated_seq": 5, "branch": "agents/one"},
+        {"id": "T2", "title": "two", "updated_seq": 6},
+    ]
+    block = render_recently_merged(tasks, {"T1": "abc1234567890def"})
+    assert "T1 merged at #5: one (branch agents/one) (abc123456)" in block
+    assert block.index("T1") < block.index("T2")
+    assert "T2 merged at #6: two" in block and "T2 merged at #6: two ()" not in block
