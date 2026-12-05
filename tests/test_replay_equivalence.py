@@ -52,35 +52,22 @@ def restored(stored: list[Entry], clock: FakeClock) -> Engine:
     return Engine.restore(list(stored), Limits(), sink=lambda _e: None, clock=clock)
 
 
-def without_leases(state: dict[str, Any]) -> dict[str, Any]:
-    """Drops every lease field and the open restart vote.
-
-    Both are pinned by their own expected-failure tests below, so this
-    comparison covers everything else.
-    """
+def without_vote(state: dict[str, Any]) -> dict[str, Any]:
+    """Drops the open restart vote, which its own expected-failure test pins below."""
     state = dict(state)
-    state.pop("leases")
     state.pop("restart")
-    state["roster"] = [
-        {k: v for k, v in seat.items() if k != "heads_down_until"}
-        for seat in state["roster"]
-    ]
-    state["tasks"] = [
-        {k: v for k, v in task.items() if k != "heads_down_until"}
-        for task in state["tasks"]
-    ]
     return state
 
 
-def test_a_restore_rebuilds_rounds_seats_asks_and_tasks() -> None:
+def test_a_restore_rebuilds_rounds_seats_asks_tasks_and_leases() -> None:
     # Each checkpoint exercises one more kind of event; a restore at any of
     # them must agree with the live engine on everything meant to survive.
     engine, stored, clock, (a, b, c) = started(lease_s=600)
     names = ("a", "b", "c")
 
     def check(label: str) -> None:
-        live = without_leases(durable(engine, names))
-        again = without_leases(durable(restored(stored, clock), names))
+        live = without_vote(durable(engine, names))
+        again = without_vote(durable(restored(stored, clock), names))
         assert again == live, label
 
     check("started")
@@ -98,21 +85,24 @@ def test_a_restore_rebuilds_rounds_seats_asks_and_tasks() -> None:
     check("a cancelled proposal")
     engine.close_ask("A1")
     check("a closed ask")
-    engine.post(a, "", kind="pass", done=True)
-    engine.post(b, "", kind="pass", done=True)
-    engine.post(c, "", kind="pass", done=True)
+    keys = {"a": a, "b": b, "c": c}
+    key = keys[engine.status().holder]
+    engine.post(
+        key,
+        "going heads down",
+        tasks=[{"title": "lease work", "owns": ["v/"], "heads_down": True}],
+    )
+    check("a heads-down lease")
+    for _ in range(2):
+        engine.post(keys[engine.status().holder], "speaking while a seat works")
+    check("a lease that outlives other seats' posts")
+    engine.heartbeat(key, "T2", finished=True)
+    check("a lease ended by heartbeat")
+    for _ in range(3):
+        engine.post(keys[engine.status().holder], "", kind="pass", done=True)
     check("a round that ends in a pause")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Leases come back only from an agreed restart's snapshot, not from the "
-        "heads_down events the transcript holds; step 2 of "
-        "docs/changes/refactor-brief-1.md fixes this, and the strict marker then "
-        "fails the suite until it is removed."
-    ),
-)
 def test_a_restore_without_an_agreed_restart_keeps_a_running_lease() -> None:
     # A hub that stops without a vote, such as a crash, must come back with the
     # heads-down spell the transcript says is still running.
