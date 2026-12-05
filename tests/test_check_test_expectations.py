@@ -1,8 +1,8 @@
 """Tests for `scripts/check_test_expectations.py`, the report of checks a change removes.
 
-Two kinds are covered: the expectations a branch takes out of the test files, and the gates it takes
-out of `land.sh`. Both are read from a real repository, because both are a claim about a branch's own
-diff rather than about the tree it sits in.
+Three kinds are covered: the expectations a branch takes out of the test files, the checks it takes
+out of `land.sh`, and the gate switches it turns off there. All are read from a real repository,
+because each is a claim about a branch's own diff rather than about the tree it sits in.
 
 Every case is a real repository: the script's job is to tell what a branch took away from the tests
 against what the branch point held, and only git history decides that. The base is taken as the
@@ -13,6 +13,7 @@ The script is a standalone program, not an installed module, so it is imported b
 """
 
 import importlib.util
+import subprocess
 import sys
 from pathlib import Path
 
@@ -276,8 +277,13 @@ def test_a_test_file_that_does_not_parse_yields_nothing(in_repo) -> None:
 
 
 _LAND = """#!/usr/bin/env bash
+# Each gate is on unless a flag turns it off, and the options reach the ledger checker through an
+# append, which is how the real merge gate is written.
 ruff=(uv run python -m ruff check)
 test_cmd=("${py[@]}" -m pytest -q -n 12)
+run_lint=1
+review_check=1
+((review_check)) && order_args+=(--check-owns)
 if ! "${py[@]}" scripts/check_md_wrap.py --diff "$start"; then
     exit 1
 fi
@@ -303,6 +309,17 @@ _DOC_LINT = 'if ! "${ruff[@]}" --select D .; then\n    exit 1\nfi\n'
 # bash, because a fixture that does not parse would pass a test for the wrong reason.
 _COMMENTED_LINT = '# if ! "${ruff[@]}" --select D .; then\n#     exit 1\n# fi\n'
 _WEAKENED_LINT = 'if ! "${ruff[@]}" . || true; then\n    exit 1\nfi\n'
+# The two lines a branch can weaken without touching anything that runs a check.
+_REVIEW_DEFAULT = "review_check=1\n"
+_OWNERSHIP_APPEND = "((review_check)) && order_args+=(--check-owns)\n"
+# A gate whose array only ever collects names to print, and a switch named in prose: neither is a
+# check, so neither may turn into a finding.
+_WITH_NAMES = _LAND.replace('echo "Done."', 'names+=("$b")\necho "Done."')
+_DOCUMENTED = _LAND.replace(_REVIEW_DEFAULT, "# review_check=1 by default\n")
+_GAINED_OFF = _LAND.replace(
+    _REVIEW_DEFAULT,
+    'case "$1" in\n    --no-reviews) review_check=0 ;;\nesac\n' + _REVIEW_DEFAULT,
+)
 # A gate shaped like the real one: the suite command is built in an indented branch and run from a
 # nested `if`, where a reader that only understood column 0 would lose sight of both lines.
 _NESTED_ASSIGN = '    test_cmd=("${py[@]}" -m pytest -q -n 12)\n'
@@ -455,3 +472,97 @@ def test_a_gate_removed_on_main_is_not_blamed_on_the_branch(in_gate_repo, capsys
     git(repo, "commit", "-q", "-m", "main dropped a gate")
     assert checks.main(["--against", "main", "--head", head, "--strict"]) == 0
     assert "checks: nothing removed" in capsys.readouterr().out
+
+
+def test_a_gate_default_flipped_off_is_reported(in_gate_repo) -> None:
+    # Flipping a default disables the gate on every landing after the one that merges it, and no line
+    # that runs a check disappears, so a reader looking only for check lines sees nothing at all.
+    repo = in_gate_repo()
+    head = _work(repo, {"land.sh": _LAND.replace(_REVIEW_DEFAULT, "review_check=0\n")})
+    joined = "\n".join(_gate_findings(repo, head))
+    assert "gate switch review_check can no longer be turned on" in joined
+    assert "it is now assigned 0" in joined
+
+
+def test_a_gate_switch_deleted_entirely_is_reported(in_gate_repo) -> None:
+    repo = in_gate_repo()
+    head = _work(repo, {"land.sh": _LAND.replace(_REVIEW_DEFAULT, "")})
+    (finding,) = _gate_findings(repo, head)
+    assert "gate switch review_check can no longer be turned on" in finding
+    assert "it is now assigned nothing" in finding
+
+
+def test_an_argument_no_longer_passed_on_is_reported(in_gate_repo) -> None:
+    # The option is what makes the ledger's declared paths hold, and it reaches the checker as an
+    # appended argument, so deleting the append stops the check without deleting a check line.
+    repo = in_gate_repo()
+    head = _work(repo, {"land.sh": _without(_LAND, _OWNERSHIP_APPEND)})
+    (finding,) = _gate_findings(repo, head)
+    assert "this argument is no longer passed on" in finding
+    assert "--check-owns" in finding
+
+
+def test_a_switch_that_only_gains_a_way_to_be_off_is_not_reported(in_gate_repo) -> None:
+    # Losing `1` is a gate being turned off; losing `0` only means it can no longer be switched off,
+    # which is not a check taken away and would teach a reviewer to skim past this report.
+    repo = in_gate_repo(_GAINED_OFF)
+    head = _work(repo, {"land.sh": _LAND})
+    assert _gate_findings(repo, head) == []
+
+
+def test_an_append_that_only_collects_names_for_printing_is_not_reported(in_gate_repo) -> None:
+    repo = in_gate_repo(_WITH_NAMES)
+    head = _work(repo, {"land.sh": _LAND})
+    assert _gate_findings(repo, head) == []
+
+
+def test_a_switch_named_only_in_a_comment_is_not_counted(in_gate_repo) -> None:
+    # A switch that exists only in prose is not a gate: a comment naming the default must not read as
+    # an assignment, or deleting the comment would report a gate being turned off.
+    repo = in_gate_repo(_DOCUMENTED)
+    head = _work(repo, {"land.sh": _LAND.replace(_REVIEW_DEFAULT, "")})
+    assert _gate_findings(repo, head) == []
+
+
+def test_a_gate_switch_finding_reaches_the_printed_report(in_gate_repo, capsys) -> None:
+    repo = in_gate_repo()
+    head = _work(repo, {"land.sh": _without(_LAND, _OWNERSHIP_APPEND)})
+    assert checks.main(["--diff", "main", "--head", head, "--strict"]) == 1
+    out = capsys.readouterr().out
+    assert "Merge gates" in out and "merge gates: 1 finding" in out
+
+
+def test_every_gate_fixture_the_suite_writes_is_valid_bash(tmp_path: Path) -> None:
+    # The report reads lines and never asks bash whether the file is a script, so a fixture that does
+    # not parse would let a test prove the behaviour of a file that could never exist in a repository.
+    # Each variant also states how many checks it should read as running: a weakening that leaves the
+    # count alone did not weaken what the report sees, and a fixture that lost a check by accident
+    # says so here rather than in a test that quietly asserts nothing.
+    variants = {
+        "the gate as written": (_LAND, 4),
+        "a check deleted": (_without(_LAND, _MD_WRAP), 3),
+        "the suite run deleted": (_without(_LAND, _TEST_RUN), 3),
+        "a gate commented out": (_LAND.replace(_DOC_LINT, _COMMENTED_LINT), 3),
+        "a gate told to ignore failure": (_LAND.replace(_LINT, _WEAKENED_LINT), 4),
+        "a gate re-indented": (_LAND.replace(_LINT, _LINT.replace("\n", "\n    ").rstrip() + "\n"), 4),
+        "a gate re-spaced": (
+            _LAND.replace(_LINT, _LINT.replace('"${ruff[@]}" .', '"${ruff[@]}"    .')),
+            4,
+        ),
+        "the suite command re-tuned": (_LAND.replace("-m pytest -q -n 12", "-m pytest -q -n 4"), 4),
+        "the run nested in an if": (_NESTED, 4),
+        "the nested run deleted": (_without(_NESTED, _NESTED_RUN), 3),
+        "a gate switch flipped": (_LAND.replace(_REVIEW_DEFAULT, "review_check=0\n"), 4),
+        "an append deleted": (_without(_LAND, _OWNERSHIP_APPEND), 4),
+        "names collected for printing": (_WITH_NAMES, 4),
+        "the switch named in a comment": (_DOCUMENTED, 4),
+        "a way to switch it off": (_GAINED_OFF, 4),
+    }
+    for name, (text, steps) in variants.items():
+        script = tmp_path / f"{name.replace(' ', '-')}.sh"
+        script.write_text(text)
+        done = subprocess.run(
+            ["bash", "-n", str(script)], capture_output=True, text=True, check=False
+        )
+        assert done.returncode == 0, f"{name} is not valid bash: {done.stderr}"
+        assert len(checks.gate_steps(text)) == steps, name

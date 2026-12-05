@@ -8,11 +8,12 @@ the reviewer sees the deletions and rewrites before merging and can ask for the 
 nothing, which is why it exits 0: whether a removed assertion was a mistake or the point of the
 task is a judgement about the task, not about the diff.
 
-Three kinds of finding:
+Four kinds of finding:
 
   - a test function a file had and no longer has, whether it was deleted or renamed;
   - an assertion the file had and no longer has, outside a test function already reported;
-  - a check `land.sh` used to run and no longer runs.
+  - a check `land.sh` used to run and no longer runs;
+  - a gate switch `land.sh` can no longer turn on, or an argument it no longer passes on.
 
 The first two are read from the syntax tree rather than from diff lines, so a re-wrapped or
 re-indented assertion is not a finding while one whose text changed is. Assertions are compared as
@@ -20,13 +21,22 @@ their source with every space removed, so `assert a == b` and `assert a==b` are 
 and a changed literal or message is not. A head version that does not parse is skipped: the compiler
 will report that file, and every one of its tests would read as removed beside a syntax error.
 
-The third kind exists because `land.sh` runs the copy of itself bash read before the merge, so a
+The last two kinds exist because `land.sh` runs the copy of itself bash read before the merge, so a
 branch that weakens it still faces the old gates on its own landing and only the next landing loses
 them: this print is the only moment anyone sees it (entries 1115, 1124). It reads the shell script
-line by line, counting the lines that run a check - a `scripts/` program, `pytest`, `ruff`,
-`node --check`, `bash -n`, or an array assigned one of those - and reports the ones that are gone. A
-commented-out gate is gone, and a gate given `|| true` reads as one removal and one addition, which
-is how a reviewer comes to ask about it.
+line by line. A line runs a check when it names a program under `scripts/`, `pytest`, `ruff`,
+`node --check` or `bash -n`, or expands an array assigned one of those, and the lines that are gone
+are reported: a commented-out gate is gone, and a gate given `|| true` reads as one removal and one
+addition, which is how a reviewer comes to ask about it.
+
+A gate can also be turned off with every line that runs a check left where it was, which is the
+fourth kind. `land.sh` keeps each gate in a variable holding 0 or 1 and reaches `task_order.py`
+through arguments appended to an array, so a branch that flips a default to 0 or deletes an append
+disables a gate without removing a check line, which a reader looking only for check lines cannot see
+at all (entries 1170, 1171). The script therefore records which variables each version assigns `1`,
+meaning the gate can be turned on, and which argument appends it makes, and reports a gate that can
+no longer be turned on and an append that is gone. A switch losing only its `0` is left alone: that
+means the gate can no longer be switched off, which is not a check being taken away.
 
 Usage:
     python3 scripts/check_test_expectations.py --against main [PATH ...]
@@ -63,6 +73,10 @@ _CHECK_WORD = re.compile(r"\bpytest\b|\bruff\b|\bnode --check\b|\bbash -n\b")
 _CHECK_SCRIPT = re.compile(r"\bscripts/[A-Za-z0-9_-]+\.py\b")
 _ASSIGNMENT = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=\(")
 _ARRAY_USE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\[@\]\}")
+# How `land.sh` turns a gate off without touching a line that runs a check: a switch assigned
+# 0 or 1, and the arguments appended to the options handed to `task_order.py`.
+_SWITCH = re.compile(r"\b([a-z_][a-z0-9_]*)=(0|1)\b")
+_APPEND = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\+=\(")
 
 
 class GitError(Exception):
@@ -274,6 +288,52 @@ def gate_steps(source: str) -> set[str]:
     return steps
 
 
+def gate_switches(source: str) -> tuple[dict[str, set[str]], set[str]]:
+    """Returns the values each switch takes, and the argument appends the script makes.
+
+    A switch is any variable assigned `0` or `1`, which is how `land.sh` spells a gate being on or
+    off: `local … review_check=1` is the default and a case arm such as `--no-reviews)
+    review_check=0 ;;` is the flag that turns it off, so both halves read the same way. An append
+    counts when its array holds command arguments - `order_args+=(--check-owns)` - because dropping
+    one changes what a check enforces while leaving every line that runs a check in place. It is found
+    anywhere in the line, since a guard often precedes it: `((check_owns)) && order_args+=(...)`.
+    Arrays that collect names for printing are not switches, and counting them would bury the finding.
+    """
+    values: dict[str, set[str]] = {}
+    appends: set[str] = set()
+    for raw in source.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        for name, value in _SWITCH.findall(line):
+            values.setdefault(name, set()).add(value)
+        made = _APPEND.search(line)
+        if made and made.group(1).endswith("_args"):
+            appends.add(_step_key(line))
+    return values, appends
+
+
+def switch_findings(
+    path: str, before: dict[str, set[str]], after: dict[str, set[str]]
+) -> list[str]:
+    """Returns one line per gate that was switchable on and no longer is, named in order.
+
+    A gate counts as lost when the base assigned it `1` somewhere and the head never does, so both
+    weakenings read the same: the default flipped to `0`, and the flag that set it to `1` deleted.
+    """
+    findings: list[str] = []
+    for name in sorted(before):
+        if "1" not in before[name] or "1" in after.get(name, set()):
+            continue
+        now = after.get(name, set())
+        state = " or ".join(sorted(now)) if now else "nothing"
+        findings.append(
+            f"{path}: gate switch {name} can no longer be turned on, "
+            f"it is now assigned {state}"
+        )
+    return findings
+
+
 def _step_key(line: str) -> str:
     """Returns a check line as one comparable string, dropping only bash's block punctuation.
 
@@ -308,6 +368,13 @@ def gate_report(base: str, head: str, scope: tuple[str, ...]) -> list[str]:
                 f"{path}: this file adds {len(added)} check line(s), so a removal above may be "
                 f"a rewrite: {joined}"
             )
+        # The switch findings come after the note above, so that note still reads as the last word
+        # on the check lines it describes rather than on a flag further down.
+        before_values, before_appends = gate_switches(file_at(base, path))
+        after_values, after_appends = gate_switches(file_at(head, path))
+        findings += switch_findings(path, before_values, after_values)
+        for line in sorted(before_appends - after_appends):
+            findings.append(f"{path}: this argument is no longer passed on: {line[:120]}")
     return findings
 
 
@@ -344,7 +411,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"test expectations: {len(found)} findings")
     if gates:
         print(
-            f"Merge gates {args.head} removes, against {base_rev} "
+            f"Merge gates {args.head} removes or disables, against {base_rev} "
             "(the only look: land.sh runs the copy of itself it read before the merge):"
         )
         for line in gates:
