@@ -18,10 +18,12 @@ def test_page_and_files_are_served(hub: HubProcess) -> None:
     assert page.status_code == 200
     assert "text/html" in page.headers["content-type"]
     assert page.headers.get("cache-control") == "no-cache"
-    for name in ("app.js", "app.css"):
+    for name in ("app.js", "time.js", "app.css"):
         asset = httpx.get(f"{hub.base}/ui/static/{name}")
         assert asset.status_code == 200
         assert asset.headers.get("cache-control") == "no-cache"
+        if name.endswith(".js"):
+            assert "javascript" in asset.headers["content-type"].lower()
 
 
 def test_bare_path_redirects_to_slash(hub: HubProcess) -> None:

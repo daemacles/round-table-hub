@@ -1,65 +1,13 @@
+/**
+ * Browser client controller for rendering the live session transcript, composer, and sidebar.
+ *
+ * Connects to the hub status, event, and line endpoints using native ES modules.
+ */
+
+import { formatTime } from "./time.js";
+
 (() => {
   "use strict";
-
-  // Format a Date as 24-hour local HH:MM:SS plus short timezone name (auto-detected from the
-  // browser, keeping the backend in UTC; transcript entry 849).
-  function formatLocalClock(date) {
-    try {
-      const fmt = new Intl.DateTimeFormat(undefined, {
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        hourCycle: "h23",
-        timeZoneName: "short",
-      });
-      const parts = {};
-      for (const part of fmt.formatToParts(date)) {
-        parts[part.type] = part.value;
-      }
-      if (parts.hour && parts.minute && parts.second) {
-        return parts.timeZoneName
-          ? `${parts.hour}:${parts.minute}:${parts.second} ${parts.timeZoneName}`
-          : `${parts.hour}:${parts.minute}:${parts.second}`;
-      }
-    } catch (_err) {
-      // Fall back to Date#toTimeString when Intl.DateTimeFormat is unavailable.
-    }
-    return date.toTimeString().replace(/\s*\(.*\)$/, "");
-  }
-
-  // Convert a UTC ISO-8601 timestamp or server deadline string ("HH:MM:SSZ (in N s)") to local
-  // time. Exported only under CommonJS so Node unit tests can exercise it without a DOM.
-  function formatTime(isoTs, nowMs = Date.now()) {
-    if (!isoTs) return "";
-    if (typeof isoTs === "string") {
-      const deadlineMatch = /^(\d{2}):(\d{2}):(\d{2})Z(\s*\(.*\))?$/.exec(isoTs.trim());
-      if (deadlineMatch) {
-        const ref = new Date(nowMs);
-        let utcMs = Date.UTC(
-          ref.getUTCFullYear(),
-          ref.getUTCMonth(),
-          ref.getUTCDate(),
-          Number(deadlineMatch[1]),
-          Number(deadlineMatch[2]),
-          Number(deadlineMatch[3])
-        );
-        // Handle UTC midnight rollover between the deadline clock and nowMs.
-        if (utcMs < nowMs - 43200000) utcMs += 86400000;
-        else if (utcMs > nowMs + 43200000) utcMs -= 86400000;
-        return `${formatLocalClock(new Date(utcMs))}${deadlineMatch[4] || ""}`;
-      }
-    }
-    const ms = Date.parse(isoTs);
-    if (Number.isFinite(ms)) {
-      return formatLocalClock(new Date(ms));
-    }
-    return String(isoTs);
-  }
-
-  if (typeof module !== "undefined" && module.exports) {
-    module.exports = { formatTime };
-    return;
-  }
 
   const SPEAKER_STYLES = [
     { badge: "bg-cyan-950 text-cyan-300 border-cyan-800", border: "border-l-cyan-500" },

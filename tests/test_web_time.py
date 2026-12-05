@@ -1,4 +1,4 @@
-"""Tests for browser-side local time formatting in `src/roundtable/web/static/app.js`.
+"""Tests for browser-side local time formatting in `src/roundtable/web/static/time.js`.
 
 Jim asked for timestamps and deadlines to display in local time (PST for him)
 while keeping the hub backend in UTC/GMT (transcript entry 849). These tests
@@ -14,17 +14,19 @@ from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent.parent
 _APP_JS = _ROOT / "src" / "roundtable" / "web" / "static" / "app.js"
+_TIME_JS = _ROOT / "src" / "roundtable" / "web" / "static" / "time.js"
 
 
 def _run_format_time(tz: str, iso_ts: str, now_iso: str | None = None) -> str:
-    """Invokes `formatTime` from `app.js` under Node with `TZ` set."""
+    """Invokes `formatTime` from `time.js` under Node ESM with `TZ` set."""
     script = (
-        f"const {{ formatTime }} = require({json.dumps(str(_APP_JS))});"
+        'import { pathToFileURL } from "node:url";'
+        f"const {{ formatTime }} = await import(pathToFileURL({json.dumps(str(_TIME_JS))}).href);"
         f"const nowMs = {json.dumps(now_iso)} ? Date.parse({json.dumps(now_iso)}) : Date.now();"
         f"process.stdout.write(JSON.stringify(formatTime({json.dumps(iso_ts)}, nowMs)));"
     )
     out = subprocess.run(
-        ["node", "-e", script],
+        ["node", "--input-type=module", "-e", script],
         env={**os.environ, "TZ": tz},
         capture_output=True,
         text=True,
