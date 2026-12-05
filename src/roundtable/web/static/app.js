@@ -5,9 +5,11 @@
  */
 
 import { createAlertsController } from "./alerts.js";
+import { createAsksDrawer } from "./asks.js";
 import { el, storageGet, storageSet } from "./dom.js";
 import { createOutboxController, parseHumanLineResponse } from "./outbox.js";
 import { createMessageRenderer, makeSeqMetaSpan } from "./render.js";
+import { createTasksDrawer, formatLeaseRemaining } from "./tasks.js";
 import { formatTime } from "./time.js";
 import { createTranscriptView } from "./transcript.js";
 
@@ -47,14 +49,6 @@ import { createTranscriptView } from "./transcript.js";
     slashMatches: [],
     slashIndex: 0,
     limitsRendered: false,
-    asksOpen: [],
-    asksAll: [],
-    asksOpenSig: "",
-    asksShowClosed: false,
-    tasksActive: [],
-    tasksAll: [],
-    tasksActiveSig: "",
-    tasksShowFinished: false,
     sidebarOpen: true,
     collapsedSidebarSections: new Set(),
     sessionKey: null,
@@ -151,6 +145,18 @@ import { createTranscriptView } from "./transcript.js";
   }
 
   const alerts = createAlertsController({ els });
+
+  const tasksDrawer = createTasksDrawer({
+    els,
+    isExpanded: () => isSidebarSectionExpanded("tasks"),
+  });
+
+  const asksDrawer = createAsksDrawer({
+    els,
+    isExpanded: () => isSidebarSectionExpanded("asks"),
+    isEnded: () => Boolean(state.status && state.status.state === "ended"),
+    sendLine,
+  });
 
   const outbox = createOutboxController({
     els,
@@ -313,193 +319,11 @@ import { createTranscriptView } from "./transcript.js";
     if (isEnded) els.endConfirmBox.classList.add("hidden");
     els.btnRestart.disabled = !state.connected;
 
-    syncTasksFromStatus(s);
+    tasksDrawer.syncFromStatus(s);
     renderRoster(s);
-    syncAsksFromStatus(s);
+    asksDrawer.syncFromStatus(s);
     alerts.syncFromStatus(s, stateName);
     syncLimits(s.limits || {});
-  }
-
-  function formatLeaseRemaining(isoTs) {
-    if (!isoTs) return "";
-    const untilMs = Date.parse(isoTs);
-    if (!Number.isFinite(untilMs)) return "";
-    const diffMs = untilMs - Date.now();
-    if (diffMs <= 0) return "expired";
-    const totalMin = Math.floor(diffMs / 60000);
-    if (totalMin < 1) return "<1m left";
-    const hours = Math.floor(totalMin / 60);
-    const mins = totalMin % 60;
-    return hours > 0 ? `${hours}h ${mins}m left` : `${totalMin}m left`;
-  }
-
-  function taskStatusDisplay(task) {
-    const status = task.status || "open";
-    if (status === "pushed") {
-      return { label: "pushed", cls: "bg-emerald-950/80 border-emerald-700/70 text-emerald-200" };
-    }
-    if (status === "claimed") {
-      return { label: "claimed", cls: "bg-indigo-950/80 border-indigo-700/70 text-indigo-200" };
-    }
-    if (status === "merged") {
-      return { label: "merged", cls: "bg-emerald-950/40 border-emerald-800/60 text-emerald-300" };
-    }
-    if (status === "cancelled") {
-      return { label: "cancelled", cls: "bg-slate-800 border-slate-700 text-slate-400" };
-    }
-    if (task.runnable) {
-      return { label: "ready", cls: "bg-sky-950/80 border-sky-700/70 text-sky-200" };
-    }
-    return { label: "blocked", cls: "bg-amber-950/80 border-amber-700/70 text-amber-200" };
-  }
-
-  function createTaskListItem(task) {
-    const isFinished = task.status === "merged" || task.status === "cancelled";
-    const li = el(
-      "li",
-      isFinished
-        ? "rounded-md border border-slate-800/80 bg-slate-950/40 px-2.5 py-2 space-y-1.5 opacity-75"
-        : "rounded-md border border-slate-800 bg-slate-950/70 px-2.5 py-2 space-y-1.5"
-    );
-    li.dataset.taskId = task.id;
-    li.dataset.taskStatus = task.status;
-
-    const top = el("div", "flex flex-wrap items-center gap-1.5");
-    top.appendChild(
-      el(
-        "span",
-        "px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-200 text-[10px] font-mono font-semibold shrink-0",
-        task.id
-      )
-    );
-    const badgeInfo = taskStatusDisplay(task);
-    const statusBadge = el(
-      "span",
-      `px-1.5 py-0.5 rounded border text-[10px] font-medium shrink-0 ${badgeInfo.cls}`,
-      badgeInfo.label
-    );
-    statusBadge.dataset.taskBadge = badgeInfo.label;
-    top.appendChild(statusBadge);
-
-    if (task.heads_down_until) {
-      const rem = formatLeaseRemaining(task.heads_down_until);
-      if (rem) {
-        const leaseBadge = el(
-          "span",
-          "ml-auto px-1.5 py-0.5 rounded bg-cyan-950/80 border border-cyan-700/70 text-cyan-200 text-[10px] font-mono",
-          `heads-down · ${rem}`
-        );
-        leaseBadge.dataset.taskLease = "true";
-        leaseBadge.title = `Lease until ${formatTime(task.heads_down_until)}`;
-        top.appendChild(leaseBadge);
-      }
-    }
-    li.appendChild(top);
-
-    const titleCls =
-      task.status === "cancelled"
-        ? "break-words line-through text-slate-400"
-        : task.status === "merged"
-          ? "break-words text-slate-300"
-          : "break-words text-slate-100 font-medium";
-    li.appendChild(el("p", titleCls, task.title));
-
-    const metaParts = [];
-    if (task.claimed_by) {
-      metaParts.push(`claimed by ${task.claimed_by}`);
-    } else if (task.by) {
-      metaParts.push(`opened by ${task.by}`);
-    }
-    metaParts.push(`#${task.seq}`);
-    const metaRow = el("div", "flex flex-wrap items-center gap-1.5 text-[11px] font-mono text-slate-400");
-    metaRow.appendChild(el("span", "", metaParts.join(" · ")));
-    if (task.branch) {
-      metaRow.appendChild(
-        el("span", "px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300", task.branch)
-      );
-    }
-    li.appendChild(metaRow);
-
-    if (Array.isArray(task.needs) && task.needs.length) {
-      li.appendChild(
-        el("div", "text-[11px] font-mono text-amber-300/90", `needs: ${task.needs.join(", ")}`)
-      );
-    }
-
-    if (Array.isArray(task.owns) && task.owns.length) {
-      const ownsWrap = el("div", "flex flex-wrap items-center gap-1 pt-0.5");
-      ownsWrap.appendChild(el("span", "text-[10px] font-mono text-slate-500 mr-0.5", "owns:"));
-      for (const path of task.owns) {
-        ownsWrap.appendChild(
-          el("span", "px-1 py-0.5 rounded bg-slate-900/90 border border-slate-800 text-slate-300 text-[10px] font-mono", path)
-        );
-      }
-      li.appendChild(ownsWrap);
-    }
-    return li;
-  }
-
-  function renderTasksDrawer() {
-    els.tasksActiveList.replaceChildren();
-    if (!state.tasksActive.length) {
-      els.tasksActiveList.appendChild(el("li", "text-slate-500 italic", "No active tasks."));
-    } else {
-      for (const task of state.tasksActive) {
-        els.tasksActiveList.appendChild(createTaskListItem(task));
-      }
-    }
-
-    if (!state.tasksShowFinished) {
-      els.tasksFinishedSection.classList.add("hidden");
-      return;
-    }
-
-    els.tasksFinishedSection.classList.remove("hidden");
-    els.tasksFinishedList.replaceChildren();
-    const finished = state.tasksAll.filter(
-      (t) => t.status === "merged" || t.status === "cancelled"
-    );
-    if (!finished.length) {
-      els.tasksFinishedList.appendChild(
-        el("li", "text-slate-500 italic", "No finished tasks yet.")
-      );
-      return;
-    }
-    for (const task of finished) {
-      els.tasksFinishedList.appendChild(createTaskListItem(task));
-    }
-  }
-
-  async function fetchAllTasks() {
-    try {
-      const resp = await fetch("/human/tasks?all=1");
-      if (!resp.ok) return;
-      const data = await resp.json();
-      state.tasksAll = Array.isArray(data.tasks) ? data.tasks : [];
-      renderTasksDrawer();
-    } catch (_err) {
-      // Follow loop reports disconnects.
-    }
-  }
-
-  function syncTasksFromStatus(s) {
-    const active = Array.isArray(s.tasks) ? s.tasks : [];
-    const sig = active
-      .map((t) => `${t.id}:${t.status}:${t.claimed_by || ""}:${t.branch || ""}:${t.runnable}:${t.heads_down_until || ""}`)
-      .join("|");
-    state.tasksActive = active;
-    const hasActive = active.length > 0;
-    els.tasksBadge.textContent = String(active.length);
-    els.tasksBadge.classList.toggle("hidden", !hasActive);
-    els.tasksBadge.classList.toggle("inline-flex", hasActive);
-    els.tasksActiveCount.textContent = `${active.length} active`;
-    renderTasksDrawer();
-    if (sig !== state.tasksActiveSig) {
-      state.tasksActiveSig = sig;
-      if (isSidebarSectionExpanded("tasks") && state.tasksShowFinished) {
-        fetchAllTasks();
-      }
-    }
   }
 
   function loadSidebarPrefs() {
@@ -562,11 +386,11 @@ import { createTranscriptView } from "./transcript.js";
     state.sidebarOpen = Boolean(open);
     saveSidebarPrefs();
     applySidebarState();
-    if (isSidebarSectionExpanded("tasks") && state.tasksShowFinished) {
-      fetchAllTasks();
+    if (isSidebarSectionExpanded("tasks")) {
+      tasksDrawer.refreshIfShowingFinished();
     }
-    if (isSidebarSectionExpanded("asks") && state.asksShowClosed) {
-      fetchAllAsks();
+    if (isSidebarSectionExpanded("asks")) {
+      asksDrawer.refreshIfShowingClosed();
     }
   }
 
@@ -580,10 +404,10 @@ import { createTranscriptView } from "./transcript.js";
     saveSidebarPrefs();
     applySidebarState();
     if (!collapsed && state.sidebarOpen) {
-      if (name === "tasks" && state.tasksShowFinished) {
-        fetchAllTasks();
-      } else if (name === "asks" && state.asksShowClosed) {
-        fetchAllAsks();
+      if (name === "tasks") {
+        tasksDrawer.refreshIfShowingFinished();
+      } else if (name === "asks") {
+        asksDrawer.refreshIfShowingClosed();
       }
     }
   }
@@ -594,10 +418,10 @@ import { createTranscriptView } from "./transcript.js";
       state.collapsedSidebarSections.delete(name);
       saveSidebarPrefs();
       applySidebarState();
-      if (name === "tasks" && state.tasksShowFinished) {
-        fetchAllTasks();
-      } else if (name === "asks" && state.asksShowClosed) {
-        fetchAllAsks();
+      if (name === "tasks") {
+        tasksDrawer.refreshIfShowingFinished();
+      } else if (name === "asks") {
+        asksDrawer.refreshIfShowingClosed();
       }
       const sectionEl = document.getElementById(`sidebar-section-${name}`);
       if (sectionEl && typeof sectionEl.scrollIntoView === "function") {
@@ -605,127 +429,6 @@ import { createTranscriptView } from "./transcript.js";
       }
     } else {
       setSidebarSectionCollapsed(name, true);
-    }
-  }
-
-  function createAskListItem(ask, isClosed, isEnded) {
-    const li = el(
-      "li",
-      isClosed
-        ? "rounded-md border border-slate-800/80 bg-slate-950/40 px-2.5 py-2 opacity-75"
-        : "rounded-md border border-slate-800 bg-slate-950/70 px-2.5 py-2"
-    );
-    li.dataset.askId = ask.id;
-    li.dataset.askStatus = isClosed ? "closed" : "open";
-
-    const row = el("label", "flex items-start gap-2 cursor-pointer");
-    const checkbox = document.createElement("input");
-    checkbox.type = "checkbox";
-    checkbox.checked = isClosed;
-    checkbox.disabled = isEnded;
-    checkbox.title = isClosed ? `Reopen ${ask.id}` : `Mark ${ask.id} done`;
-    checkbox.className = "mt-0.5 rounded border-slate-600 bg-slate-950 text-indigo-500 cursor-pointer shrink-0";
-    checkbox.addEventListener("change", async () => {
-      checkbox.disabled = true;
-      const cmd = isClosed ? `/reopen ${ask.id}` : `/done ${ask.id}`;
-      await sendLine(cmd);
-      if (state.asksShowClosed) {
-        await fetchAllAsks();
-      }
-    });
-
-    const content = el("div", "min-w-0 flex-1 space-y-1");
-    const head = el("div", "flex items-baseline gap-1.5 flex-wrap");
-    head.appendChild(
-      el(
-        "span",
-        isClosed
-          ? "px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-400 text-[10px] font-mono font-semibold shrink-0"
-          : "px-1.5 py-0.5 rounded bg-amber-950/80 border border-amber-700/70 text-amber-200 text-[10px] font-mono font-semibold shrink-0",
-        ask.id
-      )
-    );
-    head.appendChild(
-      el(
-        "span",
-        isClosed ? "break-words line-through text-slate-400" : "break-words text-slate-100",
-        ask.text
-      )
-    );
-
-    const metaParts = [`by ${ask.by}`, `#${ask.seq}`];
-    if (isClosed && ask.closed_by) {
-      metaParts.push(`done by ${ask.closed_by}`);
-      const closedTime = formatTime(ask.closed_at);
-      if (closedTime) metaParts.push(closedTime);
-    } else {
-      const openTime = formatTime(ask.created_at);
-      if (openTime) metaParts.push(openTime);
-    }
-    content.appendChild(head);
-    content.appendChild(el("div", "text-[11px] font-mono text-slate-500", metaParts.join(" · ")));
-
-    row.appendChild(checkbox);
-    row.appendChild(content);
-    li.appendChild(row);
-    return li;
-  }
-
-  function renderAsksDrawer() {
-    const isEnded = Boolean(state.status && state.status.state === "ended");
-    els.asksOpenList.replaceChildren();
-    if (!state.asksOpen.length) {
-      els.asksOpenList.appendChild(el("li", "text-slate-500 italic", "No open asks."));
-    } else {
-      for (const ask of state.asksOpen) {
-        els.asksOpenList.appendChild(createAskListItem(ask, false, isEnded));
-      }
-    }
-
-    if (!state.asksShowClosed) {
-      els.asksClosedSection.classList.add("hidden");
-      return;
-    }
-
-    els.asksClosedSection.classList.remove("hidden");
-    els.asksClosedList.replaceChildren();
-    const closedAsks = state.asksAll.filter((a) => a.status !== "open");
-    if (!closedAsks.length) {
-      els.asksClosedList.appendChild(el("li", "text-slate-500 italic", "No completed asks yet."));
-      return;
-    }
-    for (const ask of closedAsks) {
-      els.asksClosedList.appendChild(createAskListItem(ask, true, isEnded));
-    }
-  }
-
-  async function fetchAllAsks() {
-    try {
-      const resp = await fetch("/human/asks?all=1");
-      if (!resp.ok) return;
-      const data = await resp.json();
-      state.asksAll = Array.isArray(data.asks) ? data.asks : [];
-      renderAsksDrawer();
-    } catch (_err) {
-      // Follow loop reports disconnects.
-    }
-  }
-
-  function syncAsksFromStatus(s) {
-    const openAsks = Array.isArray(s.asks) ? s.asks : [];
-    const sig = openAsks.map((a) => `${a.id}:${a.status}:${a.text}`).join("|");
-    state.asksOpen = openAsks;
-    const hasOpen = openAsks.length > 0;
-    els.asksBadge.textContent = String(openAsks.length);
-    els.asksBadge.classList.toggle("hidden", !hasOpen);
-    els.asksBadge.classList.toggle("inline-flex", hasOpen);
-    els.asksOpenCount.textContent = `${openAsks.length} open`;
-    renderAsksDrawer();
-    if (sig !== state.asksOpenSig) {
-      state.asksOpenSig = sig;
-      if (isSidebarSectionExpanded("asks") && state.asksShowClosed) {
-        fetchAllAsks();
-      }
     }
   }
 
@@ -845,9 +548,7 @@ import { createTranscriptView } from "./transcript.js";
         );
       }
 
-      const activeLease = state.tasksActive.find(
-        (t) => t.claimed_by === seat.name && t.heads_down_until
-      );
+      const activeLease = tasksDrawer.findActiveLease(seat.name);
       if (activeLease) {
         const rem = formatLeaseRemaining(activeLease.heads_down_until);
         if (rem) {
@@ -1266,11 +967,11 @@ import { createTranscriptView } from "./transcript.js";
         } else if (transcript.isAutoScroll() && batch.length > 0) {
           transcript.saveReadingPositionNow();
         }
-        if (sawAskEvent && isSidebarSectionExpanded("asks") && state.asksShowClosed) {
-          await fetchAllAsks();
+        if (sawAskEvent && isSidebarSectionExpanded("asks")) {
+          await asksDrawer.refreshIfShowingClosed();
         }
-        if (sawTaskEvent && isSidebarSectionExpanded("tasks") && state.tasksShowFinished) {
-          await fetchAllTasks();
+        if (sawTaskEvent && isSidebarSectionExpanded("tasks")) {
+          await tasksDrawer.refreshIfShowingFinished();
         }
         document.documentElement.dataset.rtReady = "true";
       } catch (_err) {
@@ -1299,27 +1000,13 @@ import { createTranscriptView } from "./transcript.js";
       toggleSidebarSectionFromHeader("tasks");
     });
 
-    els.tasksShowFinished.addEventListener("change", () => {
-      state.tasksShowFinished = els.tasksShowFinished.checked;
-      if (state.tasksShowFinished) {
-        fetchAllTasks();
-      } else {
-        renderTasksDrawer();
-      }
-    });
+    tasksDrawer.bindEvents();
 
     els.toggleAsksBtn.addEventListener("click", () => {
       toggleSidebarSectionFromHeader("asks");
     });
 
-    els.asksShowClosed.addEventListener("change", () => {
-      state.asksShowClosed = els.asksShowClosed.checked;
-      if (state.asksShowClosed) {
-        fetchAllAsks();
-      } else {
-        renderAsksDrawer();
-      }
-    });
+    asksDrawer.bindEvents();
 
     alerts.bindEvents();
 
@@ -1464,7 +1151,7 @@ import { createTranscriptView } from "./transcript.js";
     setInterval(() => {
       if (state.status) {
         renderRoster(state.status);
-        renderTasksDrawer();
+        tasksDrawer.render();
       }
     }, 30000);
     await Promise.all([loadMeta(), refreshStatus()]);
