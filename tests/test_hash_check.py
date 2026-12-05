@@ -160,6 +160,21 @@ def test_the_reply_names_unresolved_hashes_and_is_unchanged_without_them() -> No
     warned = messages.next_after_post(7, ["badc0de"])
     assert warned.startswith(plain)
     assert "`badc0de`" in warned
+    # The warning has to name what to do about a hash that is not this repository's,
+    # or a seat told to "read its hash from git" answers by asking for a parser change.
+    assert "repo@hash" in warned
+
+
+def test_a_citation_qualified_by_repository_is_never_read_as_a_hash() -> None:
+    """`dexiotites@75fa8a8` cites a repository the hub cannot reach, and the seat has said so.
+
+    Only a code span of nothing but hex is a hash claim, which is why the qualified form
+    already worked before anyone wrote it down; the warning now points at it, because both
+    seats who hit the warning instead proposed changing this module (#1848, #1851).
+    """
+    assert quoted_hashes("the store is at `dexiotites@abc1234def`, not `abc1234def`") == [
+        "abc1234def"
+    ]
 
 
 @pytest.mark.anyio
