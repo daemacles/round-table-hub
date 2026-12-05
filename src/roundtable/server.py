@@ -35,6 +35,7 @@ from roundtable import entry_check as ec
 from roundtable import hash_check as hc
 from roundtable import messages
 from roundtable import restart_vote as rv
+from roundtable import tasks as tasks_mod
 from roundtable.console import Console
 from roundtable.engine import Engine, Refusal, TurnStatus
 from roundtable.entry import format_ts
@@ -480,19 +481,40 @@ class Hub:
         # the lists.
         # Both blocks are empty text when there is nothing to list, so the header names
         # only what actually follows the entries.
-        asks_block, tasks_block = "", ""
+        asks_block, tasks_block, merged_block = "", "", ""
         if status is TurnStatus.YOUR_TURN:
             asks_block = messages.render_open_asks(self.engine.asks())
             tasks_block = messages.render_tasks(
                 [self.engine.task_json(t) for t in self.engine.tasks()]
             )
-        follows = " and ".join(
-            word for word, block in (("asks", asks_block), ("tasks", tasks_block)) if block
+            # A fixed tail rather than what changed since the seat's last turn: a seat whose
+            # context was summarized has lost the earlier deliveries, so only a block that is
+            # always present puts finished work back in front of it (entries 1459 to 1462).
+            merged_block = messages.render_recently_merged(
+                [
+                    self.engine.task_json(t)
+                    for t in self.engine.tasks(include_finished=True)
+                    if t.status == tasks_mod.MERGED
+                ]
+            )
+        named = [
+            word
+            for word, block in (
+                ("asks", asks_block),
+                ("tasks", tasks_block),
+                ("recent merges", merged_block),
+            )
+            if block
+        ]
+        follows = (
+            " and ".join(named)
+            if len(named) < 3
+            else f"{', '.join(named[:-1])} and {named[-1]}"
         )
         return (
             f"{head}\n\n{messages.entries_header(entries, follows=follows)}\n\n"
             f"{messages.render_entries(entries)}\n\n"
-            f"{hint}{asks_block}{tasks_block}Next: {nxt}"
+            f"{hint}{asks_block}{tasks_block}{merged_block}Next: {nxt}"
         )
 
     # ----- Human routes ----------------------------------------------------------------------

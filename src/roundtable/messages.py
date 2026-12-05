@@ -718,6 +718,40 @@ def render_tasks(tasks: list[dict[str, Any]]) -> str:
     return f"Tasks not yet merged:\n{rows}\n"
 
 
+# How many merged tasks a turn lists; enough to cover a busy stretch between two of a
+# seat's compactions without crowding out the entries.
+RECENT_MERGED = 5
+
+
+def render_recently_merged(tasks: list[dict[str, Any]]) -> str:
+    """Lists the last few merged tasks for the token holder, so finished work stays in view.
+
+    A seat whose context is summarized loses which tasks finished: one summary kept none of
+    six merges that had landed in its window, and the seat then described merged work as
+    pending (transcript of 2026-12-05, entries 1459 to 1462). This block repeats the most
+    recent merges on every turn. Each line names the entry that recorded the merge, because
+    the ledger holds no commit name and an entry number is something a seat can read back.
+
+    Args:
+        tasks: Merged tasks as the engine's JSON-ready mappings, in any order.
+
+    Returns:
+        A block of at most `RECENT_MERGED` lines, oldest first, ending in a blank line, or
+        empty text when nothing has merged.
+    """
+    recent = sorted(tasks, key=lambda t: t["updated_seq"])[-RECENT_MERGED:]
+    if not recent:
+        return ""
+    rows = "".join(f"  {_merged_line(t)}\n" for t in recent)
+    return f"Recently merged:\n{rows}\n"
+
+
+def _merged_line(task: dict[str, Any]) -> str:
+    """Formats one merged task as a line: name, the entry that recorded it, title, branch."""
+    branch = f" (branch {task['branch']})" if task.get("branch") else ""
+    return f"{task['id']} merged at #{task['updated_seq']}: {task['title']}{branch}"
+
+
 def _task_line(task: dict[str, Any]) -> str:
     """Formats one task as a line: name, state, who, what it owns and waits for."""
     state = task["status"]

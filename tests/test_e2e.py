@@ -294,6 +294,59 @@ async def test_a_turn_carrying_both_blocks_names_them_in_reading_order(hub: HubP
         assert header.endswith("; asks and tasks below"), text
 
 
+async def test_a_turn_repeats_the_last_merges_so_a_summarized_seat_sees_them(
+    hub: HubProcess,
+) -> None:
+    """Finished work stays in every turn, capped to the most recent, and cancelled work does not.
+
+    A seat whose context was summarized lost every merge in its window and described merged
+    work as pending (entries 1459 to 1462), so the tail is repeated, not sent once.
+    """
+    async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
+        await a.join()
+        await b.join()
+        hub.human("/start merges")
+        await a.wait_until("your_turn")
+        ok, reply = await a.call(
+            "post",
+            key=a.key,
+            text="seven tasks",
+            tasks=[
+                {"title": f"job {n}", "owns": [f"src/j{n}.py"], "claim": True}
+                for n in range(1, 8)
+            ],
+        )
+        assert ok, reply
+        await b.wait_until("your_turn")
+        await b.post("", kind="pass")
+        await a.wait_until("your_turn")
+        ok, reply = await a.call(
+            "post",
+            key=a.key,
+            text="six land, one is dropped",
+            task_updates=[{"id": f"T{n}", "status": "merged"} for n in range(1, 7)]
+            + [{"id": "T7", "status": "cancelled"}],
+        )
+        assert ok, reply
+
+        first = await b.wait_until("your_turn")
+        await b.post("", kind="pass")
+        await a.wait_until("your_turn")
+        await a.post("", kind="pass")
+        later = await b.wait_until("your_turn")
+
+        for text in (first, later):
+            block = text[text.index("Recently merged:") :]
+            assert "T1 merged" not in block, text
+            for n in range(2, 7):
+                assert f"T{n} merged at #" in block, text
+            assert "T7" not in block, text
+            header = next(
+                line for line in text.splitlines() if line.startswith("New entries: ")
+            )
+            assert header.endswith("recent merges below"), text
+
+
 async def test_a_turn_that_carries_the_ledger_says_so_before_the_entries(hub: HubProcess) -> None:
     """The unmerged tasks come after the entries, so the first line names them.
 
