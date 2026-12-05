@@ -31,7 +31,7 @@ SETTABLE = (PUSHED, MERGED, CANCELLED)
 # Fields a task open reads; `claim` takes the task at once and `heads_down` implies it.
 # Anything else is refused rather than dropped, because a field the ledger silently
 # ignores is a field its author believes works (docs/notes/context-slips.md, row 17).
-OPEN_FIELDS = frozenset({"title", "owns", "needs", "claim", "heads_down"})
+OPEN_FIELDS = frozenset({"title", "owns", "needs", "claim", "heads_down", "branch"})
 # Fields a task update reads. `tip` rides with `review`; `owns` is absent because it
 # has its own refusal below, naming the field that replaces it.
 UPDATE_FIELDS = frozenset(
@@ -248,7 +248,10 @@ class TaskBook:
 
         Args:
             actor: The agent making the post.
-            new: Tasks to open, each with `title`, and optionally `owns` and `needs` lists.
+            new: Tasks to open, each with `title`, and optionally `owns` and `needs` lists,
+                `claim`, `heads_down`, and a `branch` that opens a claimed task pushed. A
+                branch is recorded as the update a later post would make, and meets the
+                same checks.
             updates: Changes, each with `id` and any of `claim`, `release` and `heads_down`
                 as true or false, `add_owns` as new repository paths to append, `status` as
                 one of the settable states, `branch`, and a `review` verdict with the `tip`
@@ -274,17 +277,32 @@ class TaskBook:
         scratch._count = self._count
         scratch._tasks = {k: _copy(v) for k, v in self._tasks.items()}
         opened = []
+        applied = []
         for index, raw in enumerate(new):
             try:
                 spec = _task_spec(raw, scratch)
+                branch = spec.pop("branch", None)
                 scratch._open(spec, actor, seq=0)
                 spec["id"] = f"T{scratch._count}"
                 opened.append(spec)
+                if branch:
+                    # Recorded as the update a later post would make, so the same checks
+                    # run now and a replay needs no rule of its own.
+                    push = {"id": spec["id"], "branch": branch, "status": PUSHED}
+                    scratch._update(
+                        push,
+                        actor,
+                        seq=0,
+                        dry_run=True,
+                        branch_check=branch_check,
+                        scope_check=scope_check,
+                    )
+                    scratch._update(push, actor, seq=0)
+                    applied.append(push)
             except TaskError as exc:
                 raise TaskError(
                     f"Task {index + 1} of the ones this post opens: {exc}"
                 ) from exc
-        applied = []
         for index, raw in enumerate(updates):
             try:
                 update = _update_spec(raw)
@@ -607,8 +625,9 @@ def _task_spec(raw: Any, book: TaskBook) -> dict[str, Any]:
 
     Raises:
         TaskError: The title is missing or too long, a path is invalid or there are too
-            many, a needed task does not exist, or the task carries a field the ledger
-            does not read.
+            many, a needed task does not exist, the task carries a field the ledger
+            does not read, or it names a branch without a claim, with a heads-down lease,
+            or that is not a valid task branch name.
     """
     if not isinstance(raw, dict):
         raise TaskError("Each task must be an object with a title, owns and needs.")
@@ -643,6 +662,19 @@ def _task_spec(raw: Any, book: TaskBook) -> dict[str, Any]:
         spec["claim"] = True
     if raw.get("heads_down"):
         spec["heads_down"] = True
+    branch = str(raw.get("branch") or "").strip()
+    if branch:
+        if spec.get("heads_down"):
+            raise TaskError(
+                "A task opened with a branch opens pushed, waiting for review; a heads-down "
+                "lease is for work still being done, so ask for one or the other."
+            )
+        if not spec.get("claim"):
+            raise TaskError(
+                "A task opens with a branch only together with claim, because only the "
+                "agent that claimed a task can mark it pushed."
+            )
+        spec["branch"] = validate_branch(branch)
     return spec
 
 
