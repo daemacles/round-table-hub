@@ -273,6 +273,9 @@ class Engine:
         self.merge_running: Callable[[], bool] = lambda: False
         # Checks whether a pushed branch exists and leads main; the server wires git when available.
         self.branch_check: tasks_mod.BranchCheck | None = None
+        # Set by the server with the branch check; refuses a push whose branch changes files
+        # outside the task's paths (transcript entries 1037 and 1117).
+        self.scope_check: tasks_mod.ScopeCheck | None = None
         # True after a restore of a session that had started: the first agent to rejoin
         # resumes it, and seats not yet rejoined are skipped until they do (transcript of
         # 2026-12-03, entry 374).
@@ -510,6 +513,7 @@ class Engine:
                 list(tasks or []),
                 list(task_updates or []),
                 branch_check=self.branch_check,
+                scope_check=self.scope_check,
             )
         except tasks_mod.TaskError as exc:
             raise Refusal(messages.refuse_ledger(str(exc), text)) from exc
