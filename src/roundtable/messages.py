@@ -346,8 +346,14 @@ def next_after_post(
     unresolved: list[str] | None = None,
     future: list[int] | None = None,
     long_post: str | None = None,
+    chars: int | None = None,
 ) -> str:
     """Returns the next step after an accepted post, warning of citations it cannot mean.
+
+    The reply names the post's length whenever it is known, so a seat that says how
+    long its own post is can read the number, not predict it: three seats once called
+    a post under the mark long within twelve seconds, and one built a test on it
+    (transcript entries 1825 to 1832).
 
     Args:
         seq: The entry number the post was given.
@@ -357,8 +363,10 @@ def next_after_post(
             `entry_check.future_entries` finds them. `None` or empty adds no warning.
         long_post: The warning `length_check.long_post_warning` gives for the post, or
             `None` for a post within the mark.
+        chars: The post's length in characters, as accepted. `None` leaves it out.
     """
-    reply = f"Posted as entry {seq}. Your turn is over. Call wait_for_turn now."
+    size = f" ({chars:,} characters)" if chars is not None else ""
+    reply = f"Posted as entry {seq}{size}. Your turn is over. Call wait_for_turn now."
     if unresolved:
         quoted = ", ".join(f"`{h}`" for h in unresolved)
         reply += (

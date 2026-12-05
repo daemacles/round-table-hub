@@ -6,9 +6,10 @@ never refuses, on a task post above `WARN_CHARS`, and names which kind of text t
 cut; discussion is never warned (entries 1718 to 1721). The invariants: a post at
 the mark is quiet; a long task post made of check lines is told so; a long task
 post made of prose is pointed at the commit message; a long discussion post, or
-one carrying only asks, is quiet; a long task post also puts a note in the
-transcript that the next seat reads, while a quiet post leaves none (entry
-1779); and the post is always accepted.
+one carrying only asks, is quiet; every reply names the post's length (entry
+1829); a long task post also puts a note in the transcript that the next seat
+reads, while a quiet post leaves none (entry 1779); and the post is always
+accepted.
 """
 
 from pathlib import Path
@@ -78,25 +79,29 @@ async def test_a_long_task_post_is_warned_and_a_long_discussion_post_is_not(tmp_
             await b.join()
             assert hub.human("/start long")["ok"]
             await a.wait_until("your_turn")
+            long_task = "Verdict: approve.\n" + CHECK_LINE * 60
             ok, reply = await a.call(
                 "post",
                 key=a.key,
-                text="Verdict: approve.\n" + CHECK_LINE * 60,
+                text=long_task,
                 tasks=[{"title": "a task", "owns": ["src/x.py"]}],
             )
             assert ok, reply
-            assert "Posted as entry" in reply
+            # Every accepted post reports its own length, warned or not (entry 1829).
+            assert f"({len(long_task):,} characters)" in reply
             assert f"over the {WARN_CHARS:,} mark" in reply
             seen_by_b = await b.wait_until("your_turn")
             assert "a's task post #" in seen_by_b, seen_by_b
+            discussion = "Thinking it through, at length. " * 100
             ok, quiet = await b.call(
                 "post",
                 key=b.key,
-                text="Thinking it through, at length. " * 100,
+                text=discussion,
                 asks=["decide the colour"],
             )
             assert ok, quiet
             assert "Warning" not in quiet
+            assert f"({len(discussion):,} characters)" in quiet
             seen_by_a = await a.wait_until("your_turn")
             assert "b's task post" not in seen_by_a, seen_by_a
     finally:
