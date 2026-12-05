@@ -18,12 +18,22 @@ is **discussion**, which holds asks, closes and brainstorming, where a long post
 would name as check output. Both come from `src/roundtable/length_check.py`, so the metric cannot
 drift from the warning it follows; the script refuses to guess when that file is not there to read.
 
+What a seat *receives* is counted too, because that is what grows a context (`--deliveries`). A
+delivery is what the hub hands a seat at its turn: every entry posted since that seat's previous
+post, seat messages, hub notes and task lines alike, which is what `wait_for_turn` builds its digest
+from. A seat's own post is left out of its own delivery, since it paid for that as author. It is a
+proxy and named as one: a seat's harness context also holds its own reasoning, which no transcript
+sees, so these numbers speak to the hub's half of the cost. The first turn of a window starts at the
+window's first entry, so a window boundary can hide a few entries of one delivery - compare windows
+that start at a round boundary, where every seat is between turns.
+
 Usage:
     python3 scripts/post_metrics.py [OPTIONS]
 
     --since SEQ        first entry to count, inclusive (default: the transcript's start)
     --until SEQ        last entry to count, exclusive (default: past the end)
     --kind KIND        `task`, `discussion` or `all` (default: all)
+    --deliveries       count what each seat received per turn instead of what it posted
     --transcript PATH  the hub's transcript (default: the newest file under `transcripts/`)
     --baseline PATH    recorded numbers to compare against
                        (default: `docs/notes/verbosity-baseline.md`)
@@ -153,6 +163,138 @@ def measure(
                 )
             )
     return out
+
+
+@dataclass
+class DeliveryStats:
+    """One seat's delivery load: the characters the hub handed it at each of its turns.
+
+    Fields are character counts of whole deliveries. `system_pct` is the share of them that came
+    from the hub rather than from a seat - restart notes, task lines and the long-post note - so a
+    board that shortens its prose can see whether the delivery still did not shrink. `entry_mean`
+    divides the same characters by the entries received, which separates a table that got shorter
+    from a quiet stretch where fewer posts arrived to read: only the first says anything about how
+    a seat writes.
+    """
+
+    seat: str
+    turns: int
+    mean: int
+    median: int
+    p90: int
+    total: int
+    entry_mean: int
+    system_pct: int
+
+
+def load_entries(path: Path, since: int, until: int) -> list[tuple[int, str, str, str]]:
+    """Returns `(seq, speaker, kind, text)` for every entry in the range.
+
+    Args:
+        path: The hub's transcript file, one JSON entry per line.
+        since: First entry number to read, inclusive.
+        until: Last entry number to read, exclusive.
+
+    Returns:
+        Entries oldest first, including hub and human lines, since a delivery carries those too.
+        A line the transcript holds that is not a JSON object is left out, as in `load_posts`.
+
+    Raises:
+        OSError: The transcript cannot be read.
+    """
+    rows: list[tuple[int, str, str, str]] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict):
+            continue
+        seq = entry.get("seq", 0)
+        if since <= seq < until:
+            rows.append((seq, entry.get("speaker") or "", entry.get("kind") or "",
+                         entry.get("text") or ""))
+    rows.sort()
+    return rows
+
+
+def measure_deliveries(entries: list[tuple[int, str, str, str]]) -> list[DeliveryStats]:
+    """Counts what each seat received at its turns, from `load_entries`.
+
+    Args:
+        entries: From `load_entries`, any order.
+
+    Returns:
+        One `DeliveryStats` per seat that posted in the range, in `SEATS` order. A seat that never
+        posted has no turns and is left out rather than reported as zero, which would read as an
+        empty delivery rather than an absent seat.
+    """
+    entries = sorted(entries)
+    out: list[DeliveryStats] = []
+    for seat in SEATS:
+        mine = [seq for seq, speaker, _kind, _text in entries if speaker == seat]
+        if not mine:
+            continue
+        turns: list[tuple[int, int, int]] = []
+        for index, seq in enumerate(mine):
+            start = entries[0][0] if index == 0 else mine[index - 1] + 1
+            chars = 0
+            system = 0
+            received = 0
+            for eseq, speaker, kind, text in entries:
+                if not start <= eseq < seq:
+                    continue
+                chars += len(text)
+                received += 1
+                if speaker not in SEATS or kind != "message":
+                    system += len(text)
+            turns.append((chars, system, received))
+        lengths = sorted(chars for chars, _system, _n in turns)
+        received_chars = sum(lengths)
+        received = sum(n for _c, _s, n in turns)
+        out.append(
+            DeliveryStats(
+                seat=seat,
+                turns=len(turns),
+                mean=round(statistics.mean(lengths)),
+                median=int(statistics.median(lengths)),
+                p90=lengths[min(len(lengths) - 1, int(len(lengths) * 0.9))],
+                total=received_chars,
+                # A seat that read nothing gets zero, not a division guarded to one: a run of
+                # back-to-back turns is real, and `1` would report a character nobody wrote.
+                entry_mean=round(received_chars / received) if received else 0,
+                system_pct=(
+                    round(100 * sum(s for _c, s, _n in turns) / received_chars)
+                    if received_chars
+                    else 0
+                ),
+            )
+        )
+    return out
+
+
+def format_delivery_lines(stats: list[DeliveryStats]) -> list[str]:
+    """Returns one line per seat in the voice of `scripts/check.py`, deliveries per turn.
+
+    Args:
+        stats: From `measure_deliveries`.
+
+    Returns:
+        A header naming what a delivery is, then `seat key=value | key=value` lines; a single line
+        saying nothing was received when the range holds no turns, so an empty window cannot read
+        as a seat that received nothing.
+    """
+    if not stats:
+        return ["deliveries: no turns to report"]
+    lines = ["deliveries: characters handed a seat at each turn, since its previous post"]
+    for s in stats:
+        lines.append(
+            f"  {s.seat:10} turns={s.turns} mean={s.mean} median={s.median} p90={s.p90}"
+            f" total={s.total} per-entry={s.entry_mean} system={s.system_pct}%"
+        )
+    return lines
 
 
 def read_baseline(path: Path) -> dict[str, dict[str, dict[str, int]]]:
@@ -292,6 +434,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--since", type=int, default=0)
     parser.add_argument("--until", type=int, default=1 << 62)
     parser.add_argument("--kind", default="all", choices=["task", "discussion", "all"])
+    parser.add_argument("--deliveries", action="store_true")
     parser.add_argument("--transcript", type=Path)
     parser.add_argument("--baseline", type=Path)
     parser.add_argument("--record", action="store_true")
@@ -302,7 +445,8 @@ def main(argv: list[str]) -> int:
         if exit_.code in (0, None):
             raise  # `--help` asked for usage and a clean stop: pass both through to the caller.
         print(
-            "usage: post_metrics.py [--since N] [--until N] [--kind task|discussion|all]",
+            "usage: post_metrics.py [--since N] [--until N] [--kind task|discussion|all]"
+            " [--deliveries]",
             file=sys.stderr,
         )
         return 2
@@ -323,6 +467,27 @@ def main(argv: list[str]) -> int:
             file=sys.stderr,
         )
         return 2
+
+    if opts.deliveries and opts.record:
+        print(
+            "post metrics: --record writes post lengths; deliveries are not part of that record",
+            file=sys.stderr,
+        )
+        return 2
+    if opts.deliveries:
+        # Deliberately before `_rules`: what a seat received is counted from the transcript alone,
+        # so a broken or absent `length_check` cannot stop this half of the measurement.
+        try:
+            entries = load_entries(transcript, opts.since, opts.until)
+        except OSError as exc:
+            print(f"post metrics: cannot read: {exc}", file=sys.stderr)
+            return 2
+        stats = measure_deliveries(entries)
+        if opts.as_json:
+            print(json.dumps([asdict(s) for s in stats]))
+            return 0
+        print("\n".join(format_delivery_lines(stats)))
+        return 0
 
     try:
         warn, check_chars = _rules(root)
