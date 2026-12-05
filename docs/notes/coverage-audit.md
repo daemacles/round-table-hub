@@ -100,11 +100,11 @@ the not-heads-down reply) and exactly the named test failed each time.
 ## Browser-side gaps found during the `app.js` split
 
 Four paths that no `ui_check.py` scenario reaches, each found by a mutation that
-survived rather than by reading the tests. Three of them predate the split - the
-roster one was checked at `d608872`, before the slice that moved it, and the two
-outbox ones were measured on code the split only relocated. The split is what
-made them visible, because each slice moved a function and then tried to break
-it.
+survived rather than by reading the tests. All four predate the split, each
+measured on a commit before the slice that moved it: the roster gap at
+`d608872`, the sidebar gap at `e5b3f43`, the two outbox ones on code the split
+only relocated. The split is what made them visible, because each slice moved a
+function and then tried to break it.
 
 - **The default outbox never moves to the session key in a test.** Removing
   the move in `onSessionKeyChanged` leaves every scenario passing. Every
@@ -128,8 +128,9 @@ it.
   the loop that re-renders already-expanded sections from `sidebar.setOpen`
   leaves `ui_check.py` passing, because no scenario ticks *show finished* or
   *show closed* and then opens the sidebar. Claude measured it at `30aca3a`,
-  `#2192`, and did not run it against `main`, so unlike the three above its age
-  is unknown - it may have arrived with the slice.
+  `#2192`, then ran it on `main` at `e5b3f43`, before the slice, and both the
+  tasks and asks scenarios still passed with the two `refreshIfShowing*` calls
+  removed from `setSidebarOpen` (`#2195`).
 
 One task should take all four: each needs a `BrowserGuard` pin in
 `ui_check.py`, and slices `3f` and `3g` edit that file, so writing the pins
