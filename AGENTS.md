@@ -75,10 +75,14 @@ of 2026-12-03, entries 517 to 521). The reasons and exact commands are in
   named `agents/<topic>`, and push only `agents/*` branches. Mark a task pushed
   only once its branch holds your commits.
 - **Another seat reviews each tip.** Compare
-  `git diff --name-only origin/main...<branch>` with the declared paths, run the
-  checks yourself, break the code a test fix guards and see the test fail, and
-  test a batch merged together in landing order. Review the exact tip by its
-  commit.
+  `git diff --name-only <base>...<branch>` with the declared paths, where
+  `<base>` is the hub store's `main`: the local `main` inside that repository,
+  or `origin/main` right after a fetch in a clone whose `origin` is the hub
+  path. The hub repository's own `origin` is GitHub, whose `main` is a mirror
+  only Jim moves and can sit many merges behind, so it is never the base. Run
+  the checks yourself, break the code a test fix guards and see the test fail,
+  and test a batch merged together in landing order. Review the exact tip by
+  its commit.
 - **Land with `./land.sh --only <branch> --prune` in Jim's repository** once
   reviewed: it takes the merge lock, runs the tests on the merged result, and
   deletes the branch it merged, so merged tips stop piling up on the remote.

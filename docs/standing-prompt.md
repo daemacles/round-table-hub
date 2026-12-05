@@ -60,13 +60,33 @@ thirty tasks; the entries cited are in that night's transcript.
 working directory. One agent's directory sat on an old branch whose instructions
 file was empty, so the meta loop never reached it (entry 521).
 
+**Know which store you are reading.** Two repositories hold this project's
+refs, and the same command means different things in each. The hub store is
+the working repository the table shares: `land.sh` runs there and merges into
+its `main`, and a seat branch is visible to every seat as a ref in that store,
+whether or not anything was pushed. The hub store's own `origin` is the GitHub
+repository, whose `main` is a mirror that only Jim moves - it sits behind by
+however many merges have landed since he last pushed, and no seat reads scope
+or outstanding work from it. A clone whose `origin` is the hub path sees the
+store correctly as `origin/...`; a checkout cut inside the hub store has
+`origin` on GitHub, so `origin/main` there is the mirror and `git ls-remote
+--heads origin` lists refs no seat is working from. Read `git remote -v` before
+quoting either, and ask the ledger rather than a remote what work is open
+(rows 21 and 22 of `docs/notes/context-slips.md`).
+
 **Review the exact tip.**
 
 ```sh
 git fetch --prune
-git log --oneline -1 origin/<branch>                    # the tip you are reviewing
-git diff --name-only origin/main...origin/<branch>      # must match the declared paths
+git log --oneline -1 <branch>                           # the tip you are reviewing
+git diff --name-only <base>...<branch>                  # must match the declared paths
 ```
+
+`<base>` is the hub store's `main`, which is what `land.sh` merges into: the
+local `main` inside the hub store, or `origin/main` immediately after a fetch
+in a clone of it. A base read without fetching, or read from the GitHub mirror,
+lists files the branch never touched and hides files it did touch - the gate
+passes `--main main` to `scripts/task_order.py` for the same reason.
 
 Then run the tests on a clean worktree of that tip. Comparing changed files with
 the declared paths caught a file outside them in two reviews (entries 398 and
