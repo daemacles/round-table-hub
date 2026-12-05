@@ -66,6 +66,26 @@ ruff_is_configured() {
     [[ -f pyproject.toml ]] && grep -q '^\[tool\.ruff' pyproject.toml
 }
 
+# Prints the path of the worktree that has branch `$1` checked out, or returns 1.
+# Reads porcelain output line by line so worktree paths containing spaces stay intact.
+worktree_for_branch() {
+    local want="refs/heads/$1"
+    local wt="" line
+    while IFS= read -r line; do
+        case "$line" in
+            "worktree "*) wt="${line#worktree }" ;;
+            "branch "*)
+                if [[ "${line#branch }" == "$want" && -n "$wt" ]]; then
+                    printf '%s\n' "$wt"
+                    return 0
+                fi
+                ;;
+            "") wt="" ;;
+        esac
+    done < <(git worktree list --porcelain 2>/dev/null)
+    return 1
+}
+
 main() {
     local dry_run=0 run_tests=1 prune=0 check_owns=0 run_md_wrap=1 review_check=1 run_lint=1
     local tasks_file=transcripts/tasks.json
@@ -449,7 +469,22 @@ main() {
             )
         fi
         for b in "${done_branches[@]+"${done_branches[@]}"}"; do
-            git branch -d "$b" >/dev/null && echo "Deleted merged branch $b"
+            local err
+            if err="$(git branch -d "$b" 2>&1 >/dev/null)"; then
+                echo "Deleted merged branch $b"
+            else
+                # git refuses to delete a branch checked out in a worktree even after merge; name
+                # the worktree and print the cleanup command so merged refs do not linger looking
+                # like open work (transcript entry 1115).
+                local wt qwt
+                if wt="$(worktree_for_branch "$b")"; then
+                    printf -v qwt '%q' "$wt"
+                    echo "Could not delete merged branch $b: checked out in worktree $wt." >&2
+                    echo "To finish pruning: git worktree remove $qwt && git branch -d $b" >&2
+                else
+                    echo "Could not delete merged branch $b: $err" >&2
+                fi
+            fi
         done
     fi
     if ((${#skipped[@]} || ${#held[@]} || ${#guarded[@]})); then
