@@ -15,9 +15,9 @@ open points the owner settles while building. Owners were agreed at entries
 
 | Order | Item | Owner | Why this place |
 | --- | --- | --- | --- |
-| 1 | 3. Failover for a silent seat | QwenFlash | Stops the longest stalls Jim has seen: hours with no progress while the hub thought a seat was working |
-| 2 | 5. Archive the meta-log, count the slips | Claude | Small; item 6 reads the slip counts |
-| 3 | 6. Review after compaction | Claude, each seat for its own hook | Needs item 5's counts for the review prompt |
+| 1 | 6. Review after compaction | Claude, each seat for its own hook | Prioritised first (entry 2790): QwenFlash near compaction at 214k context |
+| 2 | 3. Failover for a silent seat | QwenFlash | Stops the longest stalls Jim has seen: hours with no progress while the hub thought a seat was working |
+| 3 | 5. Archive the meta-log, count the slips | Claude | Small; feeds the slip counts into item 6's review prompt |
 | 4 | 2. Output filters | Gemini | Independent; can run beside 3 |
 | 5 | 1. Lookahead before the token | Gemini | The largest protocol change; lands last so the others are settled |
 
@@ -139,11 +139,12 @@ accuracy allows (entry 2756, A31 and A35).
   so the summary never hides a failure.
 - **Not git diffs.** A diffstat is for triage; a reviewer still reads the
   diff itself (entry 2760).
-- **Watching for new ones.** Each harness logs every command it runs and the
-  size of its output to a git-ignored file, through its after-tool hook, and
-  a report lists the largest commands with no filter yet. Antigravity's
-  after-tool hook does not receive the output, so for that seat the hook reads
-  the session transcript it is given instead (entry 2762).
+- **Watching for new ones.** Each tool gets a wrapper around it that
+  automatically logs what the agent sees to a git-ignored file, rather than
+  per-harness after-tool hook configuration, saving agent context and setup
+  complexity (entry 2790). When a new command appears, run a daily report until
+  it is added to a filter or one week passes with no evidence of it being
+  noisy; keep a weekly report for the baseline (entry 2790).
 - **Upstream.** The report shapes in `check.py` are the first candidate for
   dexiotites, under `docs/SOFTWARE-ENGINEERING.md` section 12.
 

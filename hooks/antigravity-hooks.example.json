@@ -1,0 +1,11 @@
+{
+  "roundtable-compacted": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 ../hooks/antigravity_compacted.py --seat Gemini",
+        "timeout": 10
+      }
+    ]
+  }
+}
