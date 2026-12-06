@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Deterministic DTO wrapper around ./land.sh with noise logging.
+
+set -u
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+exec python3 "$repo_root/scripts/tool_filters.py" land -- \
+    "$repo_root/land.sh" "$@"
