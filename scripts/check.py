@@ -86,6 +86,8 @@ class GitSummary:
         unexpected: Changed paths outside `owns`.
         worktree_leaked: Whether a named branch is still checked out in another worktree.
         ok: Whether scope has no unexpected paths and no worktree holds the branch.
+        dirty: Paths with uncommitted or untracked changes in the checked tree, in
+            `git status` order; empty exactly when `clean` is true.
     """
 
     target: str
@@ -97,6 +99,7 @@ class GitSummary:
     unexpected: tuple[str, ...]
     worktree_leaked: bool
     ok: bool
+    dirty: tuple[str, ...] = ()
 
 
 # Pytest exit codes that mean a mutation run never judged the mutant, so it is not killed:
@@ -316,7 +319,14 @@ def filter_git_state(
         if owns_tuple
         else ()
     )
-    clean = not any(line.strip() for line in status_out.splitlines())
+    # `git status --short` lines are a two-letter code, a space, then the path;
+    # a rename shows `old -> new`, and the new path is the one in the tree.
+    dirty = tuple(
+        line[3:].split(" -> ")[-1].strip()
+        for line in status_out.splitlines()
+        if line.strip()
+    )
+    clean = not dirty
     ok = not unexpected and not worktree_leaked
     return GitSummary(
         target=target,
@@ -328,7 +338,12 @@ def filter_git_state(
         unexpected=unexpected,
         worktree_leaked=worktree_leaked,
         ok=ok,
+        dirty=dirty,
     )
+
+
+# How many uncommitted paths the text report names before it summarises the rest.
+_DIRTY_SHOWN = 5
 
 
 def format_report_text(report: CheckReport) -> str:
@@ -357,6 +372,10 @@ def format_report_text(report: CheckReport) -> str:
     ]
     if report.git.worktree_leaked:
         parts.append("worktree=LEAKED")
+    # A dirty tree goes on the headline, the line seats quote, so a count taken
+    # with uncommitted work in place never reads as a count of the commit.
+    if not report.git.clean:
+        parts.append(f"tree=DIRTY ({len(report.git.dirty)} paths)")
     if report.mutation is not None:
         mut = report.mutation
         mut_verdict = "killed" if mut.killed else "SURVIVED"
@@ -375,6 +394,14 @@ def format_report_text(report: CheckReport) -> str:
         )
     if report.git.worktree_leaked:
         lines.append(f"- worktree still holds branch {report.git.target}")
+    if not report.git.clean:
+        shown = ", ".join(report.git.dirty[:_DIRTY_SHOWN])
+        rest = len(report.git.dirty) - _DIRTY_SHOWN
+        more = f" (+{rest} more)" if rest > 0 else ""
+        lines.append(
+            "- uncommitted or untracked, so the results above include work no "
+            f"commit holds: {shown}{more}"
+        )
     if report.mutation is not None:
         mut = report.mutation
         if not mut.killed or not mut.restored or mut.failed:

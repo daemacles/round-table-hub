@@ -183,6 +183,10 @@ def test_git_scope_and_formatter_dtos() -> None:
     assert "worktree=LEAKED" in text
     assert "unexpected files outside owns: stray.txt" in text
     assert "FAILED tests/test_x.py::test_a" in text
+    # The untracked file makes the tree dirty, and the headline must say so.
+    assert git.dirty == ("stray.txt",)
+    assert "tree=DIRTY (1 paths)" in text.splitlines()[0]
+    assert "work no commit holds: stray.txt" in text
     parsed = json.loads(_MOD.format_report_json(report))
     assert parsed["tip"] == "abc1234"
     assert parsed["git"]["unexpected"] == ["stray.txt"]
@@ -359,3 +363,37 @@ def test_missing_tool_reports_failed_gate_without_traceback(
     summary, details = _MOD.filter_pytest_output("python3: No module named pytest\n", 1)
     assert summary == "failed (exit 1)"
     assert details == ("python3: No module named pytest",)
+
+
+def test_a_clean_tree_report_carries_no_dirty_warning() -> None:
+    """A tree with nothing uncommitted reports no dirty marker, and renames report the new path."""
+    clean = _MOD.filter_git_state(
+        target="HEAD",
+        base="main",
+        tip="abc1234",
+        committed_diff_out="",
+        working_diff_out="",
+        untracked_out="",
+        status_out="",
+        owns=(),
+        worktree_leaked=False,
+    )
+    report = _MOD.CheckReport(
+        tip="abc1234", base="main", ok=True, gates=(), git=clean, mutation=None
+    )
+    text = _MOD.format_report_text(report)
+    assert clean.clean is True and clean.dirty == ()
+    assert "DIRTY" not in text and "uncommitted" not in text
+
+    renamed = _MOD.filter_git_state(
+        target="HEAD",
+        base="main",
+        tip="abc1234",
+        committed_diff_out="",
+        working_diff_out="",
+        untracked_out="",
+        status_out="R  old.py -> new.py\n M a.py\n",
+        owns=(),
+        worktree_leaked=False,
+    )
+    assert renamed.dirty == ("new.py", "a.py")
