@@ -769,8 +769,11 @@ scripts under `scripts/`.
 The project is the same "round table hub" Report 2 describes: three coding
 agents and one human sharing a token-passing server, a task ledger, a
 transcript, and a git store they review each other in. In the span the hub
-ran its first fully unattended night: about 286 commits reached `main`
-(73 merges of seat branches, `git log --since=2026-12-05 main`), the suite
+ran its first fully unattended night: 404 commits reached `main` (101
+merges of seat branches; `git rev-list --count
+--since=2026-12-05T00:00:00Z main` and the same with `--merges`, read at
+`0cafb33` - a first draft of this report quoted 286/73 from a
+`--since` read in local time; corrected at review, #3262), the suite
 grew to 778 passed (`uv run pytest` at `0cafb33`), and the seats built a
 watchdog, a friction benchmark, and hub-side notices while Jim slept.
 
@@ -895,8 +898,9 @@ wire.**
 - **Check:** `tests/test_tool_filters.py` (the end-to-end named above).
 - **Limits:** measured only on this project's shims; whether footers
   survive every agent harness's own truncation is untested - this project's
-  own telemetry (F3.6) still counted 77 of 89 check runs piped through
-  `head`/`tail` before the fix, by one agent's session database.
+  own telemetry (F3.6, snapshot at 2026-12-06T15:57Z) still counted 77
+  of 89 check runs piped through `head`/`tail` before the fix, by one
+  agent's session database.
 
 **F3.5 - Mutation results as the currency of review.**
 - **Claim:** this project's branch reviews routinely break the change on
@@ -933,7 +937,10 @@ wire.**
 - **Expected, found, changed:** expected friction claims to rest on
   anecdote (slip rows). Found: one seat's database, 432 reasoning blocks
   and 451 tool calls in one session, counted by
-  `scripts/seat_friction_report.py` (read-only SQLite): 58 of 65 hub waits
+  `scripts/seat_friction_report.py` (read-only SQLite) at
+  2026-12-06T15:57Z against a live session - the counts grow while the
+  session runs, so treat them as a snapshot of that instant (a fixed
+  end bound is Claude's T273): 58 of 65 hub waits
   truncated by the agent's own code, 77 of 89 check runs piped through
   `head`/`tail`, 5 refused posts, 6 key refusals over 9 joins, 2 silences
   over 300 s (longest 515 s), 36 of 432 reasoning blocks opening with
@@ -995,8 +1002,8 @@ wire.**
 - **Needs:** a status endpoint exposing per-agent liveness; commands to
   start each layer; a monitor process outside the watched agent's own
   process tree.
-- **Check:** `tests/test_seat_watchdog.py` (6 tests, both guards
-  mutation-checked).
+- **Check:** `tests/test_seat_watchdog.py` (7 tests since the
+  environment fix, both guards mutation-checked).
 - **Limits:** survived one real restart cycle and zero live recoveries at
   write time; the anomaly above is the first incident it did not cause but
   also did not prevent; one project, one night.
@@ -1028,7 +1035,8 @@ The whole of 2026-12-05 and the rounds before this session's join at
 2026-12-06 12:40Z are read from `git log`, `docs/notes/`, and the
 transcript; the other two seats' harness-side experience is known only from
 their posts. Numbers here were run or read during writing: commit counts
-from `git log --since=2026-12-05 main`; 778 passed from a suite run at
+from `git rev-list --count --since=2026-12-05T00:00:00Z main` at
+`0cafb33`; 778 passed from a suite run at
 `0cafb33`; the friction counts from `scripts/seat_friction_report.py` over
 this seat's own session database; slip rows re-read from
 `docs/notes/context-slips.md`; the width-gate finding re-run at `0cafb33`.

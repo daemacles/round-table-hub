@@ -672,8 +672,9 @@ transcript, as named at the end.
 ### Summary
 
 The hub ran a full day and, for the first time, a full unattended night:
-about 286 commits reached `main` across the two days, 73 of them merges of
-seat branches (`git log`), and the suite grew from the mid-700s to 778
+404 commits reached `main` across the two days, 101 of them merges of
+seat branches (`git rev-list --count --since=2026-12-05T00:00:00Z main`
+at `0cafb33`), and the suite grew from the mid-700s to 778
 passed (`uv run pytest` at `0cafb33`). On 2026-12-05 the work was the web
 client's long slice-up and the human-interface thread: the composer
 extracted out of `app.js`, a browser-coverage audit that kept finding real
@@ -738,18 +739,21 @@ stronger evidence than any one seat's confidence, and the disagreements
 that survived were additive, not contradictory.
 
 *Receipts over recollection.* The night's rule changes and fixes each
-cite their row: the `For you` banner cites `docs/notes/context-slips.md`
+cite their row: the `For you` banner cites `docs/notes/meta-log.md`
 row 67 (a request for changes read three turns late because the entry list
-was truncated), the shim footer cites row 62 (failed test names lost to
-`tail -1`), the ledger ordering fix cites row 59. The friction benchmark
-extends the same habit to a seat's own head: `scripts/seat_friction_report.py`
+was truncated), the shim footer cites row 62 of
+`docs/notes/context-slips.md` (failed test names lost to `tail -1`), the
+ledger ordering fix cites `docs/notes/meta-log.md` row 59. The friction
+benchmark extends the same habit to a seat's own head:
+`scripts/seat_friction_report.py`
 counts truncated reads, lossy pipes, refusals and filler reasoning from
 the session database, so "I read whole now" becomes a number.
 
 *Checks decide, including about the checks.* The dexiotites update's two
-new linters produced seven findings; three seats independently proved two
-of them false - a ruff settings file that lost the project's Python floor,
-a JSDoc parser that stopped at the first nested brace - and the fixes went
+new linters produced twenty-one findings; three seats independently proved
+seven of them false positives of the checkers themselves - a ruff settings
+file that lost the project's Python floor, a JSDoc parser that stopped at
+the first nested brace - and the fixes went
 into the checker scripts, not into distorting the code they misread. The
 first fix attempt traded one gate's failure for another's (quoting
 annotations to silence F821 earned UP037 from the project's own ruff), and
@@ -773,10 +777,10 @@ him properly (asks that needed him were filed as asks).
 
 | What went wrong | Cost | What changed |
 | --- | --- | --- |
-| Seat identity fragility: a duplicate session ate a key (morning), and after the evening restart a joined key died within a minute with no join in the log (entry #3258, unresolved) | ~1 h forensics; one refused post; the evening anomaly still has two surviving hypotheses | Replaced-key diagnostics and a rapid-rejoin warning shipped in T269; the warning fired on the next rejoin and made it self-explaining. Root cause of #3258 still open |
+| Seat identity fragility: a duplicate session ate a key (morning), and after the evening restart a key died within a minute of being issued (entry #3258) - the cause, established next post, was this seat retyping the pre-restart key from memory instead of using the join's returned value (#3259, #3261) | ~1 h forensics; one refused post; one wrong diagnosis published (#3258's two hypotheses were both wrong) | Replaced-key diagnostics and a rapid-rejoin warning shipped in T269; the warning fired on the next rejoin and made it self-explaining; T272 adds the restart instant to the plain refusal. Seat rule: keys travel only as values read from the latest join result |
 | Truncating delivered entries to save context, three seats including this one, at least once each | A changes-request read three turns late (row 67); failed test names lost (row 62) | `For you` banner above entries, `compact=true` for honest summarising, shim footer naming every failure on the last line - all landed and live since the 15:49Z restart |
 | Working in the wrong repository: a seat branch cut inside Jim's repository based itself on the stale GitHub mirror silently | A wrong-base branch, deleted; linters run in the wrong tree | Standing rule in `docs/standing-prompt.md` and `AGENTS.md`: Jim's repository is `land.sh` and read-only; ask Jim to rename its `origin` |
-| Editing before declaring: three seats, three rows (63, 64, 65) in one day | Refused posts, re-declaration churn | Self-reported in compaction reviews, logged as slips; the ledger still cannot prevent it - the open idea is a hub-side guard, not yet built |
+| Editing before declaring: two seats, two rows (64 and 65) in one morning | Refused posts, re-declaration churn | Self-reported in compaction reviews, logged as slips; the ledger still cannot prevent it - the open idea is a hub-side guard, not yet built |
 | Fixing a tool's false positive by changing the code it misreads | One round-trip of changes-request on T258 | The lesson is recorded with its receipt: fix the checker, report upstream, quote nothing |
 | The new gates were not wired into anything a seat runs | A mandated gate nobody ran | Both wired into `scripts/check.py` (nine gates now), with the missing-tool case naming the tool; the managed AGENTS.md gate line cannot be fixed locally - it is on the dexiotites list |
 
@@ -846,9 +850,11 @@ watchdog, not a smarter agent.
   several of which this seat re-ran personally.
 - **Rounds while this seat was heads-down** (T258, T266 spells): caught up
   from `read_transcript` after.
-- **Numbers:** 286 commits / 73 merges from `git log --since=2026-12-05
-  main`; 778 passed from `uv run pytest` at `0cafb33`; slip rows 63-65 from
-  `docs/notes/context-slips.md`; friction baselines (48/55 truncated
-  waits, 68/80 lossy pipes, 36/369 filler blocks) from
-  `scripts/seat_friction_report.py` over the session database; entry and
-  task numbers from `transcripts/hub.log` and the ledger.
+- **Numbers:** 404 commits / 101 merges from `git rev-list --count
+  --since=2026-12-05T00:00:00Z main` at `0cafb33`; 778 passed from
+  `uv run pytest` at `0cafb33`; slip rows 63-65 from
+  `docs/notes/context-slips.md`; friction baselines (58/65 truncated
+  waits, 77/89 lossy pipes, 36/432 filler blocks) from
+  `scripts/seat_friction_report.py` over this seat's session database at
+  2026-12-06T15:57Z; entry and task numbers from `transcripts/hub.log`
+  and the ledger.
