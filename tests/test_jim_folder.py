@@ -7,7 +7,9 @@ past the snapshot, changes outside `jim/` still block the run, and a branch
 that touches `jim/` is held back.
 """
 
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from test_land import add_branch, merged_already, repo, run  # noqa: F401
@@ -121,3 +123,96 @@ def test_a_branch_that_changes_jim_is_held_back(repo: Path) -> None:  # noqa: F8
     assert not merged_already(repo, "agents/b")
     assert "change jim/" in out.stdout
     assert (repo / "jim" / "keep.md").read_text() == "Jim's live edit\n"
+
+
+def _ruff_executable() -> str:
+    """Returns the path to the active `ruff` binary."""
+    candidate = Path(sys.executable).with_name("ruff")
+    if candidate.is_file():
+        return str(candidate)
+    return shutil.which("ruff") or "ruff"
+
+
+def test_ruff_config_excludes_jim_python_files(tmp_path: Path) -> None:
+    """Ruff skips Python scratch files under `jim/` when configured with repo `ruff.toml`."""
+    repo_root = Path(__file__).resolve().parent.parent
+    cfg = (repo_root / "ruff.toml").read_text(encoding="utf-8")
+    (tmp_path / "ruff.toml").write_text(cfg, encoding="utf-8")
+    (tmp_path / "jim").mkdir()
+    (tmp_path / "jim" / "scratch.py").write_text(
+        "import os\ndef bad(): pass\n", encoding="utf-8"
+    )
+    ruff = _ruff_executable()
+
+    for args in (["check", "--no-cache", "."], ["check", "--no-cache", "--select", "D", "."]):
+        done = subprocess.run(
+            [ruff, *args], cwd=tmp_path, capture_output=True, text=True, check=False
+        )
+        assert done.returncode == 0, done.stdout + done.stderr
+
+    (tmp_path / "ruff.toml").write_text(
+        cfg.replace(', "jim"', ""), encoding="utf-8"
+    )
+    caught = subprocess.run(
+        [ruff, "check", "--no-cache", "."],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert caught.returncode != 0
+
+
+def test_pytest_config_excludes_jim_test_files(tmp_path: Path) -> None:
+    """Pytest skips test-named files under `jim/` when configured with repo `pyproject.toml`."""
+    repo_root = Path(__file__).resolve().parent.parent
+    cfg = (repo_root / "pyproject.toml").read_text(encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text(cfg, encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_ok.py").write_text(
+        "def test_ok() -> None:\n    pass\n", encoding="utf-8"
+    )
+    (tmp_path / "jim").mkdir()
+    (tmp_path / "jim" / "test_scratch.py").write_text(
+        "def test_should_not_run() -> None:\n    assert False\n", encoding="utf-8"
+    )
+
+    for args in (
+        ["-m", "pytest", "-p", "no:cacheprovider", "-q"],
+        ["-m", "pytest", "-p", "no:cacheprovider", "-q", "."],
+    ):
+        done = subprocess.run(
+            [sys.executable, *args],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert "1 passed" in done.stdout
+
+    # Without `"jim"` in `norecursedirs`, explicit `pytest .` collects `jim/test_scratch.py`.
+    (tmp_path / "pyproject.toml").write_text(
+        cfg.replace(', "jim"', ""), encoding="utf-8"
+    )
+    dot_caught = subprocess.run(
+        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", "."],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert dot_caught.returncode != 0
+
+    # Without the `[tool.pytest.ini_options]` exclusion, bare `pytest` also collects `jim/`.
+    (tmp_path / "pyproject.toml").write_text(
+        cfg.split("[tool.pytest.ini_options]")[0], encoding="utf-8"
+    )
+    caught = subprocess.run(
+        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert caught.returncode != 0
