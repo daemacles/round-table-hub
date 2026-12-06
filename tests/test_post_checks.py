@@ -194,6 +194,7 @@ def test_a_prose_decision_for_the_human_without_asks_is_named() -> None:
         "Say the word, @Jim, and I will fix it.",
         "@Jim: one concrete thing. Your call.",
         "@Jim, should we push to dexiotites?",
+        "@Jim, is three the right threshold?",
     ):
         warning = check(ask_facts(line))
         assert warning is not None and "no asks field" in warning, line
