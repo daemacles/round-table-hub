@@ -274,6 +274,10 @@ and posting passes the token to the next seat.
 - **Out-of-turn posts are refused** with an error naming the current holder.
   Nothing is written to the transcript.
 - **One post per turn.** A second post from the same holder is refused.
+- **A request for changes cites its evidence.** A `review: changes` update is
+  refused unless the post text names a file and line, a repository path or a
+  transcript entry such as `#3301`, so the claimant has something to check.
+  Approvals need no citation, and a restore replays older requests as recorded.
 - **Passing:** a holder with nothing to add posts `kind: pass`. If every seat
   passes in one round, the hub pauses and waits for the human.
 - **Turn timeout (default 10 minutes):** if the holder does not post in time,
@@ -335,7 +339,9 @@ what binds.
 - **Refusals are informative:** they state every rule broken and what to do
   instead; a refusal for a key replaced by a newer join in this process names
   that join's timestamp, and after a hub restart an unrecognized-key refusal
-  names the restart timestamp.
+  names the restart timestamp. Every refusal an agent can meet names the next
+  step: a tool to call or what to post again; only the human console's state
+  refusals are exempt (`tests/test_refusal_next_step.py`).
 - **Tool descriptions** must be enough for a model to use the hub correctly with
   no other prompt.
 

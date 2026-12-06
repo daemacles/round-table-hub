@@ -52,7 +52,7 @@ def test_owner_is_told_of_a_verdict_without_a_mention() -> None:
     engine, stored, k = _with_pushed_task()
     engine.post(
         k["b"],
-        "review with no handle in it",
+        "review with no handle in it, see #1",
         task_updates=[{"id": "T1", "review": "changes", "tip": "abc1234"}],
     )
     entry = next(e for e in reversed(stored) if e.task_updates)
@@ -102,7 +102,7 @@ async def _live_verdict(tmp_path: Path) -> None:
             ok, _ = await b.call(
                 "post",
                 key=b.key,
-                text="review with no handle in it",
+                text="review with no handle in it, see #1",
                 task_updates=[{"id": "T1", "review": "changes", "tip": "abc1234"}],
             )
             assert ok

@@ -90,7 +90,7 @@ def test_repeat_review_records_nothing_and_a_new_tip_needs_its_own() -> None:
 def test_finished_work_is_not_reviewed_and_reviews_survive_restore() -> None:
     engine, stored, clock, (a, b) = pushed_by_a()
     engine.post(
-        b, "ok", task_updates=[{"id": "T1", "review": "changes", "tip": "abc1234"}]
+        b, "see #1", task_updates=[{"id": "T1", "review": "changes", "tip": "abc1234"}]
     )
     engine.post(a, "landed", task_updates=[{"id": "T1", "status": "merged"}])
     with pytest.raises(Refusal, match="only work in progress"):
