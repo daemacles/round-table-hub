@@ -177,17 +177,34 @@ def test_pytest_config_excludes_jim_test_files(tmp_path: Path) -> None:
         "def test_should_not_run() -> None:\n    assert False\n", encoding="utf-8"
     )
 
-    done = subprocess.run(
-        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q"],
+    for args in (
+        ["-m", "pytest", "-p", "no:cacheprovider", "-q"],
+        ["-m", "pytest", "-p", "no:cacheprovider", "-q", "."],
+    ):
+        done = subprocess.run(
+            [sys.executable, *args],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert "1 passed" in done.stdout
+
+    # Without `"jim"` in `norecursedirs`, explicit `pytest .` collects `jim/test_scratch.py`.
+    (tmp_path / "pyproject.toml").write_text(
+        cfg.replace(', "jim"', ""), encoding="utf-8"
+    )
+    dot_caught = subprocess.run(
+        [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-q", "."],
         cwd=tmp_path,
         capture_output=True,
         text=True,
         check=False,
     )
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert "1 passed" in done.stdout
+    assert dot_caught.returncode != 0
 
-    # Without the `[tool.pytest.ini_options]` exclusion, pytest collects `jim/test_scratch.py`.
+    # Without the `[tool.pytest.ini_options]` exclusion, bare `pytest` also collects `jim/`.
     (tmp_path / "pyproject.toml").write_text(
         cfg.split("[tool.pytest.ini_options]")[0], encoding="utf-8"
     )
