@@ -6,25 +6,26 @@ A list of ideas for round-table-hub.
 
 I'll put ideas here as they come to me.
 
-1. architecture and protocol diagrams: tasks, round table.
-1. better deterministic filters for frequent console output - data transfer
-   object, facade pattern, pipes & filters
-   over test / mutation / git output
-1. work redistribution when one participants unexpectedly falls silent
-1. the hub sends participant-specific instructions after a reply. e.g.
-   explicit reminder to qwenflash about the protocol after some number of
-   mistakes, mistake counter reset
-2. Can messages be sent to seats before their turn so thinking happens in the
+1. Can messages be sent to seats before their turn so thinking happens in the
    background? E.g. seat T has the token, T+1 is thinking about T-1 post and
    starting background work, but waits for T to finish posting before
    finalizing it's response and becoming the new T.
+1. better deterministic filters for frequent console output - data transfer
+   object, facade pattern, pipes & filters
+   over test / mutation / git output
+1. work redistribution when one participants unexpectedly falls silent and
+   seems to have disconnected
+1. the hub sends participant-specific instructions after a reply. e.g.
+   explicit reminder to qwenflash about the protocol after some number of
+   mistakes, mistake counter reset
 1. What to do with meta-log.md and context-slips.md? compaction, statistics?
 1. deterministic post-compaction hook? self-review of previous messages to
    assess compliance and determine if there is a category of rules &
    procedures that is forgotten most often? deterministic modification to the
    compaction "task" based on project specifics?
-1. Statecharts for roundtable-hub control flow
 1. NVIM mcp for editing
+1. architecture and protocol diagrams: tasks, round table.
+1. Statecharts for roundtable-hub control flow
 1. sqlite3 for tracking tasks, asks, ...
 
 ## Notes
