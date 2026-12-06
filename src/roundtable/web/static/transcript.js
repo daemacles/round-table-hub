@@ -507,20 +507,42 @@ export function createTranscriptView({
       entryNode = row;
     } else {
       const isHuman = entry.speaker === human;
+      const isPrivate = Boolean(entry.to);
       const style = isHuman
         ? { badge: "bg-emerald-950 text-emerald-300 border-emerald-800", border: "border-l-emerald-500" }
         : getSpeakerStyle(entry.speaker);
+      // Private /msg and reply cards use a cool violet surface and text color so they stand
+      // apart from both slate table posts and warm amber catch-up cards (Jim, entry 2640).
+      const cardSurface = isPrivate
+        ? "border-violet-700/70 border-l-violet-400 bg-violet-950/45"
+        : `border-slate-800 ${style.border} bg-slate-900/90`;
       const card = el(
         "article",
-        `rounded-lg border border-slate-800 border-l-4 ${style.border} bg-slate-900/90 px-3.5 py-2.5 shadow-sm`
+        `rounded-lg border border-l-4 ${cardSurface} px-3.5 py-2.5 shadow-sm`
       );
+      if (isPrivate) {
+        card.dataset.private = "true";
+        card.dataset.privateTo = entry.to;
+      }
       const head = el("div", "flex flex-wrap items-center gap-2 mb-1.5 text-xs");
-      head.appendChild(makeSeqMetaSpan(entry.seq, entry.round, "font-mono text-slate-500"));
+      head.appendChild(
+        makeSeqMetaSpan(
+          entry.seq,
+          entry.round,
+          isPrivate ? "font-mono text-violet-300/80" : "font-mono text-slate-500"
+        )
+      );
       head.appendChild(el("span", `px-2 py-0.5 rounded border font-semibold ${style.badge}`, entry.speaker));
-      // A private line (A27) is seen only by the human and one seat; say who it is for.
-      if (entry.to) {
+      // Show explicit directionality (`sender --> recipient`) on private lines (entry 2640).
+      if (isPrivate) {
+        const toStyle =
+          entry.to === human
+            ? { badge: "bg-emerald-950 text-emerald-300 border-emerald-800" }
+            : getSpeakerStyle(entry.to);
+        head.appendChild(el("span", "font-mono text-violet-300 font-semibold", " --> "));
+        head.appendChild(el("span", `px-2 py-0.5 rounded border font-semibold ${toStyle.badge}`, entry.to));
         head.appendChild(
-          el("span", "px-1.5 py-0.5 rounded bg-amber-950 border border-amber-800 text-amber-300 font-medium", `private to ${entry.to}`)
+          el("span", "px-1.5 py-0.5 rounded bg-violet-950 border border-violet-700 text-violet-200 font-medium", "private")
         );
       }
       if (entry.done) {
@@ -528,8 +550,16 @@ export function createTranscriptView({
           el("span", "px-1.5 py-0.5 rounded bg-emerald-950/80 border border-emerald-800 text-emerald-300 font-medium", "votes done")
         );
       }
-      if (timeText) head.appendChild(makeTimeSpan("ml-auto font-mono text-[11px] text-slate-500"));
+      if (timeText) {
+        head.appendChild(
+          makeTimeSpan(isPrivate ? "ml-auto font-mono text-[11px] text-violet-300/80" : "ml-auto font-mono text-[11px] text-slate-500")
+        );
+      }
       const body = renderMessageBody(entry.text, isHuman, shouldScroll, entry.mentions);
+      if (isPrivate) {
+        body.classList.remove("text-slate-100");
+        body.classList.add("text-violet-100");
+      }
       card.appendChild(head);
       card.appendChild(body);
       const askMeta = buildAskMetaStrip(entry);

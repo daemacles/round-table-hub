@@ -2454,6 +2454,72 @@ async def run_cdp_assertions(
             "syntax error feedback, and state restore"
         )
 
+        # Private /msg and reply cards carry distinct background/text colors and show
+        # `sender --> recipient` directionality in the card header (Jim #2640).
+        async with (
+            streamable_http_client(f"{base}/mcp") as (r6, w6),
+            ClientSession(r6, w6) as priv_agent,
+        ):
+            await priv_agent.initialize()
+            rejoined_priv = await priv_agent.call_tool(
+                "join", {"name": lease_seat, "description": lease_seat}
+            )
+            priv_key = rejoined_priv.content[0].text.split("Your key is ")[1].split()[0]
+            sent_priv = (
+                await client.post(
+                    f"{base}/human/line",
+                    json={"line": f"/msg {lease_seat} private UX check ping"},
+                )
+            ).json()
+            assert sent_priv["ok"], sent_priv
+            await cdp.wait_until(
+                "document.querySelectorAll('#transcript [data-private=\"true\"]').length >= 1"
+            )
+            replied_priv = await priv_agent.call_tool(
+                "reply", {"key": priv_key, "text": "private UX check pong"}
+            )
+            assert "Sent privately" in str(replied_priv.content[0].text), replied_priv.content[0].text
+            await cdp.wait_until(
+                "document.querySelectorAll('#transcript [data-private=\"true\"]').length >= 2"
+            )
+
+        private_ux = await cdp.eval(
+            """(() => {
+              const regular = Array.from(document.querySelectorAll('#transcript article')).find(
+                (a) => !a.dataset.private
+              );
+              const privs = Array.from(document.querySelectorAll('#transcript article[data-private="true"]'));
+              const summarize = (card) => {
+                const body = card.querySelector('.rt-md');
+                const head = card.firstElementChild;
+                const cs = getComputedStyle(card);
+                const bs = getComputedStyle(body);
+                return {
+                  bg: cs.backgroundColor,
+                  textColor: bs.color,
+                  headText: head ? head.textContent : '',
+                  to: card.dataset.privateTo || '',
+                };
+              };
+              return {
+                regular: regular ? summarize(regular) : null,
+                privs: privs.map(summarize),
+              };
+            })()"""
+        )
+        assert private_ux["regular"] is not None, private_ux
+        assert len(private_ux["privs"]) == 2, private_ux
+        for card in private_ux["privs"]:
+            assert card["bg"] != private_ux["regular"]["bg"], (card, private_ux["regular"])
+            assert card["textColor"] != private_ux["regular"]["textColor"], (
+                card,
+                private_ux["regular"],
+            )
+            assert "private" in card["headText"], card
+        assert f"jim --> {lease_seat}" in private_ux["privs"][0]["headText"], private_ux["privs"][0]
+        assert f"{lease_seat} --> jim" in private_ux["privs"][1]["headText"], private_ux["privs"][1]
+        print("PASS private /msg and reply cards styling and sender --> recipient directionality")
+
         print("PASS browser guards (zero page errors, zero console errors, valid .js MIME)")
 
         if screenshot_path is not None:
