@@ -19,6 +19,7 @@ Tested at engine level with a fake clock.
 
 import pytest
 
+from roundtable import messages
 from roundtable.engine import Engine, Refusal, TurnStatus
 from roundtable.entry import Entry
 from roundtable.limits import Limits
@@ -139,7 +140,7 @@ def test_a_post_after_the_yield_is_refused_free_and_echoes_the_draft() -> None:
     assert not [e for e in stored[before:] if e.speaker == "a"]
     assert engine.turn_context(a)["stumbles"] == 0
     assert roster_row(engine, "a")["heads_down_auto"] is False
-    assert roster_row(engine, "a")["in_rotation"] is True
+    assert roster_row(engine, "a")["heads_down_until"] is None
 
 
 def test_asking_for_the_turn_ends_the_yield_and_returns_the_seat() -> None:
@@ -148,7 +149,7 @@ def test_asking_for_the_turn_ends_the_yield_and_returns_the_seat() -> None:
 
     assert engine.status_for(a) is TurnStatus.WAITING
     assert roster_row(engine, "a")["heads_down_auto"] is False
-    assert roster_row(engine, "a")["in_rotation"] is True
+    assert roster_row(engine, "a")["heads_down_until"] is None
 
 
 def test_others_passing_meanwhile_does_not_close_the_stretch() -> None:
@@ -158,7 +159,7 @@ def test_others_passing_meanwhile_does_not_close_the_stretch() -> None:
     engine.post(b, "", kind="pass")
     engine.post(c, "", kind="pass")
 
-    assert "passed" not in engine.status().pause_reason
+    assert engine.status().pause_reason != messages.reason_all_passed()
     engine.status_for(a)
     assert engine.status().holder == "a"
 
@@ -211,4 +212,4 @@ def test_a_restore_rebuilds_the_automatic_yield() -> None:
         list(stored), engine.limits, sink=stored.append, clock=clock
     )
     assert roster_row(restored, "a")["heads_down_auto"] is True
-    assert roster_row(restored, "a")["in_rotation"] is False
+    assert roster_row(restored, "a")["heads_down_until"] is not None
