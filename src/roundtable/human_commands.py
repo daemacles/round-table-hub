@@ -66,6 +66,7 @@ COMMANDS: tuple[Command, ...] = (
     Command("/asks", "/asks [all]", "List what agents have asked you to do"),
     Command("/done", "/done <id> [id ...]", "Strike asks you have dealt with"),
     Command("/reopen", "/reopen <id>", "Put a struck ask back on the list"),
+    Command("/catchup", "/catchup", "Summarise what happened since the last pause"),
     Command(
         "/tasks", "/tasks [all]", "List the agents' units of work and who holds them"
     ),
@@ -149,6 +150,11 @@ def handle_line(engine: Engine, line: str) -> Reply:
                 changed = engine.reopen_ask(rest)
                 return Reply(
                     True, f"Reopened {rest}." if changed else f"{rest} is already open."
+                )
+            case "/catchup":
+                summary = engine.catchup()
+                return Reply(
+                    True, summary or "Nothing has been said since the last pause."
                 )
             case "/end":
                 engine.end()
