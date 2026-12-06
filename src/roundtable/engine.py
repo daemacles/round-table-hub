@@ -1502,13 +1502,15 @@ class Engine:
         """Applies a checked restart vote and records it as a hub entry after its post."""
         # Each event changes the vote when it is applied, so the text is worked out first.
         if vote == rv.PROPOSE:
+            waiting = self._waiting_for(name, set())
             self._system(
-                messages.ev_restart_proposed(name, self._waiting_for(name, set())),
+                messages.ev_restart_proposed(name, waiting),
                 {
                     "type": rv.EV_PROPOSED,
                     "by": name,
                     "seq": post.seq,
                     "reason": post.text.strip(),
+                    "voters": waiting,
                 },
             )
         elif vote == rv.OBJECT:
@@ -1519,7 +1521,10 @@ class Engine:
         elif (proposal := self._vote.proposal) is not None and name not in proposal.accepted:
             self._system(
                 messages.ev_restart_accepted(
-                    name, self._waiting_for(proposal.by, proposal.accepted | {name})
+                    name,
+                    self._waiting_for(
+                        proposal.by, proposal.accepted | {name}, voters=proposal.voters
+                    ),
                 ),
                 {"type": rv.EV_ACCEPTED, "by": name},
             )
@@ -1528,31 +1533,44 @@ class Engine:
         """Returns the seats whose accept the open proposal still needs, in turn order.
 
         Recomputed on every call, so a seat that leaves or goes heads down stops being
-        waited for (transcript of 2026-12-03, entry 366). A seat skipped for repeated
-        timeouts is waited for neither: it cannot take a turn to vote until it asks.
+        waited for (transcript of 2026-12-03, entry 366). A seat dropped for repeated
+        timeouts is waited for only if it was taking turns when the proposal opened or still
+        holds a claimed task without a heads-down lease (A23, transcript entry 2555).
         """
         proposal = self._vote.proposal
         if proposal is None:
             return []
-        return self._waiting_for(proposal.by, proposal.accepted)
+        return self._waiting_for(proposal.by, proposal.accepted, voters=proposal.voters)
 
-    def _waiting_for(self, by: str, accepted: set[str]) -> list[str]:
+    def _waiting_for(
+        self, by: str, accepted: set[str], voters: frozenset[str] = frozenset()
+    ) -> list[str]:
         """Returns the seats a proposal by `by` would still need, given who has accepted.
 
         Args:
             by: The proposing seat, which does not vote.
             accepted: Seats that have accepted.
+            voters: Active seats recorded when the proposal opened, kept even if they
+                later time out mid-vote.
         """
         leaving = {s.name for s in self._seats if s.leaving} | self._absent()
         dropped = self._timed_out()
+        # Hold the vote for any seat holding claimed unleased work or voting when opened.
+        claimed_no_lease = {
+            t.claimed_by
+            for t in self._tasks.listing(include_finished=False)
+            if t.status == tasks_mod.CLAIMED
+            and t.claimed_by
+            and t.claimed_by not in self._leases
+        }
         return [
             n
             for n in self._rotation()
             if n not in self._leases
             and n not in leaving
-            and n not in dropped
             and n != by
             and n not in accepted
+            and (n not in dropped or n in voters or n in claimed_no_lease)
         ]
 
     def _fire_restart(self) -> None:
