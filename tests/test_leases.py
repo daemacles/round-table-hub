@@ -22,7 +22,7 @@ def entry(
     return Entry(1, format_ts(at), speaker, kind, "x", 1, event=event)
 
 
-def start(name: str, task: str, **extra: Any) -> Entry:
+def start(name: str, task: str | None, **extra: Any) -> Entry:
     """Builds the system entry that records a seat going heads down."""
     return entry(Kind.SYSTEM, event={"type": "heads_down", "name": name, "task": task, **extra})
 
@@ -76,3 +76,25 @@ def test_other_system_events_leave_the_book_alone() -> None:
     book.apply(entry(Kind.SYSTEM, event={"type": "reopen"}), lease_s=60)
     book.apply(entry(Kind.SYSTEM), lease_s=60)
     assert list(book) == ["a"]
+
+
+def test_auto_heads_down_lease_tracks_auto_flag_none_task_and_seq() -> None:
+    book = LeaseBook()
+    ev = Entry(
+        7,
+        format_ts(T0),
+        HUB,
+        Kind.SYSTEM,
+        "a auto heads down",
+        1,
+        event={"type": "heads_down", "name": "a", "task": None, "until": T0 + 600, "auto": True},
+    )
+    book.apply(ev, lease_s=60)
+    lease = book.get("a")
+    assert lease is not None
+    assert (lease.task, lease.auto, lease.seq, lease.until) == (None, True, 7, T0 + 600)
+    book.apply(
+        entry(Kind.SYSTEM, event={"type": "heads_down_end", "name": "a", "task": None}),
+        lease_s=60,
+    )
+    assert "a" not in book

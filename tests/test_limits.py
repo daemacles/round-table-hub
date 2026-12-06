@@ -58,3 +58,12 @@ def test_a_startup_only_limit_is_refused_at_runtime_but_not_at_startup() -> None
         limits.set_from_text("max_seats", "6", at_runtime=True)
     assert limits.max_seats == DEFAULTS.max_seats
     assert limits.set_from_text("max_seats", "6", at_runtime=False) == 6
+
+
+def test_auto_heads_down_limit_allows_zero_and_runtime_updates() -> None:
+    limits = make()
+    assert limits.auto_heads_down_s == 30
+    assert limits.set_from_text("auto_heads_down_s", "0", at_runtime=True) == 0
+    assert limits.set_from_text("auto_heads_down_s", "45", at_runtime=True) == 45
+    with pytest.raises(LimitError, match="auto_heads_down_s.*at least 0"):
+        limits.set_from_text("auto_heads_down_s", "-1", at_runtime=True)

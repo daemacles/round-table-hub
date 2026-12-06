@@ -167,3 +167,17 @@ def test_a_restore_without_an_agreed_restart_cancels_the_open_vote_on_record() -
     assert written[0].event is not None and written[0].event["by"] == "hub"
     # Replaying the file that now holds the cancellation agrees with it.
     assert replayed_vote(stored + written) is None
+
+
+def test_restore_preserves_an_active_automatic_heads_down_lease() -> None:
+    """An active automatic heads-down lease survives a crash restore cleanly."""
+    engine, stored, clock, (_a, _b, _c) = started(auto_heads_down_s=30, lease_s=600)
+    clock.advance(30)
+    engine.tick()
+    assert engine.heads_down_until("a") is not None
+
+    again = restored(stored, clock)
+
+    assert again.heads_down_until("a") == engine.heads_down_until("a")
+    roster = {r["name"]: r for r in again.status().roster}
+    assert roster["a"]["heads_down_auto"] is True

@@ -28,18 +28,22 @@ EV_ENDS = frozenset({"heads_down_end", "lease_expired", "tasks_released"})
 
 @dataclass
 class Lease:
-    """A heads-down seat's leave from the rotation while it works on a claimed task.
+    """A heads-down seat's leave from the rotation.
 
     Attributes:
-        task: The task being worked on.
+        task: The task being worked on, or `None` when placed heads down automatically.
         started: When the lease began, in Unix-epoch seconds; renewals cannot extend it past
             this plus the `lease_max_s` limit.
-        until: When the lease lapses unless renewed, in Unix-epoch seconds.
+        until: When the lease lapses unless ended earlier, in Unix-epoch seconds.
+        auto: True when the hub started this lease automatically on a slow turn.
+        seq: Transcript sequence number of the entry that started this lease.
     """
 
-    task: str
+    task: str | None
     started: float
     until: float
+    auto: bool = False
+    seq: int = 0
 
 
 class LeaseBook:
@@ -73,7 +77,13 @@ class LeaseBook:
         if kind == EV_START:
             started = datetime.fromisoformat(entry.ts).timestamp()
             until = event.get("until", started + lease_s)
-            self._by_name[event["name"]] = Lease(event["task"], started, until)
+            self._by_name[event["name"]] = Lease(
+                event.get("task"),
+                started,
+                until,
+                auto=bool(event.get("auto", False)),
+                seq=entry.seq,
+            )
         elif kind in EV_ENDS:
             self._by_name.pop(event["name"], None)
 

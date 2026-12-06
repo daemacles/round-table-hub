@@ -559,6 +559,7 @@ class Hub:
         # The release note rides every status, not only a turn: a seat that is simply
         # polling is still the seat that lost tasks, and it must not re-claim blind.
         hint += self.engine.failover_note(ctx["name"])
+        hint += self.engine.take_auto_return_note(ctx["name"])
         # A leased seat never gets a turn, so these replies are the only place it can learn
         # why; its own turn carries the lease in the tasks block instead.
         if (
