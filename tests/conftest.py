@@ -37,7 +37,9 @@ def empty_repo(path: Path) -> Path:
     """Makes an empty git repository whose merge lock no `land.sh` run holds.
 
     Args:
-        path: Directory to create and initialise; it must not already hold a repository.
+        path: Directory to create and initialise. A directory that already holds a
+            repository is fine: the port-retry loop and a hub restarted in place both
+            come back through here with the same path, and `git init` reinitialises.
 
     Returns:
         The same path, so a caller can use it inline.
