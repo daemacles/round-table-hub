@@ -51,6 +51,10 @@ class Entry:
             otherwise.
         task_updates: For speech and passes, the changes the post makes to tasks, each a
             mapping with `id` and the fields it changes. Empty otherwise.
+        to: For a private line, the one participant it is for: a seat the human wrote to
+            with `/msg`, or the human a seat answered with `reply`. Only that participant
+            and the speaker are sent it, and it takes no part in turns, votes or the
+            ledger. `None` for every entry the whole table sees.
     """
 
     seq: int
@@ -66,6 +70,15 @@ class Entry:
     closes: tuple[str, ...] = ()
     tasks: tuple[dict[str, Any], ...] = ()
     task_updates: tuple[dict[str, Any], ...] = ()
+    to: str | None = None
+
+    def visible_to(self, name: str) -> bool:
+        """Says whether a participant is sent this entry.
+
+        Args:
+            name: A seat's name or the human's.
+        """
+        return self.to is None or name in (self.to, self.speaker)
 
     def to_json(self) -> dict[str, Any]:
         """Returns the entry as a JSON-ready mapping in the transcript file's format."""
@@ -90,6 +103,8 @@ class Entry:
             out["tasks"] = list(self.tasks)
         if self.task_updates:
             out["task_updates"] = list(self.task_updates)
+        if self.to is not None:
+            out["to"] = self.to
         return out
 
     @classmethod
@@ -117,6 +132,7 @@ class Entry:
             closes=tuple(data.get("closes", ())),
             tasks=tuple(data.get("tasks", ())),
             task_updates=tuple(data.get("task_updates", ())),
+            to=data.get("to"),
         )
 
 

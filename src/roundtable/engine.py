@@ -405,6 +405,7 @@ class Engine:
                 skipped = (start_seq, newest_page - 1)
                 start_seq = newest_page
         page, more_from = self._page(max(1, start_seq), self.limits.history_page)
+        page = [e for e in page if e.visible_to(seat.name)]
         # The agent catches up on anything skipped through read_transcript, so later waits
         # deliver only what happens after this join.
         seat.cursor = self._last_seq()
@@ -464,9 +465,27 @@ class Engine:
             Refusal: The key is unknown.
         """
         seat = self._seat_by_key(key)
-        new = self._entries[seat.cursor :]
+        new = [e for e in self._entries[seat.cursor :] if e.visible_to(seat.name)]
         seat.cursor = self._last_seq()
         return new
+
+    def has_private_waiting(self, key: str) -> bool:
+        """Says whether the human has written to this seat privately since its last delivery.
+
+        A waiting call returns as soon as this turns true, so a line from `/msg` reaches the
+        seat at once rather than at its next turn.
+
+        Args:
+            key: The agent's key from `join`.
+
+        Raises:
+            Refusal: The key is unknown.
+        """
+        seat = self._seat_by_key(key)
+        return any(
+            e.to == seat.name and e.speaker == HUMAN
+            for e in self._entries[seat.cursor :]
+        )
 
     def post(
         self,
@@ -590,14 +609,15 @@ class Engine:
         Raises:
             Refusal: The key is unknown.
         """
-        if key is not None:
-            self._seat_by_key(key)
+        reader = self._seat_by_key(key).name if key is not None else HUMAN
         cap = (
             self.limits.history_page
             if limit is None
             else max(1, min(limit, self.limits.history_page))
         )
-        return self._page(max(0, since_seq) + 1, cap)
+        page, more_from = self._page(max(0, since_seq) + 1, cap)
+        # A page can come back shorter than the cap when it held private lines for others.
+        return [e for e in page if e.visible_to(reader)], more_from
 
     def leave(self, key: str) -> None:
         """Takes an agent out of the session.
@@ -664,6 +684,65 @@ class Engine:
             except Refusal:
                 # No one can take a turn yet; the first agent back resumes the session.
                 self._resume_on_rejoin = True
+        return False
+
+    def human_msg(self, name: str, text: str) -> Entry:
+        """Records a private line from the human to one seat, outside the turn order.
+
+        The line is sent only to that seat, and its waiting call returns at once, heads
+        down or not. It takes no turn and leaves the token where it is (A27, transcript of
+        2026-12-06, entries 2482 and 2484).
+
+        Args:
+            name: The seat to write to, as it joined.
+            text: The line. Must not be blank.
+
+        Returns:
+            The recorded entry.
+
+        Raises:
+            Refusal: The session has ended, no seat has that name, or the text is blank.
+        """
+        if self._state is State.ENDED:
+            raise Refusal(messages.refuse_ended())
+        if self._seat_by_name(name) is None:
+            raise Refusal(messages.refuse_msg_no_seat(name))
+        if not text.strip():
+            raise Refusal(messages.refuse_msg_blank())
+        return self._append(HUMAN, Kind.MESSAGE, text, to=name)
+
+    def reply(self, key: str, text: str) -> Entry:
+        """Records a seat's private answer to the human's latest private line.
+
+        Callable whether or not the seat holds the token; it neither uses nor passes it.
+        A seat may answer each private line once, so the tool cannot become a side channel
+        around the turn order.
+
+        Args:
+            key: The agent's key from `join`.
+            text: The answer. Must not be blank.
+
+        Returns:
+            The recorded entry.
+
+        Raises:
+            Refusal: The key is unknown, the text is blank, or the human has written nothing
+                to this seat that it has not already answered.
+        """
+        seat = self._seat_by_key(key)
+        if not text.strip():
+            raise Refusal(messages.refuse_reply_blank())
+        if not self._awaits_reply(seat.name):
+            raise Refusal(messages.refuse_reply_unasked())
+        return self._append(seat.name, Kind.MESSAGE, text, to=HUMAN)
+
+    def _awaits_reply(self, name: str) -> bool:
+        """Says whether the human's latest private line to a seat is still unanswered."""
+        for e in reversed(self._entries):
+            if e.to == name and e.speaker == HUMAN:
+                return True
+            if e.to == HUMAN and e.speaker == name:
+                return False
         return False
 
     def start(self, goal: str = "") -> None:
@@ -1020,11 +1099,8 @@ class Engine:
         # The agreement behind the restart this restore follows, if the agents agreed to it.
         agreed: dict[str, Any] | None = None
         for entry in entries:
-            engine._asks.apply(entry)
-            engine._tasks.apply(entry)
-            engine._leases.apply(entry, engine.limits.lease_s)
-            engine._vote.apply(entry)
-            engine._tally.apply(entry)
+            if entry.to is None:
+                engine._apply(entry)
             engine._round = max(engine._round, entry.round)
             ev = entry.event or {}
             kind = ev.get("type")
@@ -1528,7 +1604,8 @@ class Engine:
         Returns:
             The summary text, or `None` when nobody posted a message in that stretch.
         """
-        span = catchup_mod.span(self._entries)
+        # Private lines are for one reader; the catch-up is posted to the whole table.
+        span = catchup_mod.span([e for e in self._entries if e.to is None])
         return catchup_mod.render(
             span, self.tasks(include_finished=True), self.asks(include_closed=True), HUMAN
         )
@@ -1908,8 +1985,12 @@ class Engine:
         closes: tuple[str, ...] = (),
         tasks: tuple[dict[str, Any], ...] = (),
         task_updates: tuple[dict[str, Any], ...] = (),
+        to: str | None = None,
     ) -> Entry:
         """Creates the next entry, hands it to the sink, then adds it to memory.
+
+        A private line, one with `to` set, changes no session state: it is not a turn, a
+        pass, a vote or a ledger change, so it cannot move the token.
 
         Raises:
             Exception: Whatever the sink raises; the entry is then not added.
@@ -1933,16 +2014,22 @@ class Engine:
             closes=closes,
             tasks=tasks,
             task_updates=task_updates,
+            to=to,
         )
         self._sink(entry)
         self._entries.append(entry)
+        if to is None:
+            self._apply(entry)
+        self._touch()
+        return entry
+
+    def _apply(self, entry: Entry) -> None:
+        """Feeds one table-wide entry to the asks, ledger, lease, vote and turn trackers."""
         self._asks.apply(entry)
         self._tasks.apply(entry)
         self._leases.apply(entry, self.limits.lease_s)
         self._vote.apply(entry)
         self._tally.apply(entry)
-        self._touch()
-        return entry
 
     def _touch(self) -> None:
         """Marks that state changed, so the server wakes waiting callers."""

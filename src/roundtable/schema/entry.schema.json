@@ -60,6 +60,11 @@
       "properties": {
         "type": { "type": "string" }
       }
+    },
+    "to": {
+      "description": "Private lines only: the one participant the line is for, a seat the human wrote to with /msg or the human a seat answered with reply.",
+      "type": "string",
+      "minLength": 1
     }
   },
   "if": { "properties": { "kind": { "const": "system" } } },
