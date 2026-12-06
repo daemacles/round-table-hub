@@ -36,8 +36,9 @@ class Limits:
         timeout_pause_after: Consecutive timeouts by one seat that make the hub skip it in
             the rotation until it asks for its turn again.
         stumble_warn: Stumbles counted against one seat before its next reply carries a warning
-            line. A stumble is a turn timeout, a ledger refusal, or a post held over the
-            length mark - the things the hub can see.
+            line. A stumble is a turn timeout, a ledger refusal, or a task post over the
+            length mark - the three things the hub can see. The length check only warns, so a
+            long post still lands; what it earns is this count.
         stumble_remind: Stumbles before that line becomes the full reminder, which names the
             counts and the rule the seat is tripping over.
         stumble_reset_turns: Posts by the seat, each one clean, that clear its count.

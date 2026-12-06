@@ -82,9 +82,11 @@ class Seat:
         cursor: Highest sequence number already delivered to this agent.
         timeouts: Consecutive turn timeouts; reset when the agent posts.
         stumbles: Stumbles counted against this seat since its last reset - turn timeouts,
-            ledger refusals, and posts over the length mark. These are the only stumbles the
-            hub can see; an unverified sentence in a post is not one. Drives the note that
-            `messages.stumble_note` writes.
+            ledger refusals, and task posts over the length mark. These are the only stumbles
+            the hub can see; an unverified sentence in a post is not one. Drives the note that
+            `messages.stumble_note` writes. In memory only: a restart clears the count, and a
+            restore cannot rebuild it, because a refused post is never written to the
+            transcript.
         clean_posts: Posts since the last stumble; `stumble_reset_turns` of them clear
             `stumbles`. A quiet spell does not, because a seat that stopped talking is the
             case the count exists for.

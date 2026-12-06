@@ -747,3 +747,12 @@ def test_clean_posts_clear_the_count_and_a_quiet_spell_does_not() -> None:
         else:
             break
     assert engine.turn_context(a)["stumbles"] == 0
+
+
+def test_a_task_post_over_the_length_mark_counts_as_a_stumble() -> None:
+    """The hub's length note is the third counted kind, so it has to reach the count."""
+    engine, _stored, _clock, (a, _b) = seated(2)
+    assert engine.turn_context(a)["stumbles"] == 0
+    engine.note_long_post("a", 5, "This post is over the 2,500 mark")
+    assert engine.turn_context(a)["stumbles"] == 1
+    assert engine.turn_context(_b)["stumbles"] == 0
