@@ -31,4 +31,11 @@ export const RoundtableCompactedPlugin = async () => ({
   },
 });
 
-export default RoundtableCompactedPlugin;
+// OpenCode v2 loads the module's default export and requires an object with
+// an `id` and a `setup` or `effect` function; a bare function default fails
+// schema validation with Expected object at ["default"]. The loader runs
+// `setup` through the v1 adapter, so the hook function carries over as is.
+export default {
+  id: "roundtable-compacted",
+  setup: RoundtableCompactedPlugin,
+};

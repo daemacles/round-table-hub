@@ -113,9 +113,15 @@ def test_opencode_plugin_handles_compacted_and_ignores_other_events() -> None:
         env = dict(os.environ)
         env["ROUNDTABLE_SEAT"] = "QwenFlash"
         env["ROUNDTABLE_HUB_URL"] = srv.url
+        # The default-export shape check is the OpenCode v2 loader contract: a
+        # bare function default is refused at load with Expected object at
+        # ["default"], so the module must default to {id, setup}.
         script = (
             f"import mod from {json.dumps(plugin_url)};"
-            "const hooks = await mod();"
+            "if (typeof mod !== 'object' || mod === null"
+            "  || typeof mod.id !== 'string' || typeof mod.setup !== 'function')"
+            "  { console.error('default export must be {id, setup}'); process.exit(1); }"
+            "const hooks = await mod.setup();"
             "await hooks.event({ event: { type: 'session.updated' } });"
             "await hooks.event({ event: { type: 'session.compacted' } });"
         )
@@ -141,7 +147,7 @@ def test_opencode_plugin_fails_open_when_hub_unreachable() -> None:
     env["ROUNDTABLE_HUB_URL"] = _closed_port_url()
     script = (
         f"import mod from {json.dumps(plugin_url)};"
-        "const hooks = await mod();"
+        "const hooks = await mod.setup();"
         "await hooks.event({ event: { type: 'session.compacted' } });"
     )
     res = subprocess.run(
