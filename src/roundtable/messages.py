@@ -782,6 +782,8 @@ def render_entry(entry: Entry) -> str:
     """
     if entry.kind is Kind.SYSTEM:
         return f"#{entry.seq} [round {entry.round}] hub: {entry.text}"
+    if entry.to is not None:
+        return f"#{entry.seq} [private] {entry.speaker} to {entry.to}:\n{entry.text}"
     vote = " (votes the work is finished)" if entry.done else ""
     changes = "".join(f"\n[asks the human: {text}]" for text in entry.asks)
     if entry.closes:
@@ -995,6 +997,63 @@ def mentioned_hint(entries: list[Entry], name: str) -> str:
         f"You were mentioned in #{e.seq} by {e.speaker}.\n"
         for e in entries
         if e.speaker != name and any(m["name"] == name for m in e.mentions)
+    )
+
+
+def private_hint(entries: list[Entry], name: str) -> str:
+    """Tells a seat that the human wrote to it privately and how to answer.
+
+    Args:
+        entries: The entries being delivered.
+        name: The seat's name.
+
+    Returns:
+        One paragraph ending in a blank line, or empty text when no delivered entry is a
+        private line from the human to this seat.
+    """
+    seqs = [e.seq for e in entries if e.to == name and e.speaker != name]
+    if not seqs:
+        return ""
+    cited = ", ".join(f"#{n}" for n in seqs)
+    return (
+        f"The human wrote to you privately ({cited}); no other seat sees it. Answer with "
+        f"reply(key, text): only the human sees the answer, and it neither uses nor passes "
+        f"the token. Then call wait_for_turn, as after any post.\n\n"
+    )
+
+
+def replied(seq: int) -> str:
+    """Returns the result of a private answer to the human.
+
+    Args:
+        seq: The answer's entry number.
+    """
+    return (
+        f"Sent privately to the human as entry {seq}. The token has not moved. "
+        f"Call wait_for_turn now."
+    )
+
+
+def refuse_msg_no_seat(name: str) -> str:
+    """Returns the refusal for a private line to a name that has no seat."""
+    return f"No seat is named {name!r}. Use the name the seat joined with."
+
+
+def refuse_msg_blank() -> str:
+    """Returns the refusal for a private line with no text."""
+    return "A private line needs text: /msg <seat> <text>."
+
+
+def refuse_reply_blank() -> str:
+    """Returns the refusal for a private answer with no text."""
+    return "A reply needs text."
+
+
+def refuse_reply_unasked() -> str:
+    """Returns the refusal for a reply when the human has written nothing to answer."""
+    return (
+        "The human has written nothing to you privately that you have not answered. "
+        "Speak to the table with post on your turn."
     )
 
 

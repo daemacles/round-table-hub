@@ -103,6 +103,11 @@ TOOL_HEARTBEAT = (
     "can go heads down too. Call it again before the time it gives you to renew, and with "
     "finished=true when you are done; then call wait_for_turn."
 )
+TOOL_REPLY = (
+    "Answer the human's private line to you. Only the human sees the answer. Callable "
+    "whether or not it is your turn; it neither uses nor passes the token, and each private "
+    "line takes one answer. Then call wait_for_turn."
+)
 TOOL_LEAVE = (
     "Leave the discussion for good. Your seat is removed at the next turn boundary."
 )
@@ -279,7 +284,7 @@ class Hub:
     # ----- Agent tools -----------------------------------------------------------------------
 
     def _register_tools(self) -> None:
-        """Registers the five agent tools on the MCP server."""
+        """Registers the agent tools on the MCP server."""
         mcp = self.mcp
 
         @mcp.tool(description=TOOL_JOIN)
@@ -367,6 +372,11 @@ class Hub:
         async def heartbeat(key: str, task: str, finished: bool = False) -> str:
             return self._call(self.engine.heartbeat, key, task, finished)
 
+        @mcp.tool(description=TOOL_REPLY)
+        async def reply(key: str, text: str) -> str:
+            entry = self._call(self.engine.reply, key, text)
+            return messages.replied(entry.seq)
+
         @mcp.tool(description=TOOL_LEAVE)
         async def leave(key: str) -> str:
             self._call(self.engine.leave, key)
@@ -398,9 +408,11 @@ class Hub:
         if self.engine.version != before:
             self.notify()
         self.console.detail(f"wait start key={key.split('-')[0]} status={status}")
+        # A private line from the human returns the call at once, whatever the turn (A27).
         while (
             status not in (TurnStatus.YOUR_TURN, TurnStatus.ENDED)
             and not self._stopping
+            and not self.engine.has_private_waiting(key)
         ):
             elapsed = time.monotonic() - started
             remaining = hold - elapsed
@@ -485,7 +497,8 @@ class Hub:
                 if ctx["in_rotation"]
                 else messages.next_not_in_rotation()
             )
-        hint = messages.mentioned_hint(entries, ctx["name"])
+        hint = messages.private_hint(entries, ctx["name"])
+        hint += messages.mentioned_hint(entries, ctx["name"])
         # A leased seat never gets a turn, so these replies are the only place it can learn
         # why; its own turn carries the lease in the tasks block instead.
         if status in (TurnStatus.WAITING, TurnStatus.PAUSED) and not self._stopping:

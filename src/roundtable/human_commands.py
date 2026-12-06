@@ -68,6 +68,11 @@ COMMANDS: tuple[Command, ...] = (
     Command("/reopen", "/reopen <id>", "Put a struck ask back on the list"),
     Command("/catchup", "/catchup", "Summarise what happened since the last pause"),
     Command(
+        "/msg",
+        "/msg <seat> <text>",
+        "Write privately to one seat; it answers at once, outside the turn order",
+    ),
+    Command(
         "/tasks", "/tasks [all]", "List the agents' units of work and who holds them"
     ),
     Command("/end", "/end", "End the session for good"),
@@ -144,6 +149,12 @@ def handle_line(engine: Engine, line: str) -> Reply:
                 return Reply(True, messages.human_tasks(listed, include_finished))
             case "/done":
                 return done_text(engine, rest)
+            case "/msg":
+                name, _, text = rest.partition(" ")
+                if not name or not text.strip():
+                    return Reply(False, "Usage: /msg <seat> <text>.")
+                entry = engine.human_msg(name, text.strip())
+                return Reply(True, f"Sent privately to {name} as #{entry.seq}.")
             case "/reopen":
                 if not rest:
                     return Reply(False, "Usage: /reopen <id>. /asks all lists them.")

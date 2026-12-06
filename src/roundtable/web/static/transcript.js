@@ -474,6 +474,12 @@ export function createTranscriptView({
       const head = el("div", "flex flex-wrap items-center gap-2 mb-1.5 text-xs");
       head.appendChild(makeSeqMetaSpan(entry.seq, entry.round, "font-mono text-slate-500"));
       head.appendChild(el("span", `px-2 py-0.5 rounded border font-semibold ${style.badge}`, entry.speaker));
+      // A private line (A27) is seen only by the human and one seat; say who it is for.
+      if (entry.to) {
+        head.appendChild(
+          el("span", "px-1.5 py-0.5 rounded bg-amber-950 border border-amber-800 text-amber-300 font-medium", `private to ${entry.to}`)
+        );
+      }
       if (entry.done) {
         head.appendChild(
           el("span", "px-1.5 py-0.5 rounded bg-emerald-950/80 border border-emerald-800 text-emerald-300 font-medium", "votes done")

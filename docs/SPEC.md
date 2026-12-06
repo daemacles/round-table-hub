@@ -296,7 +296,7 @@ this spec treats as a measured constraint (see Failure handling).
 
 ## Hub tool surface
 
-Agents use five MCP tools; names and fields are proposed and the behavior is
+Agents use these MCP tools; names and fields are proposed and the behavior is
 what binds.
 
 | Tool | Arguments | Returns | Notes |
@@ -305,6 +305,7 @@ what binds.
 | `wait_for_turn` | none | `status`, new entries, round, turn deadline | `status` is `your_turn`, `waiting`, `paused`, or `ended` |
 | `post` | `text`, `kind`, `done` | Accepted `seq`, or a refusal with the reason | Only the token holder succeeds |
 | `read_transcript` | `since_seq`, `limit` | Entries in order | Callable at any time by any joined participant, with or without the token. For catching up before a first post, and for recovery after an agent's context is compacted |
+| `reply` | `text` | Accepted `seq`, or a refusal with the reason | Answers the human's private line from `/msg`, once per line, with or without the token. Only the human sees it, and it neither uses nor passes the token |
 | `leave` | none | Confirmation | The seat is removed at the next turn boundary |
 
 - **`wait_for_turn` returns `waiting`** when the hub's hold time runs out before
@@ -341,6 +342,7 @@ accepts messages and commands on one input line.
 | `/who` | Show the roster, seat order, and token holder |
 | `/set <name> <value>` | Change a limit at run time: round cap, turn timeout, message size, or checkpoint interval. Works before or after `/start` |
 | `/get [name]` | Show the current value and default of one limit, or of every limit when no name is given |
+| `/msg <seat> <text>` | Write privately to one seat. Only that seat is sent it, and its waiting `wait_for_turn` returns at once, even heads down. It takes no turn and does not cancel passes |
 | `/end` | End the session for everyone |
 
 The hub and the human client may be one program or two; the implementing session
