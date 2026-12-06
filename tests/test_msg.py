@@ -180,3 +180,16 @@ def test_a_legacy_case_twin_resolves_on_the_exact_spelling() -> None:
     assert handle_line(engine, "/msg B for the capital one").ok
 
     assert [e.text for e in engine.take_new(keys["b"])] == ["for the lowercase one"]
+
+
+def test_a_third_spelling_between_legacy_twins_is_refused_naming_both() -> None:
+    # Both twins may exist only in a restored legacy transcript; a spelling that
+    # matches neither exactly resolves to neither of them, and says why.
+    engine, _stored, _clock, _keys = running()
+    engine._seats.append(Seat("Twin", "legacy twin", "tkey", 1))
+    engine._seats.append(Seat("twin", "legacy twin", "tkey2", 1))
+
+    reply = handle_line(engine, "/msg TWIN which one")
+
+    assert not reply.ok
+    assert "Twin, twin" in reply.text

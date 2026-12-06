@@ -211,6 +211,14 @@ def refuse_name_case_clash(name: str, seated: str) -> str:
     )
 
 
+def refuse_msg_ambiguous(name: str, candidates: list[str]) -> str:
+    """Returns the refusal when a private line's recipient matches several case twins."""
+    listed = ", ".join(sorted(candidates))
+    return (
+        f"'{name}' matches several seats that differ only in case ({listed}). "
+        "Write the name exactly as one seat has it."
+    )
+
 
 def refuse_ended() -> str:
     """Returns the refusal for any change after the session ended."""

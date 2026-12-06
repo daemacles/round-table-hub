@@ -712,15 +712,16 @@ class Engine:
             name: The seat to write to. An exact seated name wins; otherwise one seat
                 whose name differs only in case matches, and the entry records that
                 seat's own spelling so delivery compares equal. Twins differing only in
-                case cannot be created (join refuses them); in a legacy transcript that
-                already holds both, the exact spelling resolves.
+                case cannot be created (join refuses them); a legacy transcript may hold
+                both, and a third spelling then matches both and resolves to neither.
             text: The line. Must not be blank.
 
         Returns:
             The recorded entry.
 
         Raises:
-            Refusal: The session has ended, no seat has that name, or the text is blank.
+            Refusal: The session has ended, no seat has that name, several seats match
+                it only in case, or the text is blank.
         """
         if self._state is State.ENDED:
             raise Refusal(messages.refuse_ended())
@@ -728,6 +729,10 @@ class Engine:
         if seat is None:
             fold = name.casefold()
             matches = [s for s in self._seats if s.name.casefold() == fold]
+            if len(matches) > 1:
+                raise Refusal(
+                    messages.refuse_msg_ambiguous(name, [s.name for s in matches])
+                )
             seat = matches[0] if matches else None
         if seat is None:
             raise Refusal(messages.refuse_msg_no_seat(name))
