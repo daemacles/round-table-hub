@@ -13,3 +13,9 @@ harness_dir = "~/path/to/seat-harness-folder"
 # Empty prompts the newest session listed in harness_dir.
 session = ""
 log_path = ".seat-watchdog.jsonl"
+# Put first on PATH for every harness command, relative to harness_dir.
+harness_path = ["scripts/shims"]
+
+# Environment for every harness command; a service the watchdog starts keeps it.
+[harness_env]
+ROUNDTABLE_SEAT = "QwenFlash"

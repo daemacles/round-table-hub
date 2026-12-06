@@ -26,12 +26,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 import urllib.request
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -64,6 +66,10 @@ class Settings:
         model_dir: Folder `model_start` runs in.
         harness_dir: Folder the seat's harness runs in; its sessions are listed there.
         session: The seat's harness session to prompt; empty to use the newest one.
+        harness_path: Folders put first on `PATH` for every harness command, relative to
+            `harness_dir` unless absolute, such as the seat's own command shims.
+        harness_env: Extra environment variables for every harness command, such as the
+            seat's name; the harness's background service inherits them when started.
         log_path: File each check and action is appended to, one JSON object per line.
     """
 
@@ -77,6 +83,8 @@ class Settings:
     model_dir: str = ""
     harness_dir: str = ""
     session: str = ""
+    harness_path: tuple[str, ...] = ()
+    harness_env: dict[str, str] = field(default_factory=dict)
     log_path: str = ".seat-watchdog.jsonl"
 
 
@@ -87,7 +95,8 @@ class Effects:
     Attributes:
         get_json: Fetches a URL and returns its parsed JSON body; raises on failure.
         http_ok: Says whether a URL answers with status 200 within a few seconds.
-        run: Runs a command in a folder and returns its exit status and output.
+        run: Runs a command in a folder with the given environment, or the watchdog's own
+            when `None`, and returns its exit status and output.
         spawn: Starts a long-running command in a folder without waiting for it.
         now: Current time in Unix-epoch seconds.
         log: Receives one record per check or action.
@@ -95,7 +104,7 @@ class Effects:
 
     get_json: Callable[[str], dict]
     http_ok: Callable[[str], bool]
-    run: Callable[[Sequence[str], str], tuple[int, str]]
+    run: Callable[[Sequence[str], str, Mapping[str, str] | None], tuple[int, str]]
     spawn: Callable[[Sequence[str], str], None]
     now: Callable[[], float]
     log: Callable[[dict], None]
@@ -152,6 +161,28 @@ def newest_session(listing: str) -> str:
     return ""
 
 
+def harness_environment(settings: Settings, base: Mapping[str, str]) -> dict[str, str]:
+    """Builds the environment the seat's harness commands run in.
+
+    The harness's background service inherits the environment of whoever starts it, so a
+    service the watchdog starts must carry the seat's own settings, not the watchdog's.
+
+    Args:
+        settings: Supplies the seat's extra `PATH` folders and variables.
+        base: The environment to start from, normally the watchdog's own.
+
+    Returns:
+        A copy of `base` with the seat's folders first on `PATH` and its variables set.
+    """
+    env = dict(base)
+    env.update(settings.harness_env)
+    if settings.harness_path:
+        root = Path(settings.harness_dir)
+        first = [str(root / p) for p in settings.harness_path]
+        env["PATH"] = os.pathsep.join([*first, env.get("PATH", "")])
+    return env
+
+
 def recover(settings: Settings, fx: Effects, dry_run: bool) -> bool:
     """Walks the recovery ladder once, cheapest step first.
 
@@ -169,6 +200,7 @@ def recover(settings: Settings, fx: Effects, dry_run: bool) -> bool:
         appended to `fx.actions`.
     """
     ok = True
+    env = harness_environment(settings, os.environ)
 
     def act(name: str, step: Callable[[], bool]) -> None:
         nonlocal ok
@@ -193,25 +225,29 @@ def recover(settings: Settings, fx: Effects, dry_run: bool) -> bool:
 
         act("start model server", start_model)
 
-    code, _ = fx.run(["opencode", "service", "status"], settings.harness_dir)
+    code, _ = fx.run(["opencode", "service", "status"], settings.harness_dir, env)
     if code != 0:
         act(
             "start harness service",
             lambda: (
-                fx.run(["opencode", "service", "start"], settings.harness_dir)[0] == 0
+                fx.run(["opencode", "service", "start"], settings.harness_dir, env)[0]
+                == 0
             ),
         )
 
     def prompt_seat() -> bool:
         session = settings.session
         if not session:
-            _, listing = fx.run(["opencode", "session", "list"], settings.harness_dir)
+            _, listing = fx.run(
+                ["opencode", "session", "list"], settings.harness_dir, env
+            )
             session = newest_session(listing)
         if not session:
             return False
         code, _ = fx.run(
             ["opencode", "run", "--session", session, "--auto", REJOIN_PROMPT],
             settings.harness_dir,
+            env,
         )
         return code == 0
 
@@ -258,8 +294,9 @@ def load_settings(path: Path, hub_url: str | None, seat: str | None) -> Settings
         data["hub_url"] = hub_url
     if seat:
         data["seat"] = seat
-    if "model_start" in data:
-        data["model_start"] = tuple(data["model_start"])
+    for key in ("model_start", "harness_path"):
+        if key in data:
+            data[key] = tuple(data[key])
     for key in ("model_dir", "harness_dir"):
         if data.get(key):
             data[key] = str(Path(data[key]).expanduser())
@@ -280,16 +317,24 @@ def real_effects(log_path: str) -> Effects:
         except OSError:
             return False
 
-    def run(cmd: Sequence[str], cwd: str) -> tuple[int, str]:
-        done = subprocess.run(
-            list(cmd),
-            cwd=cwd or None,
-            capture_output=True,
-            text=True,
-            timeout=600,
-            check=False,
-        )
-        return done.returncode, done.stdout + done.stderr
+    def run(
+        cmd: Sequence[str], cwd: str, env: Mapping[str, str] | None
+    ) -> tuple[int, str]:
+        # Output goes to a file, not a pipe: a command that starts a background server
+        # can leave it holding an inherited pipe, and reading to its end would then hang.
+        with tempfile.TemporaryFile("w+", encoding="utf-8") as out:
+            done = subprocess.run(
+                list(cmd),
+                cwd=cwd or None,
+                env=dict(env) if env is not None else None,
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                timeout=600,
+                check=False,
+            )
+            out.seek(0)
+            return done.returncode, out.read()
 
     def spawn(cmd: Sequence[str], cwd: str) -> None:
         subprocess.Popen(

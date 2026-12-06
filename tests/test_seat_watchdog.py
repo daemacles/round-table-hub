@@ -60,6 +60,7 @@ class World:
         self.commands: list[list[str]] = []
         self.spawned: list[list[str]] = []
         self.records: list[dict] = []
+        self.envs: list[object] = []
 
     def effects(self) -> wd.Effects:
         """Builds an `Effects` bound to this world."""
@@ -69,8 +70,9 @@ class World:
                 raise OSError("connection refused")
             return self.status
 
-        def run(cmd, cwd):
+        def run(cmd, cwd, env):
             self.commands.append(list(cmd))
+            self.envs.append(env)
             if cmd[:3] == ["opencode", "service", "status"]:
                 return (0 if self.service_up else 1), ""
             if cmd[:3] == ["opencode", "session", "list"]:
@@ -162,3 +164,27 @@ def test_an_unreachable_hub_is_reported_not_acted_on() -> None:
     code, _ = wd.check_once(SETTINGS, world.effects(), dry_run=False, last_recovery=0)
     assert code == 2
     assert world.commands == [] and world.spawned == []
+
+
+def test_harness_commands_carry_the_seats_environment() -> None:
+    """A harness service the watchdog starts inherits the seat's settings, not its own."""
+    settings = wd.Settings(
+        hub_url="http://hub",
+        seat="Q",
+        harness_dir="/seat",
+        harness_path=("scripts/shims",),
+        harness_env={"ROUNDTABLE_SEAT": "Q"},
+    )
+    env = wd.harness_environment(settings, {"PATH": "/usr/bin", "HOME": "/h"})
+    assert env["PATH"] == "/seat/scripts/shims:/usr/bin"
+    assert env["ROUNDTABLE_SEAT"] == "Q" and env["HOME"] == "/h"
+
+    world = World(_status(5000), service_up=False)
+    wd.check_once(settings, world.effects(), dry_run=False, last_recovery=0)
+    starts = [
+        e
+        for c, e in zip(world.commands, world.envs, strict=True)
+        if c[1:3] == ["service", "start"]
+    ]
+    assert len(starts) == 1 and starts[0]["ROUNDTABLE_SEAT"] == "Q"
+    assert starts[0]["PATH"].startswith("/seat/scripts/shims")
