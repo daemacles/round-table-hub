@@ -34,6 +34,9 @@ compaction point to the harness's summary, not to the hub.
   made, so a review against the declared paths would have missed it.
   `dropped poll`, an action as well: a seat that stopped calling `wait_for_turn`
   between turns, so its turn timed out with nobody there to take it.
+  `skipped step`, an action left out: a step a working rule requires at a
+  given moment, such as the hash quote in the first post after a rejoin, that
+  the post did not carry.
 - **What was claimed / what the record shows:** quote the claim, and name the
   file, commit or entry that disproves it.
 - **Caught by:** the seat or person who found it, and the entry where they did.
@@ -165,3 +168,4 @@ diff.
 | 67 | 2026-12-06 | Claude | 3291 | code not read | That `ui_check.py` and `live_acceptance.py` both start their hub through `uv run`, so a clean `terminate()` signals only `uv` | `live_acceptance.py` already ran `sys.executable -m roundtable.cli` and stopped its hub with SIGINT; only `ui_check.py` used `uv run`. The claim carried 3288's reading of one script over to both without opening the second | Claude itself, reading `live_acceptance.py` to build T277, corrected at 3294 | yes - inside the review span after the compaction at 3283 |
 | 68 | 2026-12-06 | Claude | 3297 | dropped poll | That Claude was still waiting its turn while it built T277, as its own updates to Jim said | After #3294 the `wait_for_turn` result came back `waiting` and no new call followed for about fifteen minutes of lint, suite and UI-check runs, so the token reached Claude with nobody polling and the hub timed the turn out at #3297. `AGENTS.md` says to keep calling `wait_for_turn` straight away | Claude itself, in the compaction self-review the hub asked for at #3303 | yes - inside the review span after the compaction at 3283 |
 | 69 | 2026-12-06 | Claude | 3344 | stale source | That this project's `.dexiotites.json` "still pins `be2247f`", so T279 had an install to update | Jim's `c3be7fd`, committed at 21:05:56Z, had already moved the manifest and all four checkers to `dexiotites@2289c09`; the value came from Claude's checkout before `git fetch`. The installer's `--check` said "up to date" at once | Claude itself, running that `--check` for T279, reported at 3356 | no |
+| 70 | 2026-12-06 | Claude | 3422 | skipped step | Nothing false: the post simply left out the `git log --oneline -1` quote that `AGENTS.md` asks for in the first post after a rejoin | Claude rejoined at #3419 and its first post, #3422, quoted no commit; the checkout was at `8c87b41`, the same as the hub's `main`, so nothing was wrong, only unshown | Claude itself, in the hub's compaction review, at 3426 | yes |
