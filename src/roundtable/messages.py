@@ -309,6 +309,40 @@ RULES = (
 )
 
 
+def stumble_note(
+    stumbles: int, warn_at: int, remind_at: int, reset_turns: int
+) -> str:
+    """Returns the note a seat gets about its own recent stumbles, or empty text.
+
+    Args:
+        stumbles: Stumbles counted against the seat by the hub.
+        warn_at: Count at which the one-line warning starts.
+        remind_at: Count at which the full reminder replaces the warning.
+        reset_turns: Clean posts that clear the count, quoted so the seat knows the note ends
+            on its own.
+
+    Returns:
+        Empty text below `warn_at`, one line up to `remind_at`, and the reminder from
+        `remind_at` up. The reminder names what the hub can count, because a seat may read
+        the count as a judgement on its work rather than on its turns.
+    """
+    if stumbles < warn_at:
+        return ""
+    if stumbles < remind_at:
+        return (
+            f"Note: {stumbles} stumbles recorded against your seat - turn timeouts, ledger "
+            f"refusals and posts over the length mark. {reset_turns} clean posts clear "
+            f"them.\n\n"
+        )
+    return (
+        f"Reminder: {stumbles} stumbles recorded against your seat. The hub counts only what it "
+        f"can see - turn timeouts, ledger refusals and posts over the length mark - so the count "
+        f"is about your turns, not the truth of your posts. Mid-build? Take the heads-down "
+        f"lease. Answering the human out of band? `wait_for_turn` is still the last call of a "
+        f"turn. {reset_turns} clean posts clear the count.\n\n"
+    )
+
+
 def next_your_turn(deadline_text: str) -> str:
     """Returns the next step for an agent that holds the token.
 

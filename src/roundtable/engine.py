@@ -81,6 +81,13 @@ class Seat:
         leaving: True once the agent asked to leave; the seat is removed at the next boundary.
         cursor: Highest sequence number already delivered to this agent.
         timeouts: Consecutive turn timeouts; reset when the agent posts.
+        stumbles: Stumbles counted against this seat since its last reset - turn timeouts,
+            ledger refusals, and posts over the length mark. These are the only stumbles the
+            hub can see; an unverified sentence in a post is not one. Drives the note that
+            `messages.stumble_note` writes.
+        clean_posts: Posts since the last stumble; `stumble_reset_turns` of them clear
+            `stumbles`. A quiet spell does not, because a seat that stopped talking is the
+            case the count exists for.
         timed_out: True once the seat has timed out `timeout_pause_after` times in a row
             and is skipped in the rotation until it calls `status_for` again.
         last_seen: When the agent last made a call with its key, in Unix-epoch seconds; `None`
@@ -94,6 +101,8 @@ class Seat:
     leaving: bool = False
     cursor: int = 0
     timeouts: int = 0
+    stumbles: int = 0
+    clean_posts: int = 0
     timed_out: bool = False
     last_seen: float | None = None
 
@@ -533,6 +542,7 @@ class Engine:
                 scope_check=self.scope_check,
             )
         except tasks_mod.TaskError as exc:
+            self._record_stumble(seat)
             raise Refusal(messages.refuse_ledger(str(exc), text)) from exc
         heads_down = self._heads_down_requests(
             seat.name, task_updates or [], updates, new_tasks
@@ -555,6 +565,7 @@ class Engine:
             self._start_lease(seat.name, task_id)
         self._log(messages.log_post(entry))
         seat.timeouts = 0
+        self._note_clean_post(seat)
         if vote:
             self._record_restart_vote(seat.name, vote, entry)
         self._boundary()
@@ -869,6 +880,7 @@ class Engine:
         seat = self._seat_by_name(name)
         assert seat is not None
         seat.timeouts += 1
+        self._record_stumble(seat)
         self._system(
             messages.ev_timeout(name, seat.timeouts), {"type": "timeout", "name": name}
         )
@@ -957,6 +969,7 @@ class Engine:
             "holder": self._holder,
             "deadline": self._deadline,
             "pause_reason": self._pause_reason,
+            "stumbles": seat.stumbles,
             "in_rotation": seat.name in self._rotation(),
         }
 
@@ -1830,6 +1843,34 @@ class Engine:
             {"type": "round_first", "round": self._round, "name": self._first},
         )
 
+    def _record_stumble(self, seat: Seat) -> None:
+        """Counts one stumble against a seat and restarts its clean-post run.
+
+        Args:
+            seat: The seat that timed out, was refused by the ledger, or posted over the
+                length mark.
+
+        Side effects:
+            Mutates the seat's counters only. Nothing is appended to the transcript: the
+            event that caused the stumble is already recorded there.
+        """
+        seat.stumbles += 1
+        seat.clean_posts = 0
+
+    def _note_clean_post(self, seat: Seat) -> None:
+        """Counts a post toward clearing a seat's stumbles, and clears them at the mark.
+
+        Args:
+            seat: The seat that just posted. A pass counts, because the turn was taken
+                properly either way.
+        """
+        if seat.stumbles == 0:
+            return
+        seat.clean_posts += 1
+        if seat.clean_posts >= self.limits.stumble_reset_turns:
+            seat.stumbles = 0
+            seat.clean_posts = 0
+
     def note_long_post(self, name: str, seq: int, text: str) -> None:
         """Records the hub's note to every seat that a task post ran over the length mark.
 
@@ -1843,6 +1884,9 @@ class Engine:
             replays it as an ordinary entry; it changes no session state.
         """
         self._system(text, {"type": "long_post", "name": name, "seq": seq})
+        seat = self._seat_by_name(name)
+        if seat is not None:
+            self._record_stumble(seat)
 
     def _system(self, text: str, event: dict[str, Any]) -> Entry:
         """Records a hub event as a system entry and logs it to the console."""

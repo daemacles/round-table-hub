@@ -35,6 +35,12 @@ class Limits:
             checkpoints off.
         timeout_pause_after: Consecutive timeouts by one seat that make the hub skip it in
             the rotation until it asks for its turn again.
+        stumble_warn: Stumbles counted against one seat before its next reply carries a warning
+            line. A stumble is a turn timeout, a ledger refusal, or a post held over the
+            length mark - the things the hub can see.
+        stumble_remind: Stumbles before that line becomes the full reminder, which names the
+            counts and the rule the seat is tripping over.
+        stumble_reset_turns: Posts by the seat, each one clean, that clear its count.
         wait_hold_s: Longest time, in seconds, the hub holds one waiting call open. Must stay
             below the shortest tool-call limit of any harness in use.
         history_page: Most transcript entries returned by one join or transcript read.
@@ -51,6 +57,9 @@ class Limits:
     max_message_chars: int = 8000
     checkpoint_rounds: int = 0
     timeout_pause_after: int = 2
+    stumble_warn: int = 2
+    stumble_remind: int = 3
+    stumble_reset_turns: int = 10
     # Below the shortest default harness limit measured, so no harness needs configuring
     # (docs/notes/harness-limits.md).
     wait_hold_s: int = 150
@@ -124,6 +133,15 @@ LIMIT_INFO: dict[str, LimitInfo] = {
     ),
     "timeout_pause_after": LimitInfo(
         True, 1, "Consecutive timeouts by one seat before it is skipped in the rotation"
+    ),
+    "stumble_warn": LimitInfo(
+        True, 1, "Stumbles by one seat before its next reply warns it"
+    ),
+    "stumble_remind": LimitInfo(
+        True, 1, "Stumbles by one seat before its next reply carries the full reminder"
+    ),
+    "stumble_reset_turns": LimitInfo(
+        True, 1, "Clean posts by a seat that clear its stumble count"
     ),
     "wait_hold_s": LimitInfo(True, 1, "Longest hold of one waiting call, in seconds"),
     "history_page": LimitInfo(
