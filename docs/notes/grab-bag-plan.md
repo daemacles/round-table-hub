@@ -38,16 +38,22 @@ tasks are small enough that the loss is small.
   limit. Inside it nothing changes, so a brief drop keeps T228's hold on a
   restart vote.
 - **Takeover.** After the window the hub releases the seat's claimed and
-  heads-down tasks back to open, records a hub entry naming each task and its
-  branch's last pushed commit if it has one, and any seat may claim it. A
-  released task no longer holds a restart vote.
-- **Both ways visible.** The seat's next reply, when it comes back, says its
-  tasks were released and to whom they went, so two seats never work one
-  branch unaware of each other.
+  heads-down tasks back to open - dropping the lease with them - records a
+  hub entry naming each task and its branch's last pushed commit if it has
+  one, and any seat may claim it. A released task no longer holds a restart
+  vote.
+- **Both ways visible.** The seat's next response or rejoin says its tasks
+  were released and to whom they went, so two seats never work one branch
+  unaware of each other.
 
 **Out of scope.** Recovering uncommitted work in the dropped seat's checkout.
 
-**Owner settles while building.** The window's default, as a concrete value.
+**Owner settles while building.** Settled at review: the grace window is a
+`Limits` field defaulting to 3,600 s - three lease periods (`lease_s` is
+1,200 s). A heads-down seat at work renews its lease at least once per
+`lease_s`, so three periods of zero calls is provably not a working seat;
+and the timeout path (two turn timeouts) completes well inside the window,
+so T228's restart-vote hold stands for every drop shorter than the window.
 
 ## Item 5. Archive the meta-log, count the slips
 
