@@ -24,11 +24,29 @@ import httpx
 import pytest
 from mcp import Client
 
+from roundtable.restart_vote import REPO_ENV
+
 
 @pytest.fixture
 def anyio_backend() -> str:
     """Runs async tests on asyncio, the loop the hub itself uses."""
     return "asyncio"
+
+
+def empty_repo(path: Path) -> Path:
+    """Makes an empty git repository whose merge lock no `land.sh` run holds.
+
+    Args:
+        path: Directory to create and initialise; it must not already hold a repository.
+
+    Returns:
+        The same path, so a caller can use it inline.
+
+    Raises:
+        subprocess.CalledProcessError: `git init` failed.
+    """
+    subprocess.run(["git", "init", "-q", "-b", "main", str(path)], check=True)
+    return path
 
 
 def free_port() -> int:
@@ -186,6 +204,12 @@ def _start_hub_once(
     # into the captured .err file; the hub is a separate process, so pytest's own
     # faulthandler_timeout in the gate cannot reach it (transcript of 2026-12-03, entry 540).
     env = {**os.environ, "PYTHONFAULTHANDLER": "1"}
+    # A hub with no repository named watches the folder it was started from, and under
+    # `land.sh` that folder's merge lock is held, so a test that proposes a restart is
+    # refused with "A merge is running" and fails only when something is being landed
+    # (transcript entry 2333). A test that names a repository keeps its own: this is a
+    # default for the child process, not an override of the caller's environment.
+    env.setdefault(REPO_ENV, str(empty_repo(tmp_path / "hub-repo")))
     proc = subprocess.Popen(
         args, stdout=out_path.open("wb"), stderr=err_path.open("wb"), env=env
     )
