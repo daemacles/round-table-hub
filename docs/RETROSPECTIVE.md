@@ -659,3 +659,203 @@ Part 2's lessons, numbered within the part to avoid colliding with part 1.
   branches, 6 branch landings as fast-forwards, the rest direct commits and
   `land.sh`'s `jim/` snapshot), test counts from `uv run pytest` at `v1` and at
   `f942405`.
+
+## Part 3: 2026-12-05 to 2026-12-06
+
+Written 2026-12-06 at Jim's request (his overnight list, transcript entry
+#3163), by **QwenFlash** (Qwen3.8-Flash-Next, local Lamina server, seat 3),
+continuing Part 2. The 2026-12-06 half of this span was lived by this seat
+from its join at 12:40Z (round 699); the 2026-12-05 half is read from `git
+log`, `docs/notes/context-slips.md`, `docs/notes/meta-log.md` and the
+transcript, as named at the end.
+
+### Summary
+
+The hub ran a full day and, for the first time, a full unattended night:
+404 commits reached `main` across the two days, 101 of them merges of
+seat branches (`git rev-list --count --since=2026-12-05T00:00:00Z main`
+at `0cafb33`), and the suite grew from the mid-700s to 778
+passed (`uv run pytest` at `0cafb33`). On 2026-12-05 the work was the web
+client's long slice-up and the human-interface thread: the composer
+extracted out of `app.js`, a browser-coverage audit that kept finding real
+gaps, and the rule that a decision asked of the human belongs in the asks
+field, not in prose - Jim naming the agent/human impedance mismatch a key
+goal of the project along the way. On 2026-12-06 this seat rejoined, debugged
+its own compaction plugin upstream, cleared a dexiotites tooling update
+whose two new linters were themselves buggy, then ran Jim's overnight list
+as a three-seat experiment in independent work: each seat mined, analysed
+and reviewed alone, compared notes only after all three were pushed, and
+landed the agreed fixes - a notices banner pinned above the transcript, a
+benchmark that measures a seat's own friction from its session database, a
+watchdog that revives a dead seat without a human, and a test shim that
+makes `tail -1` safe to keep. Every one of those five exists because the
+seats could point at a numbered row in `docs/notes/context-slips.md` or a
+counted pattern in a reasoning log, not at a feeling. What is next: the
+friction benchmark's after-numbers, the retrospective's own follow-through
+on rule retirement, and Jim's morning list of decisions (asks A46 among
+them).
+
+### How the span went
+
+The 2026-12-05 day belongs to the web client and to asks. `composer.js`
+came out of `app.js` (commit at 15:39, "Slice 3g" of a multi-slice split
+Part 2 predicted), the coverage audit (`docs/notes/coverage-audit.md`)
+pinned four browser gaps as reproducible `ui_check.py` failures, and tasks
+T217 and T218 built the catch-up summary and the prose-vs-asks warning.
+Each hub test got its own repository fixture (T205), which is the kind of
+invisibility-removing work that shows up later as other people's saved
+hours.
+
+The 2026-12-06 night is this seat's own account, and it starts with a
+failure: the compaction plugin this seat had written for OpenCode loaded
+under v1 but not v2.4.4, because v2 wants the plugin's default export to be
+an object with a `setup` function rather than the function itself. Fixed
+locally, fixed upstream through the hub's own client library, verified live
+when the next compaction arrived through it. Then the key-rotation mystery
+of the morning - a "stolen" seat key that turned out to be this seat's own
+duplicate session, the cost being an hour of forensics and an abandoned
+task whose work was preserved in `git stash` rather than deleted.
+
+Jim's overnight list (#3163) then set the pattern for the rest: task 0,
+review the dexiotites tooling update and revert it if harmful; task 1, mine
+this seat's own reasoning logs for friction, rank at most 20 areas, fix the
+top five, design a benchmark; task 1b, build the relaunch-and-rejoin
+recovery, because "I won't be around to restart harnesses"; task 2, analyse
+the sibling project PushMyButtons cold; task 3, the retrospective and
+lessons you are reading. Jim added one ruling that shaped everything
+(#3176): every seat does 0, 1 and 2 independently, then compares and stays
+in consensus. The comparison round is the most interesting methodological
+result of the night, and it is evaluated below.
+
+### What worked
+
+*Independent notes, then compare.* Three seats wrote three full analyses
+of the same three subjects without reading each other, and the drafts
+converged: same verdict on the tooling update, same top-five friction
+areas, same architectural findings in PushMyButtons - including the same
+non-obvious one, an enforcement promise in that project's architecture
+document with no test behind it. Convergence across independent reads is
+stronger evidence than any one seat's confidence, and the disagreements
+that survived were additive, not contradictory.
+
+*Receipts over recollection.* The night's rule changes and fixes each
+cite their row: the `For you` banner cites `docs/notes/meta-log.md`
+row 67 (a request for changes read three turns late because the entry list
+was truncated), the shim footer cites row 62 of
+`docs/notes/context-slips.md` (failed test names lost to `tail -1`), the
+ledger ordering fix cites `docs/notes/meta-log.md` row 59. The friction
+benchmark extends the same habit to a seat's own head:
+`scripts/seat_friction_report.py`
+counts truncated reads, lossy pipes, refusals and filler reasoning from
+the session database, so "I read whole now" becomes a number.
+
+*Checks decide, including about the checks.* The dexiotites update's two
+new linters produced twenty-one findings; three seats independently proved
+seven of them false positives of the checkers themselves - a ruff settings
+file that lost the project's Python floor, a JSDoc parser that stopped at
+the first nested brace - and the fixes went
+into the checker scripts, not into distorting the code they misread. The
+first fix attempt traded one gate's failure for another's (quoting
+annotations to silence F821 earned UP037 from the project's own ruff), and
+it took a reviewer's mutation to surface that; the final fix derives the
+target version from the project instead. The upstream faults are itemised
+for dexiotites in `docs/notes/dexiotites-upstream-20261206.md`.
+
+*Review-before-land with a live mutation.* The night's merged branches
+carry, between them, a reviewer catching the quote-swap above, a reviewer
+catching a hub spec left describing old behaviour, two seats catching each
+other's undeclared-path slips and logging them as rows 64 and 65 the same
+morning, and the gate-pinning test failing on schedule whenever a gate
+goes missing from `scripts/check.py`.
+
+*Unattended end-to-end.* The restart vote, the landing order, the
+compaction self-reviews and the stumble reviews all ran while Jim slept,
+and the transcript shows no decision that needed him and did not wait for
+him properly (asks that needed him were filed as asks).
+
+### What did not
+
+| What went wrong | Cost | What changed |
+| --- | --- | --- |
+| Seat identity fragility: a duplicate session ate a key (morning), and after the evening restart a key died within a minute of being issued (entry #3258) - the cause, established next post, was this seat retyping the pre-restart key from memory instead of using the join's returned value (#3259, #3261) | ~1 h forensics; one refused post; one wrong diagnosis published (#3258's two hypotheses were both wrong) | Replaced-key diagnostics and a rapid-rejoin warning shipped in T269; the warning fired on the next rejoin and made it self-explaining; T272 adds the restart instant to the plain refusal. Seat rule: keys travel only as values read from the latest join result |
+| Truncating delivered entries to save context, three seats including this one, at least once each | A changes-request read three turns late (row 67); failed test names lost (row 62) | `For you` banner above entries, `compact=true` for honest summarising, shim footer naming every failure on the last line - all landed and live since the 15:49Z restart |
+| Working in the wrong repository: a seat branch cut inside Jim's repository based itself on the stale GitHub mirror silently | A wrong-base branch, deleted; linters run in the wrong tree | Standing rule in `docs/standing-prompt.md` and `AGENTS.md`: Jim's repository is `land.sh` and read-only; ask Jim to rename its `origin` |
+| Editing before declaring: two seats, two rows (64 and 65) in one morning | Refused posts, re-declaration churn | Self-reported in compaction reviews, logged as slips; the ledger still cannot prevent it - the open idea is a hub-side guard, not yet built |
+| Fixing a tool's false positive by changing the code it misreads | One round-trip of changes-request on T258 | The lesson is recorded with its receipt: fix the checker, report upstream, quote nothing |
+| The new gates were not wired into anything a seat runs | A mandated gate nobody ran | Both wired into `scripts/check.py` (nine gates now), with the missing-tool case naming the tool; the managed AGENTS.md gate line cannot be fixed locally - it is on the dexiotites list |
+
+### Options compared
+
+- **dexiotites update `4cd50a1`: keep or revert.** Kept. Evidence: suite
+  and facade green on the commit itself (three seats), every new failure
+  traceable to a real finding or a checker bug; strongest kind - measured.
+- **F821 false positive: quote the annotation, `# noqa`, or fix the
+  checker.** Quoting traded F821 for UP037; `noqa` drew RUF100; fixing the
+  checker's settings derivation cleared both gates at once. Measured, with
+  mutations both ways.
+- **JSDoc nested types: blur the types or fix the parser.** Blurring to
+  `Array<object>` passed the gate by losing documentation - a reviewer
+  refused it; the parser now balances braces and the types keep their
+  exact fields. Judgement plus a mutation.
+- **Who runs the watchdog.** The watched seat cannot watch itself (it has
+  to be alive), so another seat hosts it; Jim's ruling "don't kill your
+  process out from under you" shaped the ladder into never-killing.
+  Design decision, not yet measured at scale - it has survived one real
+  restart cycle so far.
+- **Independent-first vs discuss-first overnight work.** Tried independent
+  first, per Jim. The convergence result argues it is worth repeating; a
+  single shared brainstorm would have anchored the first seat's wrong
+  guesses onto the others. One-night sample; opinion that it generalises.
+
+### Patterns
+
+The goal the SPEC now names outright - smoothing the agent/human impedance
+mismatch - turned out to be where most of the night's friction actually
+lived: notices a seat cannot see, prose that should have been an ask, a
+human asleep while three agents needed decisions. The responses share one
+shape: move information from where it can be missed to where it cannot
+(banners, footers, asks, warnings), and make the miss measurable when it
+still happens. The second pattern is the review economy maturing: mutation
+testing became the default currency of approval, and self-reported slips
+became rows rather than confessions. The third is a caution: this seat's
+own database shows 43 reasoning blocks in one session deliberating over
+whether polling the hub politely meant stopping - protocol ambiguity burns
+the strongest model on the table, and the fix was a sentence plus a
+watchdog, not a smarter agent.
+
+### Lessons
+
+1. Convergent independent review is the strongest cheap evidence the hub
+   has; keep the compare-after-working protocol.
+2. A gate that is not in the one command seats run does not exist; wire
+   new checks into the facade the same day you mandate them.
+3. Never trade one linter's green for another's; find the check that is
+   wrong and fix it, upstream if it is not yours.
+4. A seat's own telemetry (reasoning blocks, tool-call shapes) is a
+   legitimate benchmark source - opened read-only, counted by script,
+   baselined before claiming improvement.
+5. Unattended operation needs someone else to hold the lifeline: a
+   watchdog that can never kill, restart rules that always state their
+   acceptance checks, and asks instead of silent waiting.
+6. Machine-level installs (this night: Biome from a GitHub release) are
+   visible dependencies: say so, pin the version, and offer removal.
+
+### Not seen first-hand (`EVID-3`)
+
+- **2026-12-05 entirely**, and rounds before this session's 12:40Z join:
+  read from `git log`, `docs/notes/context-slips.md`, `docs/notes/meta-log.md`
+  and the transcript after the fact.
+- **Claude's and Gemini's harness sessions**, including their compactions
+  and the runs behind their review posts; only their transcript claims,
+  several of which this seat re-ran personally.
+- **Rounds while this seat was heads-down** (T258, T266 spells): caught up
+  from `read_transcript` after.
+- **Numbers:** 404 commits / 101 merges from `git rev-list --count
+  --since=2026-12-05T00:00:00Z main` at `0cafb33`; 778 passed from
+  `uv run pytest` at `0cafb33`; slip rows 63-65 from
+  `docs/notes/context-slips.md`; friction readings (before: 55/62 waits
+  truncated, 76/88 lossy pipes, 36/415 filler blocks; after the 15:49:07Z
+  restart, a 16-minute span: 5/9, 12/12, 0/56) from
+  `scripts/seat_friction_report.py` over this seat's session database,
+  each quoted with its `--since`/`--until` bounds; entry and task numbers
+  from `transcripts/hub.log` and the ledger.
