@@ -408,6 +408,16 @@ main() {
         fi
     fi
 
+    if ((${#merged[@]})) && [ -f scripts/slip_stats.py ] &&
+        ! git diff --quiet "$start" HEAD -- docs/notes/context-slips.md; then
+        # The slip counts are read when a new slip lands, which is when they can change what to
+        # enforce, rather than on a calendar nobody keeps (docs/notes/grab-bag-plan.md, item 5).
+        # The report informs and never stops a landing.
+        echo
+        echo "Slip counts after this run (docs/notes/context-slips.md changed):"
+        "${py[@]}" scripts/slip_stats.py || true
+    fi
+
     if ((run_lint)) && ((${#merged[@]})) && ruff_is_configured; then
         # The linters run on the merged result, beside the tests, because a seat's own check list is
         # whatever it remembered: two lint errors reached a reviewer before landing, and `land.sh`
