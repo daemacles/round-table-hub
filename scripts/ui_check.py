@@ -2350,6 +2350,76 @@ async def run_cdp_assertions(
         assert hub_entry["ws"] == "pre-wrap", hub_entry
         print(f"PASS hub entries keep their line breaks: {hub_entry['ws']}")
 
+        # Client-side DOM regex transcript filter: supports case-insensitive regex and
+        # `{a,b}` alternation, auto-expands collapsed sections with hits without persisting,
+        # surfaces syntax errors while keeping entries visible, and restores prior state on clear.
+        filter_check = await cdp.eval(
+            """(() => {
+              const input = document.getElementById('transcript-filter-input');
+              const countEl = document.getElementById('transcript-filter-count');
+              const errorEl = document.getElementById('transcript-filter-error');
+              const clearBtn = document.getElementById('transcript-filter-clear');
+              const sec = Array.from(document.querySelectorAll('#transcript [data-section-id]')).find(
+                (s) => s.textContent.includes('Alpha')
+              );
+              const body = sec?.querySelector('.rt-section-body');
+              const toggle = sec?.querySelector('[data-section-toggle]');
+              if (sec && body && !body.classList.contains('hidden') && toggle) toggle.click();
+              const wasCollapsed = Boolean(body && body.classList.contains('hidden'));
+              const total = document.querySelectorAll('#transcript [data-seq]').length;
+
+              const setFilter = (val) => {
+                input.value = val;
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                const visible = Array.from(document.querySelectorAll('#transcript [data-seq]'))
+                  .filter((n) => !n.classList.contains('hidden')).length;
+                return {
+                  visible,
+                  countText: countEl.classList.contains('hidden') ? '' : countEl.textContent,
+                  errorText: errorEl.classList.contains('hidden') ? '' : errorEl.textContent,
+                  clearVisible: !clearBtn.classList.contains('hidden'),
+                  sectionHidden: sec ? sec.classList.contains('hidden') : null,
+                  sectionBodyExpanded: body ? !body.classList.contains('hidden') : null,
+                };
+              };
+
+              const braceRun = setFilter('{Alpha,__never_matches__}');
+              const badRun = setFilter('[unclosed');
+              clearBtn.click();
+              const clearedVisible = Array.from(document.querySelectorAll('#transcript [data-seq]'))
+                .filter((n) => !n.classList.contains('hidden')).length;
+              return {
+                total,
+                wasCollapsed,
+                braceRun,
+                badRun,
+                clearedVisible,
+                restoredCollapsed: Boolean(body && body.classList.contains('hidden')),
+                clearHiddenAfterReset: clearBtn.classList.contains('hidden'),
+              };
+            })()"""
+        )
+        assert filter_check["total"] > 2, filter_check
+        assert filter_check["wasCollapsed"] is True, filter_check
+        assert 1 <= filter_check["braceRun"]["visible"] < filter_check["total"], filter_check
+        assert filter_check["braceRun"]["countText"] == (
+            f"{filter_check['braceRun']['visible']} / {filter_check['total']}"
+        ), filter_check
+        assert filter_check["braceRun"]["errorText"] == "", filter_check
+        assert filter_check["braceRun"]["clearVisible"] is True, filter_check
+        assert filter_check["braceRun"]["sectionHidden"] is False, filter_check
+        assert filter_check["braceRun"]["sectionBodyExpanded"] is True, filter_check
+        assert filter_check["badRun"]["visible"] == filter_check["total"], filter_check
+        assert filter_check["badRun"]["countText"] == "", filter_check
+        assert bool(filter_check["badRun"]["errorText"]) is True, filter_check
+        assert filter_check["clearedVisible"] == filter_check["total"], filter_check
+        assert filter_check["restoredCollapsed"] is True, filter_check
+        assert filter_check["clearHiddenAfterReset"] is True, filter_check
+        print(
+            "PASS DOM regex transcript filter with {a,b} alternation, auto-expand, "
+            "syntax error feedback, and state restore"
+        )
+
         print("PASS browser guards (zero page errors, zero console errors, valid .js MIME)")
 
         if screenshot_path is not None:

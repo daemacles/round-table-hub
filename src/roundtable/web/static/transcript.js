@@ -46,6 +46,29 @@ export function parseCollapsedSectionIds(raw) {
 }
 
 /**
+ * Compiles a transcript filter pattern into a case-insensitive regular expression.
+ *
+ * Comma-separated brace groups such as `{error,fail}` expand into alternation unless the
+ * braces form a numeric quantifier like `{2,4}`. Empty input produces a `null` regex.
+ *
+ * @param {string | null | undefined} raw User-entered filter pattern.
+ * @returns {{ regex: RegExp | null, error: string }} Compiled regex or syntax error message.
+ */
+export function compileTranscriptFilter(raw) {
+  const text = String(raw ?? "").trim();
+  if (!text) return { regex: null, error: "" };
+  const expanded = text.replace(/\{([^{}]+)\}/g, (match, inner) => {
+    if (!inner.includes(",") || /^\d+,\d*$/.test(inner.trim())) return match;
+    return `(?:${inner.split(",").map((part) => part.trim()).join("|")})`;
+  });
+  try {
+    return { regex: new RegExp(expanded, "i"), error: "" };
+  } catch (err) {
+    return { regex: null, error: err && err.message ? err.message : "Invalid regex" };
+  }
+}
+
+/**
  * Formats the summary button text for a collapsible transcript section header.
  *
  * @param {{ prefix?: string, count: number }} section Section metadata with optional heading text.
@@ -68,8 +91,8 @@ export function formatSectionLabel(section, collapsed) {
  * Owns cached scroll state, collapsible bookmark sections, and temporary jump highlights.
  *
  * @param {object} deps Collaborators supplied by the main browser client coordinator.
- * @param {object} deps.els DOM references for `transcript`, `emptyState`, `jumpLatestBtn`, and
- *     `toggleAllSectionsBtn`.
+ * @param {object} deps.els DOM references for `transcript`, `emptyState`, `jumpLatestBtn`,
+ *     `toggleAllSectionsBtn`, and transcript filter controls.
  * @param {() => string | null} deps.getSessionKey Returns the current session storage suffix.
  * @param {(entry: object) => void} deps.initSessionForEntry Ensures session storage keys are ready.
  * @param {() => string} deps.getHumanName Returns the configured human participant name.
@@ -108,6 +131,7 @@ export function createTranscriptView({
   let currentSectionId = null;
   let highlightTarget = null;
   let highlightTimer = null;
+  let activeFilter = { regex: null, error: "" };
 
   function readPosKey() {
     return `rt:readpos:${getSessionKey() || "default"}`;
@@ -518,6 +542,7 @@ export function createTranscriptView({
       applySectionCollapsed(section, collapsedSections.has(section.id));
       updateToggleAllSectionsBtn();
     }
+    if (activeFilter.regex) applyFilter();
 
     if (initialCatchupDone) {
       if (shouldScroll) {
@@ -529,6 +554,60 @@ export function createTranscriptView({
     }
   }
 
+  function applyFilter() {
+    const entries = Array.from(els.transcript.querySelectorAll("[data-seq]"));
+    const rawValue = els.transcriptFilterInput ? els.transcriptFilterInput.value : "";
+    const hasInput = Boolean(rawValue.trim());
+
+    if (!activeFilter.regex) {
+      for (const node of entries) node.classList.remove("hidden");
+      for (const sec of sections.values()) {
+        sec.wrap.classList.remove("hidden");
+        applySectionCollapsed(sec, collapsedSections.has(sec.id));
+      }
+      if (els.transcriptFilterCount) {
+        els.transcriptFilterCount.textContent = "";
+        els.transcriptFilterCount.classList.add("hidden");
+      }
+      if (els.transcriptFilterError) {
+        els.transcriptFilterError.textContent = activeFilter.error;
+        els.transcriptFilterError.classList.toggle("hidden", !activeFilter.error);
+      }
+      if (els.transcriptFilterClear) {
+        els.transcriptFilterClear.classList.toggle("hidden", !hasInput);
+      }
+      return;
+    }
+
+    let matched = 0;
+    for (const node of entries) {
+      activeFilter.regex.lastIndex = 0;
+      const hit = activeFilter.regex.test(node.textContent || "");
+      node.classList.toggle("hidden", !hit);
+      if (hit) matched += 1;
+    }
+    for (const sec of sections.values()) {
+      const hasHit =
+        sec.count > 0 &&
+        Array.from(sec.body.querySelectorAll("[data-seq]")).some(
+          (node) => !node.classList.contains("hidden")
+        );
+      sec.wrap.classList.toggle("hidden", !hasHit);
+      if (hasHit) applySectionCollapsed(sec, false);
+    }
+    if (els.transcriptFilterCount) {
+      els.transcriptFilterCount.textContent = `${matched} / ${entries.length}`;
+      els.transcriptFilterCount.classList.remove("hidden");
+    }
+    if (els.transcriptFilterError) {
+      els.transcriptFilterError.textContent = "";
+      els.transcriptFilterError.classList.add("hidden");
+    }
+    if (els.transcriptFilterClear) {
+      els.transcriptFilterClear.classList.remove("hidden");
+    }
+  }
+
   function reset() {
     initialCatchupDone = false;
     sections.clear();
@@ -536,6 +615,7 @@ export function createTranscriptView({
     document.documentElement.dataset.rtCatchupDone = "false";
     els.transcript.replaceChildren();
     updateToggleAllSectionsBtn();
+    applyFilter();
   }
 
   function bindEvents() {
@@ -583,6 +663,30 @@ export function createTranscriptView({
       const seq = Number(link.dataset.seqLink || link.dataset.seqAnchor);
       jumpToSeq(seq, { updateHash: true });
     });
+
+    if (els.transcriptFilterInput) {
+      const clearFilter = () => {
+        els.transcriptFilterInput.value = "";
+        activeFilter = { regex: null, error: "" };
+        applyFilter();
+      };
+      els.transcriptFilterInput.addEventListener("input", () => {
+        activeFilter = compileTranscriptFilter(els.transcriptFilterInput.value);
+        applyFilter();
+      });
+      els.transcriptFilterInput.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && els.transcriptFilterInput.value) {
+          e.preventDefault();
+          clearFilter();
+        }
+      });
+      if (els.transcriptFilterClear) {
+        els.transcriptFilterClear.addEventListener("click", () => {
+          clearFilter();
+          els.transcriptFilterInput.focus();
+        });
+      }
+    }
   }
 
   return {

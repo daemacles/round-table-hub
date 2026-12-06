@@ -1,7 +1,7 @@
-"""Tests for pure transcript section and hash parsing helpers in `transcript.js`.
+"""Tests for pure transcript section, hash parsing, and regex filter helpers in `transcript.js`.
 
-Drives `parseHashSeq`, `parseCollapsedSectionIds`, and `formatSectionLabel` under Node ESM without
-requiring browser storage or DOM APIs.
+Drives `parseHashSeq`, `parseCollapsedSectionIds`, `formatSectionLabel`, and
+`compileTranscriptFilter` under Node ESM without requiring browser storage or DOM APIs.
 """
 
 import json
@@ -75,3 +75,32 @@ def test_format_section_label_formats_prefix_counts_and_state() -> None:
         "▾ 2 entries between bookmarks",
         "▸ 1 entry between bookmarks — collapsed",
     ]
+
+
+def test_compile_transcript_filter_supports_regex_brace_alternation_and_errors() -> None:
+    res = _call_transcript_helper(
+        "(() => {"
+        "const empty = mod.compileTranscriptFilter('   ');"
+        "const brace = mod.compileTranscriptFilter('{error,fail}');"
+        "const quant = mod.compileTranscriptFilter('a{2,4}b');"
+        "const bad = mod.compileTranscriptFilter('[unclosed');"
+        "return {"
+        "emptyNull: empty.regex === null && empty.error === '',"
+        "braceMatchesError: Boolean(brace.regex && brace.regex.test('Syntax ERROR here')),"
+        "braceMatchesFail: Boolean(brace.regex && brace.regex.test('test failed')),"
+        "braceSkipsOk: Boolean(brace.regex && brace.regex.test('all passed')),"
+        "quantMatches: Boolean(quant.regex && quant.regex.test('caaab')),"
+        "quantSkips: Boolean(quant.regex && quant.regex.test('cab')),"
+        "badNull: bad.regex === null && Boolean(bad.error)"
+        "};"
+        "})()"
+    )
+    assert res == {
+        "emptyNull": True,
+        "braceMatchesError": True,
+        "braceMatchesFail": True,
+        "braceSkipsOk": False,
+        "quantMatches": True,
+        "quantSkips": False,
+        "badNull": True,
+    }
