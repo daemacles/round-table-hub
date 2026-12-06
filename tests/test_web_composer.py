@@ -113,3 +113,56 @@ def test_find_completion_candidates_handles_commands_and_mentions() -> None:
     )
     assert email["matches"] == []
     assert email["shouldHide"] is True
+
+
+def test_build_msg_recipient_candidates_lists_seats_without_at() -> None:
+    roster = [
+        {"name": "Claude", "description": "reviewer"},
+        {"name": "Gemini", "description": ""},
+    ]
+    all_items = _call_composer(
+        f"composer.buildMsgRecipientCandidates({json.dumps(roster)}, 5, 5, '')"
+    )
+    assert [item["label"] for item in all_items] == ["Claude", "Gemini"]
+    assert all(not item["label"].startswith("@") for item in all_items)
+    assert all(item["insert"] == item["label"] for item in all_items)
+    assert all_items[0]["detail"] == "seat 1 — reviewer"
+    assert all_items[1]["detail"] == "seat 2"
+    filtered = _call_composer(
+        f"composer.buildMsgRecipientCandidates({json.dumps(roster)}, 5, 7, 'gem')"
+    )
+    assert [item["label"] for item in filtered] == ["Gemini"]
+
+
+def test_find_completion_candidates_offers_msg_recipients() -> None:
+    roster = [{"name": "Claude", "description": ""}, {"name": "Gemini", "description": ""}]
+    after_cmd = _call_composer(
+        f"composer.findCompletionCandidates('/msg ', 5, [], {json.dumps(roster)}, 'jim')"
+    )
+    assert after_cmd["shouldHide"] is False
+    assert [m["label"] for m in after_cmd["matches"]] == ["Claude", "Gemini"]
+    assert after_cmd["matches"][0]["replaceStart"] == 5
+    assert after_cmd["matches"][0]["replaceEnd"] == 5
+
+    partial = _call_composer(
+        f"composer.findCompletionCandidates('/msg cl', 7, [], {json.dumps(roster)}, 'jim')"
+    )
+    assert [m["label"] for m in partial["matches"]] == ["Claude"]
+    assert partial["matches"][0]["replaceStart"] == 5
+
+    exact = _call_composer(
+        f"composer.findCompletionCandidates('/msg Claude', 11, [], {json.dumps(roster)}, 'jim')"
+    )
+    assert exact["shouldHide"] is True
+
+    in_message = _call_composer(
+        f"composer.findCompletionCandidates('/msg Claude hello', 17, [], {json.dumps(roster)}, 'jim')"
+    )
+    assert in_message["shouldHide"] is True
+
+    still_commands = _call_composer(
+        f"composer.findCompletionCandidates('/ms', 3, [{{\"name\": \"/msg\", \"usage\": \"/msg <seat> <text>\"}}], {json.dumps(roster)}, 'jim')"
+    )
+    assert [(m["label"], m["insert"]) for m in still_commands["matches"]] == [
+        ("/msg <seat> <text>", "/msg ")
+    ]

@@ -812,6 +812,39 @@ async def run_cdp_assertions(
                 },
             )
 
+        msg_menu = await cdp.wait_until(
+            """(() => {
+              const ta = document.getElementById('line-input');
+              const menu = document.getElementById('slash-menu');
+              ta.value = '/msg ';
+              ta.setSelectionRange(5, 5);
+              ta.dispatchEvent(new Event('input'));
+              if (menu.classList.contains('hidden')) return null;
+              return Array.from(menu.querySelectorAll('button')).map(
+                (b) => b.firstChild?.textContent || ''
+              );
+            })()"""
+        )
+        assert "a" in msg_menu and "b" in msg_menu, msg_menu
+        assert "jim" not in msg_menu, msg_menu
+        picked = await cdp.eval(
+            """(() => {
+              const ta = document.getElementById('line-input');
+              const menu = document.getElementById('slash-menu');
+              menu.querySelector('button').dispatchEvent(
+                new MouseEvent('mousedown', {bubbles: true, cancelable: true})
+              );
+              const afterPick = ta.value;
+              const menuHidden = menu.classList.contains('hidden');
+              ta.value = '';
+              ta.dispatchEvent(new Event('input'));
+              return {afterPick, menuHidden};
+            })()"""
+        )
+        assert picked["afterPick"] == "/msg a ", picked
+        assert picked["menuHidden"] is True, picked
+        print(f"PASS /msg recipient autocomplete: {msg_menu} -> {picked}")
+
         await cdp.wait_until(
             "document.getElementById('asks-badge')?.textContent === '1' && "
             "!document.getElementById('asks-badge')?.classList.contains('hidden') && "
