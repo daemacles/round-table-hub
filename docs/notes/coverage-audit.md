@@ -192,6 +192,20 @@ a first status is not a restart; or have `onSessionKeyChanged` migrate whenever
 even if another path clears the key. The scenario is written and red; it belongs
 with whichever task takes this.
 
+**Fixed in `T198`.** `onSessionKeyChanged` now moves the default queue whenever
+it holds items, the second fix above, and empties the default key once moved.
+`ui_check.py` boots the page offline through
+`Page.addScriptToEvaluateOnNewDocument`, types one line, lets the network
+return, and asserts three things: the hub saw nothing while offline, the line
+then reaches the transcript exactly once, and `rt:outbox:default` is left
+empty, so a later session cannot send it again. Run against the old migration,
+the scenario times out waiting for the line.
+
+The reopen scenario above is flaky on `main` at `118ee61`: one run in two failed
+with *"the page fetched the finished list while the panel was closed"*, so the
+two-second wait for the follow loop does not always order the fetch. Reported,
+not fixed here.
+
 ### Still open
 
 The outbox controller's own `isConnected` guard (`outbox.js:256`, `:267`) stays
