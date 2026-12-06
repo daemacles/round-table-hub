@@ -13,6 +13,10 @@ Usage:
     python3 scripts/seat_friction_report.py                     # every session, text
     python3 scripts/seat_friction_report.py --session ses_...   # one session
     python3 scripts/seat_friction_report.py --since 2026-12-06T13:00:00Z --json
+    python3 scripts/seat_friction_report.py --since 2026-12-06T13:00:00Z --until 2026-12-06T15:49:07Z
+
+A reading of a session that is still running changes as the session grows; quote it
+with both bounds, which the report prints, so anyone rerunning it gets the same numbers.
     python3 scripts/seat_friction_report.py --human-repo ~/path/to/humans/repo
 
 Exit codes: 0 the report was written, 2 the database could not be read.
@@ -27,7 +31,7 @@ import sqlite3
 import sys
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 DEFAULT_DB = Path("~/.local/share/opencode/opencode.db")
@@ -189,13 +193,19 @@ def tally(
     return list(sessions.values())
 
 
+def _iso(epoch_ms: int) -> str:
+    """Formats epoch milliseconds as a UTC ISO time to the second, such as `...T15:49:07Z`."""
+    stamp = datetime.fromtimestamp(epoch_ms / 1000, UTC).isoformat(timespec="seconds")
+    return stamp.replace("+00:00", "Z")
+
+
 def _epoch_ms(text: str) -> int:
     """Converts an ISO time such as `2026-12-06T13:00:00Z` to epoch milliseconds."""
     return int(datetime.fromisoformat(text).timestamp() * 1000)
 
 
 def read_rows(
-    db_path: Path, session: str = "", since: str = ""
+    db_path: Path, session: str = "", since: str = "", until: str = ""
 ) -> list[tuple[str, str, int, str]]:
     """Reads reasoning and tool parts from an OpenCode database, without writing to it.
 
@@ -203,6 +213,7 @@ def read_rows(
         db_path: The database file.
         session: Only this session ID; empty for every session.
         since: Only parts created at or after this ISO time; empty for all.
+        until: Only parts created before this ISO time; empty for no end bound.
 
     Returns:
         Rows as `tally` takes them, in time order.
@@ -222,14 +233,26 @@ def read_rows(
     if since:
         query += " AND time_created >= ?"
         params.append(_epoch_ms(since))
+    if until:
+        query += " AND time_created < ?"
+        params.append(_epoch_ms(until))
     query += " ORDER BY time_created, ordinal"
     with sqlite3.connect(uri, uri=True) as db:
         return list(db.execute(query, params))
 
 
-def format_text(results: Sequence[SessionFriction]) -> str:
-    """Formats the counts as one block per session, ratios beside their counts."""
-    lines = []
+def format_text(results: Sequence[SessionFriction], span: str = "") -> str:
+    """Formats the counts as one block per session, ratios beside their counts.
+
+    Args:
+        results: The counts, one entry per session.
+        span: The time span the reading covers, printed first so a quote of the
+            report carries it; empty to print none.
+
+    Returns:
+        The report as text, ending in a newline.
+    """
+    lines = [span] if span else []
     for s in results:
         lines.append(f"session {s.session}")
         lines.append(f"  truncated waits     {s.truncated_waits} of {s.waits}")
@@ -246,7 +269,9 @@ def format_text(results: Sequence[SessionFriction]) -> str:
         lines.append(
             f"  reasoning chars     {s.reasoning_chars} over {s.tool_calls} tool calls"
         )
-    return "\n".join(lines) + ("\n" if lines else "no parts matched\n")
+    if not results:
+        lines.append("no parts matched")
+    return "\n".join(lines) + "\n"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -257,24 +282,32 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--since", default="", help="ISO time, such as 2026-12-06T13:00:00Z"
     )
+    parser.add_argument("--until", default="", help="ISO time; parts before it only")
     parser.add_argument("--human-repo", default="", help="the human's repository path")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     try:
-        rows = read_rows(args.db, args.session, args.since)
+        rows = read_rows(args.db, args.session, args.since, args.until)
     except (sqlite3.Error, ValueError) as exc:
         print(f"seat_friction_report: cannot read {args.db}: {exc}", file=sys.stderr)
         return 2
     human = str(Path(args.human_repo).expanduser()) if args.human_repo else ""
     results = tally(rows, human)
+    # Without --until the end is "now", which a later rerun cannot reproduce, so the
+    # time of the newest part read stands in for it; likewise for --since.
+    until = args.until or (_iso(rows[-1][2]) if rows else "")
+    since = args.since or (_iso(rows[0][2]) if rows else "")
     if args.json:
-        out = [
+        sessions = [
             {k: v for k, v in asdict(r).items() if not k.startswith("_")}
             for r in results
         ]
-        print(json.dumps(out, indent=2))
+        print(
+            json.dumps({"since": since, "until": until, "sessions": sessions}, indent=2)
+        )
     else:
-        sys.stdout.write(format_text(results))
+        span = f"span {since} to {until}" if rows else ""
+        sys.stdout.write(format_text(results, span))
     return 0
 
 

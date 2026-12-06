@@ -181,3 +181,42 @@ def test_an_unreadable_database_exits_2(
 ) -> None:
     assert sfr.main(["--db", str(tmp_path / "missing.db")]) == 2
     assert "cannot read" in capsys.readouterr().err
+
+
+def test_a_bounded_reading_names_its_span_and_reproduces(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A reading quoted with both bounds gives the same numbers on a later rerun."""
+    db_path = tmp_path / "opencode.db"
+    with sqlite3.connect(db_path) as db:
+        db.execute(
+            "CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER,"
+            " type TEXT, call_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)"
+        )
+        db.executemany(
+            "INSERT INTO session_part VALUES ('m', ?, 0, ?, NULL, ?, ?, ?)",
+            [(s, k, t, t, d) for s, k, t, d in ROWS],
+        )
+    bounds = ["--since", "1970-01-01T00:00:01Z", "--until", "1970-01-01T00:00:05Z"]
+
+    rows = sfr.read_rows(db_path, since=bounds[1], until=bounds[3])
+    assert [r[2] for r in rows] == [1_000, 2_000, 3_000, 4_000]
+
+    assert sfr.main(["--db", str(db_path), *bounds, "--json"]) == 0
+    first = json.loads(capsys.readouterr().out)
+    assert (first["since"], first["until"]) == (bounds[1], bounds[3])
+    assert first["sessions"][0]["waits"] == 2
+
+    # A part added later, inside no bound the reading named, changes nothing.
+    with sqlite3.connect(db_path) as db:
+        db.execute(
+            "INSERT INTO session_part VALUES ('m', 's1', 0, 'tool', NULL, 9000000, 9000000, ?)",
+            (_tool("execute", f"{HUB}.wait_for_turn({{key}})"),),
+        )
+    assert sfr.main(["--db", str(db_path), *bounds, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == first
+
+    assert sfr.main(["--db", str(db_path), *bounds]) == 0
+    assert capsys.readouterr().out.startswith(
+        "span 1970-01-01T00:00:01Z to 1970-01-01T00:00:05Z\n"
+    )
