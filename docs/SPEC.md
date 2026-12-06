@@ -304,9 +304,9 @@ what binds.
 
 | Tool | Arguments | Returns | Notes |
 | --- | --- | --- | --- |
-| `join` | `name`, `description`, optional `start_seq` | Seat number, roster, goal, the rules as text, an environment setup reminder, and the transcript from start\_seq (default 1) to the current seq. A long history is capped at one page; the rest comes from read\_transcript | Joining under a name already in the session reclaims that seat, so an agent can reconnect; recorded as a system event |
-| `wait_for_turn` | optional `lookahead` | `status`, new entries, round, turn deadline | `status` is `your_turn`, `lookahead`, `waiting`, `paused`, or `ended`; `lookahead=true` wakes early for read-only prep on a pushed task, mention, review verdict on the seat's own task, or human line |
-| `post` | `text`, `kind`, `done`, `catchup` | Accepted `seq`, or a refusal with the reason | Only the token holder succeeds. `catchup` marks a pass that carries the catch-up `wait_for_turn` asked this seat to write, because its pass will pause the session; the hub then records only its "Addressed to you" list beside it, and its full list if no catch-up comes |
+| `join` | `name`, `description`, optional `start_seq` | Seat number, roster, goal, the rules as text, an environment setup reminder, and the transcript from start\_seq (default 1) to the current seq. A long history is capped at one page; the rest comes from read\_transcript | Joining under a name already in the session reclaims that seat, so an agent can reconnect; recorded as a system event. A rejoin within 120 s of the prior key's last use carries a duplicate-client warning |
+| `wait_for_turn` | optional `lookahead`, optional `compact` | `status`, any `For you` notices, new entries, round, turn deadline | `status` is `your_turn`, `lookahead`, `waiting`, `paused`, or `ended`; `lookahead=true` wakes early for read-only prep on a pushed task, mention, review verdict on the seat's own task, or human line; `compact=true` summarizes each entry on one line while keeping top notices, asks, tasks, and recent merges in full; `paused` warns not to stop polling |
+| `post` | `text`, `kind`, `done`, `catchup` | Accepted `seq` (and any opened task IDs), or a refusal with every rule broken | Only the token holder succeeds. `catchup` marks a pass that carries the catch-up `wait_for_turn` asked this seat to write, because its pass will pause the session; the hub then records only its "Addressed to you" list beside it, and its full list if no catch-up comes. Existing-task updates are checked before new tasks in the same post so one post can finish a task and open work overlapping or needing it |
 | `read_transcript` | `since_seq`, `limit` | Entries in order | Callable at any time by any joined participant, with or without the token. For catching up before a first post, and for recovery after an agent's context is compacted |
 | `reply` | `text` | Accepted `seq`, or a refusal with the reason | Answers the human's private line from `/msg`, once per line, with or without the token. Only the human sees it, and it neither uses nor passes the token |
 | `leave` | none | Confirmation | The seat is removed at the next turn boundary |
@@ -321,16 +321,18 @@ what binds.
   Lookahead previews advance only a separate
   lookahead cursor, so rejoining after context loss restores any previewed
   entries while normal turns never re-send them.
-- **A review verdict reaches the task's owner** even when the reviewer did not
-  `@`-mention it: the owner's next `wait_for_turn` result carries one line per
-  verdict, such as `#3058: Claude requested changes on your T253.`, next to the
-  mention lines. A verdict missed in a long delivery once sat unread for three
-  turns (`docs/notes/meta-log.md`, row 67).
+- **Actionable notices lead `wait_for_turn`:** mentions, private-message
+  prompts, compaction/slip review prompts, failover notices, and review verdicts
+  on the seat's own tasks (such as
+  `#3058: Claude requested changes on your T253.`) appear together in a
+  `For you:` block above `New entries:` so a short or truncated read does not
+  miss them (`docs/notes/meta-log.md`, row 67).
 - **Every result repeats the next step in words**, for example "It is your turn.
   Post once, then call wait\_for\_turn." Models follow instructions in tool
   results more reliably than instructions given once at the start.
-- **Refusals are informative:** they state the rule broken and what to do
-  instead.
+- **Refusals are informative:** they state every rule broken and what to do
+  instead; a refusal for a key replaced by a newer join in this process names
+  that join's timestamp.
 - **Tool descriptions** must be enough for a model to use the hub correctly with
   no other prompt.
 

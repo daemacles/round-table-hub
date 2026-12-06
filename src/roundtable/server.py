@@ -67,8 +67,10 @@ TOOL_WAIT = (
     "whenever it returns without saying it is your turn. It may hold for a while before "
     "returning; that is normal. Pass lookahead=true to return early with status 'lookahead' "
     "for read-only preparation when a pushed task, mention, or human line arrives while "
-    "another seat holds the token. Returns the status (your_turn, lookahead, waiting, "
-    "paused or ended), every entry you have not yet seen, and what to do next."
+    "another seat holds the token. Pass compact=true to render each unseen entry as one "
+    "summary line while keeping top notices, asks, tasks, and recent merges in full. "
+    "Returns the status (your_turn, lookahead, waiting, paused or ended), any notices "
+    "for you, unseen entries, and what to do next."
 )
 TOOL_POST = (
     "Post your contribution. Only allowed when wait_for_turn has said it is your turn, and only "
@@ -304,11 +306,13 @@ class Hub:
 
         @mcp.tool(description=TOOL_WAIT)
         async def wait_for_turn(
-            key: str, ctx: Context, lookahead: bool = False
+            key: str, ctx: Context, lookahead: bool = False, compact: bool = False
         ) -> str:
             self._open_waits += 1
             try:
-                return await self._wait_for_turn(key, ctx, lookahead=lookahead)
+                return await self._wait_for_turn(
+                    key, ctx, lookahead=lookahead, compact=compact
+                )
             finally:
                 self._open_waits -= 1
 
@@ -358,7 +362,9 @@ class Hub:
                 human=HUMAN,
             )
             notes = messages.ReplyNotes(
-                warnings=pc.collect(self.post_checks, facts), chars=len(text)
+                warnings=pc.collect(self.post_checks, facts),
+                chars=len(text),
+                opened=self.engine.opened_tasks(seq),
             )
             return messages.next_after_post(seq, notes)
 
@@ -392,7 +398,12 @@ class Hub:
             return "You have left the session. Make no further roundtable calls."
 
     async def _wait_for_turn(
-        self, key: str, ctx: Context | None = None, *, lookahead: bool = False
+        self,
+        key: str,
+        ctx: Context | None = None,
+        *,
+        lookahead: bool = False,
+        compact: bool = False,
     ) -> str:
         """Holds a waiting call until the caller's turn, lookahead wake, end, stop, or hold limit.
 
@@ -402,6 +413,8 @@ class Hub:
                 none.
             lookahead: When True, return early with `TurnStatus.LOOKAHEAD` if a pushed task,
                 mention, or human line arrives while waiting on another seat.
+            compact: When True, summarize unseen entries on one line each while keeping top
+                notices, asks, tasks, and recent merges in full.
 
         Returns:
             The status, the entries the caller has not seen, and the next step, as text.
@@ -461,7 +474,7 @@ class Hub:
         self.console.detail(
             f"wait end {ctx['name']} status={status} entries={len(entries)}"
         )
-        return self._render_wait(status, entries, ctx)
+        return self._render_wait(status, entries, ctx, compact=compact)
 
     async def _progress(
         self, ctx: Context | None, elapsed_s: float, hold_s: float
@@ -484,9 +497,11 @@ class Hub:
             f"  {n}. {seat_name}: {desc}"
             for n, (seat_name, desc) in enumerate(result.roster, start=1)
         )
+        warn = f"{result.rejoin_warning}\n" if result.rejoin_warning else ""
         return (
             f"You are '{name}', seat {result.seat}.\n"
-            f"Your key is {result.key}\nPass it as the key argument to every other roundtable tool.\n\n"
+            f"Your key is {result.key}\nPass it as the key argument to every other roundtable tool.\n"
+            f"{warn}\n"
             f"Session state: {status.state}, round {status.round}.\n\nRoster in seat order:\n{roster}\n\n"
             f"{messages.RULES}\n\nTranscript from entry {result.entries[0].seq if result.entries else '-'}:\n\n"
             f"{messages.render_entries(result.entries)}\n\n{messages.render_open_asks(self.engine.asks())}"
@@ -501,9 +516,14 @@ class Hub:
         return messages.held_lease_note(held[0], format_ts(held[1])) if held else ""
 
     def _render_wait(
-        self, status: TurnStatus, entries: list[Any], ctx: dict[str, Any]
+        self,
+        status: TurnStatus,
+        entries: list[Any],
+        ctx: dict[str, Any],
+        *,
+        compact: bool = False,
     ) -> str:
-        """Formats a wait result: status line, new entries, then the next step."""
+        """Formats a wait result: status line, any notices for this seat, entries, then next."""
         if self._stopping and status not in (TurnStatus.ENDED,):
             head, nxt = "status: paused (hub stopping)", messages.next_hub_stopping()
         elif status is TurnStatus.ENDED:
@@ -599,10 +619,17 @@ class Hub:
             if len(named) < 3
             else f"{', '.join(named[:-1])} and {named[-1]}"
         )
+        notices = f"{hint}{stumble_block}".strip()
+        notice_block = f"For you:\n{notices}\n\n" if notices else ""
+        body = (
+            messages.render_entries_compact(entries)
+            if compact
+            else messages.render_entries(entries)
+        )
         return (
-            f"{head}\n\n{messages.entries_header(entries, follows=follows)}\n\n"
-            f"{messages.render_entries(entries)}\n\n"
-            f"{hint}{stumble_block}{asks_block}{tasks_block}{merged_block}Next: {nxt}"
+            f"{head}\n\n{notice_block}{messages.entries_header(entries, follows=follows)}\n\n"
+            f"{body}\n\n"
+            f"{asks_block}{tasks_block}{merged_block}Next: {nxt}"
         )
 
     # ----- Human routes ----------------------------------------------------------------------

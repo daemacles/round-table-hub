@@ -240,11 +240,12 @@ class TaskBook:
     ) -> tuple[tuple[dict[str, Any], ...], tuple[dict[str, Any], ...]]:
         """Validates the tasks a post opens and the changes it makes, before it is recorded.
 
-        Updates may name tasks the same post opens, by the names those tasks will receive:
-        ids are assigned as the post is validated, so the ledger resolves the name rather
-        than trusting it. `claim` on the open is the shorter way to take a task, and needs
-        no name at all (docs/notes/context-slips.md, row 17).
-        Nothing in the book changes; the returned values are what to record.
+        Updates naming tasks the ledger already holds are applied to the scratch copy
+        first, so one post can finish or release an old task and open a replacement with
+        the same paths or a dependency on it. Newly opened tasks run next, followed by
+        updates targeting those new tasks or unknown entries. Every rule failure across all
+        phases is collected so one refusal reports every fix needed. Nothing in the book
+        changes; the returned values are what to record.
 
         Args:
             actor: The agent making the post.
@@ -267,60 +268,79 @@ class TaskBook:
             change nothing left out.
 
         Raises:
-            TaskError: Any task or update breaks a rule. The message names which action it
+            TaskError: One or more actions break a rule. Each line names which action it
                 was, counting from 1 within its own list, and the rule it broke.
         """
-        if len(new) > MAX_PER_POST:
-            raise TaskError(f"A post may open at most {MAX_PER_POST} tasks.")
-        # Work on a scratch copy, so later updates in the same post see earlier ones.
+        # Work on a scratch copy, so later actions in the same post see earlier ones.
         scratch = TaskBook()
         scratch._count = self._count
         scratch._tasks = {k: _copy(v) for k, v in self._tasks.items()}
-        opened = []
-        applied = []
-        for index, raw in enumerate(new):
-            try:
-                spec = _task_spec(raw, scratch)
-                branch = spec.pop("branch", None)
-                scratch._open(spec, actor, seq=0)
-                spec["id"] = f"T{scratch._count}"
-                opened.append(spec)
-                if branch:
-                    # Recorded as the update a later post would make, so the same checks
-                    # run now and a replay needs no rule of its own.
-                    push = {"id": spec["id"], "branch": branch, "status": PUSHED}
-                    scratch._update(
-                        push,
+        opened: list[dict[str, Any]] = []
+        applied: list[dict[str, Any]] = []
+        errors: list[str] = []
+
+        existing_updates: list[tuple[int, Any]] = []
+        later_updates: list[tuple[int, Any]] = []
+        for index, raw in enumerate(updates):
+            raw_id = raw.get("id", "") if isinstance(raw, dict) else ""
+            task_id = normalize_id(raw_id) if raw_id else None
+            if task_id is not None and self._tasks.get(task_id) is not None:
+                existing_updates.append((index, raw))
+            else:
+                later_updates.append((index, raw))
+
+        def run_updates(batch: list[tuple[int, Any]]) -> None:
+            for index, raw in batch:
+                try:
+                    update = _update_spec(raw)
+                    if scratch._update(
+                        update,
                         actor,
                         seq=0,
                         dry_run=True,
                         branch_check=branch_check,
                         scope_check=scope_check,
+                    ):
+                        recorded = _trim_add_owns(update, scratch.get(update["id"]))
+                        applied.append(recorded)
+                        scratch._update(recorded, actor, seq=0)
+                except TaskError as exc:
+                    named = raw.get("id") if isinstance(raw, dict) else None
+                    where = f" for {named}" if named else ""
+                    errors.append(f"Task update {index + 1}{where}: {exc}")
+
+        run_updates(existing_updates)
+        if len(new) > MAX_PER_POST:
+            errors.append(f"A post may open at most {MAX_PER_POST} tasks.")
+        else:
+            for index, raw in enumerate(new):
+                try:
+                    spec = _task_spec(raw, scratch)
+                    branch = spec.pop("branch", None)
+                    scratch._open(spec, actor, seq=0)
+                    spec["id"] = f"T{scratch._count}"
+                    opened.append(spec)
+                    if branch:
+                        # Recorded as the update a later post would make, so the same
+                        # checks run now and a replay needs no rule of its own.
+                        push = {"id": spec["id"], "branch": branch, "status": PUSHED}
+                        scratch._update(
+                            push,
+                            actor,
+                            seq=0,
+                            dry_run=True,
+                            branch_check=branch_check,
+                            scope_check=scope_check,
+                        )
+                        scratch._update(push, actor, seq=0)
+                        applied.append(push)
+                except TaskError as exc:
+                    errors.append(
+                        f"Task {index + 1} of the ones this post opens: {exc}"
                     )
-                    scratch._update(push, actor, seq=0)
-                    applied.append(push)
-            except TaskError as exc:
-                raise TaskError(
-                    f"Task {index + 1} of the ones this post opens: {exc}"
-                ) from exc
-        for index, raw in enumerate(updates):
-            try:
-                update = _update_spec(raw)
-                if scratch._update(
-                    update,
-                    actor,
-                    seq=0,
-                    dry_run=True,
-                    branch_check=branch_check,
-                    scope_check=scope_check,
-                ):
-                    recorded = _trim_add_owns(update, scratch.get(update["id"]))
-                    applied.append(recorded)
-                    scratch._update(recorded, actor, seq=0)
-            except TaskError as exc:
-                named = raw.get("id") if isinstance(raw, dict) else None
-                where = f" for {named}" if named else ""
-                raise TaskError(f"Task update {index + 1}{where}: {exc}") from exc
+        run_updates(later_updates)
+        if errors:
+            raise TaskError("\n".join(errors))
         return tuple(opened), tuple(applied)
 
     # ----- Applying --------------------------------------------------------------------------

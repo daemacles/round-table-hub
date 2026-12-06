@@ -193,6 +193,23 @@ def refuse_bad_key() -> str:
     )
 
 
+def refuse_replaced_key(name: str, replaced_at: str) -> str:
+    """Returns the refusal for a key invalidated by a newer join for the same seat."""
+    return (
+        f"That key is not recognized: a newer join for '{name}' replaced it at {replaced_at}. "
+        f"Check whether another client or session joined under '{name}'. If this is the only "
+        f"client, call join with name='{name}' to reclaim your seat."
+    )
+
+
+def rejoin_recent_warning(name: str, age_s: int) -> str:
+    """Returns a warning shown on join when the prior key was used very recently."""
+    return (
+        f"Warning: '{name}' was active with another key {age_s} s ago; that previous key just "
+        "stopped working. Make sure two clients are not sharing this seat."
+    )
+
+
 def refuse_bad_name(name: str) -> str:
     """Returns the refusal for an empty or reserved participant name."""
     return f"The name '{name}' is empty or reserved. Choose a short name such as your model or harness name."
@@ -394,8 +411,9 @@ def next_not_in_rotation() -> str:
 def next_paused(reason: str) -> str:
     """Returns the next step for an agent while the session is paused."""
     return (
-        f"The session is paused ({reason}). Do not post. Keep calling wait_for_turn: a line "
-        "from the human can resume the session and give you the token at any moment."
+        f"The session is paused ({reason}). Do not post, and do not end your session or "
+        "stop polling. Keep calling wait_for_turn: a line from the human can resume the "
+        "session and give you the token at any moment."
     )
 
 
@@ -474,10 +492,12 @@ class ReplyNotes:
             the `Warning:` prefix the reply adds. `post_checks.collect` produces this.
         chars: The post's length in characters, as accepted. `None` leaves the echo out,
             which is what a caller that did not measure the post must say.
+        opened: Task IDs opened by this accepted post, in ledger order.
     """
 
     warnings: Sequence[str] = ()
     chars: int | None = None
+    opened: Sequence[str] = ()
 
     def render(self, seq: int) -> str:
         """Returns the whole reply, the echo first and then each warning in order.
@@ -491,8 +511,9 @@ class ReplyNotes:
         it (transcript entries 1825 to 1832).
         """
         size = f" ({self.chars:,} characters)" if self.chars is not None else ""
+        opened = f" Opened: {', '.join(self.opened)}." if self.opened else ""
         reply = (
-            f"Posted as entry {seq}{size}. Your turn is over. Call wait_for_turn now."
+            f"Posted as entry {seq}{size}.{opened} Your turn is over. Call wait_for_turn now."
         )
         for warning in self.warnings:
             reply += f"\nWarning: {warning}"
@@ -1014,6 +1035,66 @@ def render_entries(entries: list[Entry]) -> str:
     """Formats entries for a model, oldest first, or says there are none."""
     return (
         "\n\n".join(render_entry(e) for e in entries) if entries else "(no new entries)"
+    )
+
+
+_COMPACT_PREVIEW_CHARS = 140
+
+
+def _compact_preview(text: str) -> str:
+    """Returns the first non-empty line trimmed to `_COMPACT_PREVIEW_CHARS`, or empty text."""
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if line:
+            if len(line) <= _COMPACT_PREVIEW_CHARS:
+                return line
+            return line[: _COMPACT_PREVIEW_CHARS - 3].rstrip() + "..."
+    return ""
+
+
+def _compact_ledger_notes(entry: Entry) -> str:
+    """Returns compact bracket tags summarizing asks and task changes on `entry`."""
+    parts = [f"[asks: {text}]" for text in entry.asks]
+    if entry.closes:
+        parts.append(f"[strikes: {', '.join(entry.closes)}]")
+    for spec in entry.tasks:
+        parts.append(f"[opens {spec.get('id', 'task')}: {spec['title']}]")
+    for update in entry.task_updates:
+        bits = [k for k in ("claim", "release", "heads_down") if update.get(k)]
+        bits += [f"{k} {update[k]}" for k in ("status", "branch") if update.get(k)]
+        if update.get("add_owns"):
+            bits.append(f"add_owns {', '.join(update['add_owns'])}")
+        if update.get("review"):
+            bits.append(f"review {update['review']} at {update['tip']}")
+        parts.append(f"[{update['id']}: {', '.join(bits)}]")
+    return (" " + " ".join(parts)) if parts else ""
+
+
+def render_entry_compact(entry: Entry) -> str:
+    """Formats one entry as one concise summary line keeping seq, speaker, size, and ledger tags."""
+    if entry.kind is Kind.SYSTEM:
+        return f"#{entry.seq} [round {entry.round}] hub: {entry.text}"
+    preview = _compact_preview(entry.text)
+    if entry.to is not None:
+        return f"#{entry.seq} [private] {entry.speaker} to {entry.to}: {preview}"
+    vote = " (done)" if entry.done else ""
+    notes = _compact_ledger_notes(entry)
+    if entry.kind is Kind.PASS:
+        tail = f" {preview}" if preview else ""
+        return f"#{entry.seq} [round {entry.round}] {entry.speaker} passed{vote}.{tail}{notes}"
+    head = (
+        f"#{entry.seq} [round {entry.round}] {entry.speaker}{vote} "
+        f"({len(entry.text)} chars):"
+    )
+    return f"{head} {preview}{notes}" if preview else f"{head}{notes}"
+
+
+def render_entries_compact(entries: list[Entry]) -> str:
+    """Formats entries as one summary line per entry, oldest first, or says there are none."""
+    return (
+        "\n".join(render_entry_compact(e) for e in entries)
+        if entries
+        else "(no new entries)"
     )
 
 
