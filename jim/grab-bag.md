@@ -9,6 +9,7 @@ I'll put ideas here as they come to me.
 1. better deterministic filters for frequent console output - data transfer
    object, facade pattern, pipes & filters
    over test / mutation / git output
+2. work redistribution when one participants unexpectedly falls silent
 1. Statecharts for roundtable-hub control flow
 1. NVIM mcp for editing
 1. sqlite3 for tracking tasks, asks, ...
