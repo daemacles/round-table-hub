@@ -579,9 +579,18 @@ def run_mutation(
 def _run_gates(
     repo: Path, base: str, skip_pytest: bool, jobs: int
 ) -> tuple[GateResult, ...]:
-    """Executes the seven project finish gates in a target repository directory."""
+    """Executes the nine project finish gates in a target repository directory."""
     env = _child_env(repo)
     ruff = _ruff_cmd(repo)
+    # `check_bug_patterns.py` resolves ruff from PATH, so give it the same ruff the
+    # ruff gates use; a bare launcher otherwise finds a shim that cannot run (row 62).
+    lint_env = dict(env)
+    extra_bins = [Path(ruff[0]).parent] if "/" in ruff[0] else []
+    user_bin = Path.home() / ".local" / "bin"  # where a standalone biome release binary lands
+    if user_bin.is_dir():
+        extra_bins.append(user_bin)
+    if extra_bins:
+        lint_env["PATH"] = os.pathsep.join(str(p) for p in extra_bins) + os.pathsep + env.get("PATH", "")
     specs: list[tuple[str, list[str]]] = [
         (
             "portable-paths",
@@ -616,13 +625,22 @@ def _run_gates(
         ),
         ("ruff", [*ruff, "check", "."]),
         ("ruff-doc", [*ruff, "check", "--select", "D", "."]),
+        (
+            "js-docs",
+            [sys.executable, str(_tool_script(repo, "check_js_docs.py")), "."],
+        ),
+        (
+            "bug-patterns",
+            [sys.executable, str(_tool_script(repo, "check_bug_patterns.py")), "."],
+        ),
     ]
     if not skip_pytest:
         specs.append(("pytest", _pytest_cmd(jobs)))
 
     results: list[GateResult] = []
     for name, cmd in specs:
-        code, out = _run_cmd(cmd, cwd=repo, env=env)
+        gate_env = lint_env if name == "bug-patterns" else env
+        code, out = _run_cmd(cmd, cwd=repo, env=gate_env)
         if name == "pytest":
             summary, details = filter_pytest_output(out, code)
         elif name in ("ruff", "ruff-doc"):

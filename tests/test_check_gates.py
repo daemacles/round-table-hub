@@ -3,8 +3,8 @@
 Step 0.3 of the 1.x refactor brief. `check.py` is a composition root: `land.sh` trusts the
 summary line it prints, so a refactor that dropped a gate from discovery would print `PASS`
 with one fewer check and nothing else would notice. This pins the *set* of gates by name,
-and the one documented reduction, `--no-pytest` - the difference between a `7/7` line and a
-`6/6` one that a reviewer otherwise has to know how to read.
+and the one documented reduction, `--no-pytest` - the difference between a `9/9` line and a
+`8/8` one that a reviewer otherwise has to know how to read.
 
 The gates are not executed here: the process call is replaced at the seam where `check.py`
 leaves Python, so the test measures which gates were attempted and nothing else. Running
@@ -19,7 +19,7 @@ import pytest
 
 _ROOT = Path(__file__).resolve().parent.parent
 
-# The seven gates a finish run must attempt, named as `check.py` names them. Changing this
+# The nine gates a finish run must attempt, named as `check.py` names them. Changing this
 # list without changing `check.py`, or the other way round, is the failure this pins.
 EXPECTED = [
     "portable-paths",
@@ -28,6 +28,8 @@ EXPECTED = [
     "test-expectations",
     "ruff",
     "ruff-doc",
+    "js-docs",
+    "bug-patterns",
     "pytest",
 ]
 
@@ -69,14 +71,14 @@ def _gate_names(
 def test_a_finish_run_attempts_every_expected_gate(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Seven gates, by name, in the order the summary prints them."""
+    """Nine gates, by name, in the order the summary prints them."""
     assert [name for name, _ok in _gate_names(monkeypatch, tmp_path, False)] == EXPECTED
 
 
 def test_no_pytest_drops_the_pytest_gate_and_nothing_else(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """The reduction a reviewer must be able to read off `6/6 gates`.
+    """The reduction a reviewer must be able to read off `8/8 gates`.
 
     Skipping pytest is legitimate for a markdown-only diff, but it has to be the only
     change: a flag that quietly dropped a second gate would print the same innocent line.
