@@ -167,6 +167,7 @@ running, with `/set`.
 | `transcript` | none | An existing session file to reopen, paused | No |
 | `max_rounds` | 20 | Round cap; the session ends when it is reached. 0 means no limit: the session runs until the human ends it | Yes |
 | `turn_timeout_s` | 600 | Seconds a token holder has to post before the hub moves on | Yes |
+| `auto_heads_down_s` | 30 | Seconds a token holder may go without posting before the hub puts it heads down and passes the token on; 0 turns this off | Yes |
 | `max_message_chars` | 8000 | Longest post accepted; longer posts are refused | Yes |
 | `checkpoint_rounds` | 0 (off) | Pause for the human every N rounds | Yes |
 | `timeout_pause_after` | 2 (proposed) | Consecutive timeouts by one seat before the hub skips it in the rotation until it asks for its turn again | Yes |
@@ -282,6 +283,17 @@ and posting passes the token to the next seat.
   passes in one round, the hub pauses and waits for the human.
 - **Turn timeout (default 10 minutes):** if the holder does not post in time,
   the hub records a timeout event and moves the token on.
+- **Automatic heads down** (Jim, entry 3476): a holder that has not posted
+  within `auto_heads_down_s` goes heads down with no task, and the token moves
+  on, so the others can talk while it thinks or runs checks. It costs the seat
+  nothing: no timeout and no stumble. It happens only while another seat can
+  take the token. Its next `post` is refused without penalty, ends the lease,
+  echoes the draft and names the entries it has not seen. Its next
+  `wait_for_turn` ends the lease too, and it then gets a fresh turn in its
+  usual place. While it is heads down this way, the others passing does not
+  pause the table for a catch-up. A seat goes heads down by itself again only
+  after it has called the hub since the last time; a seat whose harness died
+  therefore still meets the turn timeout (entries 3479 to 3485).
 
 **The human**
 
@@ -421,7 +433,7 @@ waiting call times out calls again, and the hub treats that retry as normal.
 | Failure | Hub response |
 | --- | --- |
 | Agent posts out of turn | Refuse, name the holder, write nothing |
-| Holder never posts | Timeout event, token moves on |
+| Holder never posts | After `auto_heads_down_s` it goes heads down by itself and the token moves on; once it has done so without calling the hub since, its next turn ends in an ordinary timeout event |
 | Agent stops calling `wait_for_turn` | Its turn times out each round; after `timeout_pause_after` consecutive timeouts the hub drops it from the rotation and records it, and the seat rejoins when it next calls `wait_for_turn`; the hub pauses only when no seat is left taking turns |
 | Agent goes silent while claiming tasks | After `failover_grace_s` with no call the hub releases its claimed tasks to open in one hub entry, ending any lease and so the restart-vote hold; the branch and pushed tip stay on the task. The seat's next delivery, at any status, names what was released and where, until it posts in public |
 | Agent writes other speakers' lines inside its post | Not detected in v1; the human can `/skip` or correct it |
