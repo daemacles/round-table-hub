@@ -206,12 +206,27 @@ with *"the page fetched the finished list while the panel was closed"*, so the
 two-second wait for the follow loop does not always order the fetch. Reported,
 not fixed here.
 
-### Still open
+### The controller's own connection check, now pinned
 
-The outbox controller's own `isConnected` guard (`outbox.js:256`, `:267`) stays
-unpinned, and is harder to reach than the note above suggests. `sendLine` checks
-`state.connected` first, and the only caller of `flush` is the follow loop right
-after a successful poll, so nothing calls it while disconnected. Reaching it
-needs the connection to drop *during* a flush: a `/human/line` stub that delays,
-with the events flag raised while the first item is in flight, so `while
-(isConnected())` is what stops the queue rather than the loop ending.
+Written 2026-12-06. The note above said this gap needed the connection to drop
+*during* a flush, and it was right that nothing calls `flush` while
+disconnected - but the retry button does something better: `outbox-retry-btn`
+calls `outbox.flush(true)`, and unlike the restart button `setConnected` never
+disables it, so a person can force a flush with no connection and `force` walks
+past the backoff straight into the guard (`outbox.js:256`). Two scenarios in
+`ui_check.py` now hold it:
+
+- **Retry while reconnecting.** One line queued, retry clicked, and the hub's
+  `last_seq` and `queued` must not move while the line stays listed. Stubbing
+  the controller's `isConnected` to always-true fails it: `(18, 0) -> (18, 1)`.
+- **The poll drops between items.** Two lines queued, then a forced flush whose
+  first response is held open by the test's fetch stub. The held event poll
+  needs an event to return on and a queued human line is not one - the hub holds
+  it to the turn boundary - so the scenario posts `/skip` while the response is
+  open. The next poll fails, and `while (isConnected())` is what leaves the
+  second line queued. Replacing that test with `while (true)` fails the
+  scenario.
+
+Both then check the queue is only paused, not binned: after the poll returns,
+each line appears in the transcript exactly once.
+

@@ -1124,6 +1124,206 @@ async def run_cdp_assertions(
             "exactly once, and the default outbox is left empty"
         )
 
+        # The outbox controller's own connection check, which sits behind the composer's and
+        # so had no path to it (docs/notes/coverage-audit.md, "Still open"). Two user paths
+        # reach it:
+        #
+        # 1. The retry button calls `outbox.flush(true)`, and unlike the restart button it is
+        #    not disabled while the page is reconnecting, so a human can force a flush with no
+        #    connection. `force` bypasses the backoff, so the controller guard is all that
+        #    stops it.
+        # 2. The flush loop re-checks the connection between items (`while (isConnected())`).
+        #    Holding the first item's response open lets the event poll fail in between, so
+        #    the second item has to stay queued.
+        #
+        # Stubbing the controller's `isConnected` to always-true passes both, which is the
+        # reason to have them. This stub goes on the live document rather than at document
+        # start, because here the page has to boot connected and lose the network after.
+        retry_line = "retry while reconnecting"
+        first_line = "first of two, sent"
+        second_line = "second of two, held back"
+        await cdp.eval(
+            """(() => {
+              window.__realFetch = window.fetch.bind(window);
+              window.__uiOffline = false;
+              window.__lineMode = 'live';
+              window.fetch = (input, init) => {
+                const url = typeof input === 'string' ? input : input?.url || '';
+                if (window.__uiOffline
+                    && (url.startsWith('/status') || url.startsWith('/human/events'))) {
+                  return Promise.reject(new TypeError('ui check: offline'));
+                }
+                if (url.startsWith('/human/line') && window.__lineMode === 'dead') {
+                  return Promise.reject(new TypeError('ui check: line down'));
+                }
+                if (url.startsWith('/human/line') && window.__lineMode === 'delay') {
+                  window.__lineMode = 'live';
+                  // The request goes out now; only its response is held open, so the hub
+                  // records the line and wakes the held event poll while the page still
+                  // believes it is mid-send.
+                  const sent = window.__realFetch(input, init);
+                  return new Promise((resolve) => {
+                    setTimeout(() => sent.then(resolve), 1500);
+                  });
+                }
+                return window.__realFetch(input, init);
+              };
+            })()"""
+        )
+
+        async def type_line(text: str) -> None:
+            """Types one line into the composer and submits the form, as a person would.
+
+            Args:
+                text: The line to send, with no leading slash.
+            """
+            await cdp.eval(
+                "(() => {"
+                "  document.getElementById('line-input').value = " + json.dumps(text) + ";"
+                "  document.getElementById('composer-form').requestSubmit();"
+                "})()"
+            )
+
+        async def queued_count() -> int:
+            """Returns how many lines the outbox list is showing."""
+            return int(
+                await cdp.eval(
+                    "document.querySelectorAll('#outbox-list [data-outbox-item]').length"
+                )
+            )
+
+        async def wait_for_record(text: str) -> int:
+            """Waits for `text` to appear in the transcript, then counts its entries.
+
+            The count is read a second after the first appearance rather than at it, so a
+            line that was sent twice cannot slip past as a single entry.
+
+            Args:
+                text: The line a transcript entry should carry.
+
+            Returns:
+                How many entries carry the line.
+
+            Raises:
+                TimeoutError: No entry carried the line within 30 seconds.
+            """
+            await cdp.wait_until(
+                "(() => [...document.querySelectorAll('#transcript [data-seq]')]"
+                f".filter((e) => e.textContent.includes({json.dumps(text)})).length >= 1)()",
+                timeout_s=30.0,
+            )
+            await asyncio.sleep(1.0)
+            return await transcript_count(text)
+
+        async def transcript_count(text: str) -> int:
+            """Returns how many transcript entries carry `text`, to catch a double send."""
+            return int(
+                await cdp.eval(
+                    "(() => [...document.querySelectorAll('#transcript [data-seq]')]"
+                    f".filter((e) => e.textContent.includes({json.dumps(text)})).length)()"
+                )
+            )
+
+        # Case 1: reconnecting, one line queued, retry forced.
+        await cdp.eval("window.__uiOffline = true")
+        # The event poll only notices on its next request, and it holds for up to
+        # HUMAN_HOLD_S, so an event is made for it to return on.
+        nudged = (await client.post(f"{base}/human/line", json={"line": "/skip"})).json()
+        assert nudged["ok"], nudged
+        await cdp.wait_until(
+            "document.getElementById('conn-label')?.textContent === 'reconnecting...'",
+            timeout_s=30.0,
+        )
+        await type_line(retry_line)
+        await cdp.wait_until(
+            "document.querySelectorAll('#outbox-list [data-outbox-item]').length === 1",
+            timeout_s=15.0,
+        )
+        held = (await client.get(f"{base}/status")).json()
+        seq_held = (held["last_seq"], held.get("queued"))
+        await cdp.eval("document.getElementById('outbox-retry-btn')?.click()")
+        await asyncio.sleep(2.0)
+        after_retry = (await client.get(f"{base}/status")).json()
+        assert (after_retry["last_seq"], after_retry.get("queued")) == seq_held, (
+            "forcing a flush while reconnecting posted the line anyway: "
+            f"{seq_held} -> {(after_retry['last_seq'], after_retry.get('queued'))}"
+        )
+        assert await queued_count() == 1, (
+            "the retry dropped the queued line instead of leaving it for later"
+        )
+        print(
+            "PASS retrying the outbox while reconnecting sends nothing and keeps the line "
+            "queued"
+        )
+
+        # Reconnecting must still deliver it, so the guard is a pause rather than a bin. A
+        # human line waits in the hub's queue until the next turn boundary, so delivery is
+        # first read as the queue count moving, then forced with /skip to check the record.
+        await cdp.eval("window.__uiOffline = false")
+        await cdp.wait_until(
+            "document.getElementById('conn-label')?.textContent === 'connected' && "
+            "document.querySelectorAll('#outbox-list [data-outbox-item]').length === 0",
+            timeout_s=45.0,
+        )
+        delivered = (await client.get(f"{base}/status")).json()
+        assert delivered.get("queued", 0) > seq_held[1], (
+            f"the outbox emptied without the hub queueing the line: {seq_held} -> "
+            f"{(delivered['last_seq'], delivered.get('queued'))}"
+        )
+        forced = (await client.post(f"{base}/human/line", json={"line": "/skip"})).json()
+        assert forced["ok"], forced
+        retried = await wait_for_record(retry_line)
+        assert retried == 1, f"the retried line reached the record {retried} times"
+
+        # Case 2: two lines queued while the line endpoint is dead, then one forced flush
+        # whose first response is held open long enough for the poll to fail in between.
+        await cdp.eval("window.__lineMode = 'dead'")
+        await type_line(first_line)
+        await cdp.wait_until(
+            "document.querySelectorAll('#outbox-list [data-outbox-item]').length === 1",
+            timeout_s=15.0,
+        )
+        await type_line(second_line)
+        await cdp.wait_until(
+            "document.querySelectorAll('#outbox-list [data-outbox-item]').length === 2",
+            timeout_s=15.0,
+        )
+        # `state.connected` is still true - only a failed poll changes it - so the retry gets
+        # past the entry guard and into the loop, which is where this check belongs.
+        await cdp.eval("window.__uiOffline = true; window.__lineMode = 'delay'")
+        await cdp.eval("document.getElementById('outbox-retry-btn')?.click()")
+        # The held event poll needs an event to return on, and the queued line is not one:
+        # the hub holds it until a turn boundary. So a skip is posted while the first
+        # response is still open, which is what lets the next poll fail inside the delay.
+        woke = (await client.post(f"{base}/human/line", json={"line": "/skip"})).json()
+        assert woke["ok"], woke
+        await asyncio.sleep(2.5)
+        assert await queued_count() == 1, (
+            "the flush kept sending after the connection dropped mid-queue"
+        )
+        still_queued = await cdp.eval(
+            "document.querySelector('#outbox-list [data-outbox-item]')?.textContent || ''"
+        )
+        assert second_line in still_queued, still_queued
+
+        # And the held-back line is not lost: the next successful poll sends it.
+        await cdp.eval("window.__uiOffline = false; window.__lineMode = 'live'")
+        await cdp.wait_until(
+            "document.getElementById('conn-label')?.textContent === 'connected' && "
+            "document.querySelectorAll('#outbox-list [data-outbox-item]').length === 0",
+            timeout_s=45.0,
+        )
+        forced = (await client.post(f"{base}/human/line", json={"line": "/skip"})).json()
+        assert forced["ok"], forced
+        for line in (first_line, second_line):
+            records = await wait_for_record(line)
+            assert records == 1, f"{line!r} reached the record {records} times"
+        await cdp.eval("window.fetch = window.__realFetch")
+        print(
+            "PASS the outbox flush stops between items when the connection drops, and "
+            "sends the rest after it returns"
+        )
+
         for idx in range(14):
             line = "Bookmark two" if idx == 6 else f"Filler update {idx}"
             posted_extra = (
