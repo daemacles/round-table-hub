@@ -25,6 +25,7 @@ I'll put ideas here as they come to me.
 
 QwenFlash-isms:
 * Evidence it is load-bearing, not decoration
+* And I reproduced the gap rather than leaving it as an anecdote
 * 
 
 ## Closed
