@@ -874,6 +874,57 @@ async def run_cdp_assertions(
             "Boolean(document.querySelector('#asks-open-list [data-ask-id=\"A1\"]'))"
         )
 
+        # An ask row used to be one <label>, so reaching for an entry reference inside the text
+        # struck the ask instead (entry 2438), and no reference was a link to reach for.
+        ask_row_clicks = await cdp.eval(
+            """(() => {
+              const row = document.querySelector('#asks-open-list [data-ask-id="A1"]');
+              const box = row.querySelector('input[type="checkbox"]');
+              const textSpan = Array.from(row.querySelectorAll('span')).find(
+                (s) => s.textContent.indexOf('Verify drawer') >= 0,
+              );
+              const link = row.querySelector('a[data-seq-link]');
+              const clicked = {
+                hasText: Boolean(textSpan),
+                hasLink: Boolean(link),
+                boxCheckedBefore: box.checked,
+              };
+              if (link) {
+                clicked.href = link.getAttribute('href');
+                clicked.seq = link.dataset.seqLink;
+              }
+              // A label toggles its control synchronously, so this reads the strike or its absence
+              // without racing the `/done` line the old row sent.
+              textSpan.click();
+              clicked.boxCheckedAfterTextClick = box.checked;
+              return clicked;
+            })()"""
+        )
+        assert ask_row_clicks["hasText"] is True, ask_row_clicks
+        assert ask_row_clicks["hasLink"] is True, ask_row_clicks
+        assert ask_row_clicks["href"] == f"#{ask_row_clicks['seq']}", ask_row_clicks
+        assert ask_row_clicks["boxCheckedBefore"] is False, ask_row_clicks
+        assert ask_row_clicks["boxCheckedAfterTextClick"] is False, ask_row_clicks
+        await cdp.eval(
+            """(() => {
+              document.querySelector('#asks-open-list [data-ask-id="A1"] a[data-seq-link]').click();
+              return true;
+            })()"""
+        )
+        await cdp.wait_until(
+            f"window.location.hash === '#{ask_row_clicks['seq']}'",
+            timeout_s=5.0,
+        )
+        await cdp.eval(
+            """(() => {
+              // Put the page back as it was found: a reload with `#8` in the URL jumps to that
+              // entry and would override the reading-position restore checked later in this run.
+              window.history.replaceState(null, '', window.location.pathname + window.location.search);
+              return true;
+            })()"""
+        )
+        print(f"PASS ask row text does not strike, and its entry reference jumps: {ask_row_clicks}")
+
         closed_drawer = await cdp.eval(
             """(() => {
               document.querySelector('[data-sidebar-toggle="asks"]').click();

@@ -159,6 +159,9 @@ import { createTranscriptView } from "./transcript.js";
     isExpanded: () => sidebar.isSectionExpanded("asks"),
     isEnded: () => Boolean(state.status && state.status.state === "ended"),
     sendLine: (line) => composer.sendLine(line),
+    // `renderer` is built below this drawer, so the link pass is read when an ask row renders
+    // rather than captured at construction.
+    renderSeqLinksInDom: (node) => renderer.renderSeqLinksInDom(node),
   });
 
   const rosterPanel = createRosterPanel({
