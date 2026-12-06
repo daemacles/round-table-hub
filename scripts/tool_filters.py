@@ -218,17 +218,40 @@ def build_report(tool: str, output: str, code: int, argv: str = "") -> ToolRepor
     )
 
 
-def _stdout_is_terminal() -> bool:
-    """Whether the shim's stdout is a terminal, so output is not piped away.
+def _stdout_reader() -> str | None:
+    """Who consumes the shim's stdout, so the `piped` tag measures rather than guesses.
+
+    A terminal and a redirect are not pipes; a harness that captures output
+    holds the pipe's read end as an anonymous fd, which is not a filter the
+    seat chose. Only a process holding the read end as *its* stdin - what
+    `cmd | tail` puts there - counts as piping the verdict away.
 
     Returns:
-        True only for an interactive terminal; a raising or missing `isatty`
-        counts as piped, which is the safe reading for friction counting.
+        The consuming process's name when stdout is a pipe whose read end is
+        some process's standard input; `tty` for a terminal; `file` for a
+        redirect; `None` when nothing can be seen, including off Linux.
     """
     try:
-        return sys.stdout.isatty()
-    except (ValueError, AttributeError):
-        return False
+        target = os.readlink("/proc/self/fd/1")
+    except OSError:
+        return None
+    if target.startswith("/dev/"):
+        return "tty"
+    if not target.startswith("pipe:["):
+        return "file"
+    proc = Path("/proc")
+    try:
+        pids = [entry for entry in proc.iterdir() if entry.name.isdigit()]
+    except OSError:
+        return None
+    for entry in pids:
+        try:
+            if os.readlink(entry / "fd" / "0") == target:
+                name = (entry / "comm").read_text(encoding="utf-8").strip()
+                return name or "unknown"
+        except OSError:
+            continue
+    return None
 
 
 def _seen_recently(
@@ -290,6 +313,7 @@ def append_noise_log(
     """
     stamp = now or datetime.now(UTC)
     ts = stamp.strftime("%Y-%m-%dT%H:%M:%SZ")
+    reader = _stdout_reader()
     record = {
         "ts": ts,
         "tool": report.tool,
@@ -302,7 +326,8 @@ def append_noise_log(
         "emitted_bytes": report.emitted_bytes,
         "argv": report.argv,
         "empty": report.raw_lines == 0,
-        "piped": not _stdout_is_terminal(),
+        "stdout_reader": reader,
+        "piped": reader not in (None, "tty", "file"),
         "refused": report.code in (126, 127),
         "retry": _seen_recently(log_path, report, stamp, retry_window_s),
     }

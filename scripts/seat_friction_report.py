@@ -289,10 +289,15 @@ def read_noise_counts(log_path: Path, since: str = "", until: str = "") -> dict:
 
     Returns:
         A dict of `runs` plus per-tag counts (`empty`, `piped`, `retried`,
-        `refused`, `failed`). Unparsable lines and records written before the
-        tags existed count as runs only, so older telemetry cannot fake a tag.
+        `refused`, `failed`) and `piped_by`, a per-reader tally naming which
+        filters the piped runs ran through. Unparsable lines and records
+        written before the tags existed count as runs only, so older
+        telemetry cannot fake a tag.
     """
-    counts = {"runs": 0, "empty": 0, "piped": 0, "retried": 0, "refused": 0, "failed": 0}
+    counts = {
+        "runs": 0, "empty": 0, "piped": 0, "retried": 0, "refused": 0,
+        "failed": 0, "piped_by": {},
+    }
     try:
         lines = log_path.read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -313,12 +318,15 @@ def read_noise_counts(log_path: Path, since: str = "", until: str = "") -> dict:
         counts["runs"] += 1
         for tag, key in (
             ("empty", "empty"),
-            ("piped", "piped"),
             ("retry", "retried"),
             ("refused", "refused"),
         ):
             if record.get(tag):
                 counts[key] += 1
+        if record.get("piped"):
+            counts["piped"] += 1
+            reader = str(record.get("stdout_reader") or "unknown")
+            counts["piped_by"][reader] = counts["piped_by"].get(reader, 0) + 1
         if not record.get("ok", True):
             counts["failed"] += 1
     return counts
@@ -333,6 +341,10 @@ def format_noise(counts: dict, log_path: Path, span: str) -> str:
         f"{key} {counts[key]}"
         for key in ("runs", "empty", "piped", "retried", "refused", "failed")
     )
+    readers = counts.get("piped_by") or {}
+    if readers:
+        seen = ", ".join(f"{name} {n}" for name, n in sorted(readers.items()))
+        body += f"\n  piped by reader: {seen}"
     return head + "\n" + body + "\n"
 
 
