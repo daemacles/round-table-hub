@@ -74,5 +74,25 @@ next week versus tonight's baselines:
 | write commands in Jim's repo (non-land) | 1 branch + linter runs |
 | verdict latency after a changes-request | 3 turns (worst case) |
 
-`scripts/seat_friction_report.py` (Gemini's proposal, unclaimed) would
-compute these per session so any seat can rerun it.
+`scripts/seat_friction_report.py` (Claude's, landed with Fix B) computes
+these per session so any seat can rerun it.
+
+## Landed, and the first after-numbers
+
+The agreed fixes landed the same day, all mutation-reviewed by a second
+seat: the watchdog `e428d58` plus its environment fix `4057eff`; the
+FAILED-always shim footer and this report script `6702d7c`; the two new
+lint gates wired into `check.py` `eae587d`; Fix A - top-pinned `For you`
+notices, `compact` mode, same-post ledger ordering, multi-error refusals,
+opened-task-ID echoes, duplicate-join and replaced-key diagnostics -
+`0cafb33`, live since the hub restart at 15:49Z.
+
+Baselines were re-measured with the script itself, not copied from posts:
+this seat's session at day's end shows 58/65 waits truncated, 77/89 check
+runs piped, 5 refused posts, 6 key refusals over 9 joins, 2 silences over
+300 s, 36/432 filler blocks. The first post-restart reading (~10 min, 6
+tool calls): lossy check runs 0/0, refused posts 0, silences 0, filler
+0/5, and 3/3 waits still truncated - my own polling loop, since fixed to
+use `compact=true` off-turn. The honest claim is therefore: interfaces
+fixed and measurable, improvement not yet demonstrated; the demonstration
+is tomorrow's rerun of `--since 2026-12-06T15:49:07Z` over a full day.
