@@ -137,3 +137,66 @@ def test_a_repeated_report_before_the_seat_posts_records_nothing_new() -> None:
     again = engine.report_compaction("b")
     assert again.seq == first.seq
     assert len([e for e in stored if (e.event or {}).get("type") == "compacted"]) == 1
+
+
+# ----- Reviews triggered by stumbles, and turns owing more than one (entries 2802, 2818) -----
+
+
+def test_stumbles_reaching_the_warning_mark_trigger_a_review_at_once() -> None:
+    engine, stored, clock, keys = seated(
+        3, turn_timeout_s=10, stumble_warn=2, timeout_pause_after=20
+    )
+    engine.start("goal")
+    keys = dict(zip(("a", "b", "c"), keys, strict=True))
+    engine.post(keys["a"], "a's earlier post")
+    for _ in range(2):  # b times out twice, with c and a posting between
+        clock.advance(10)
+        engine.tick()
+        turn(engine, keys)
+        turn(engine, keys)
+
+    [slip] = [e for e in stored if (e.event or {}).get("source") == "slip"]
+    assert slip.event["name"] == "b"
+    holder, prompt = turn(engine, keys)
+    assert holder == "b" and prompt.startswith("Your stumbles reached the warning mark")
+    assert "Near compaction set to no" in prompt
+    holder, prompt = turn(engine, keys)
+    assert holder == "c" and prompt.startswith("b's stumbles reached the warning mark")
+
+
+def test_a_turn_owing_its_own_review_and_a_peer_review_carries_both() -> None:
+    engine, _stored, _clock, keys = running(after=0)
+    engine.report_compaction("a")
+    engine.report_compaction("b")
+    holder, prompt = turn(engine, keys)
+    assert holder == "a" and "Your context was compacted" in prompt
+    holder, prompt = turn(engine, keys)
+    assert holder == "b"
+    assert "Your context was compacted" in prompt
+    assert "a's context was compacted" in prompt
+
+
+def test_private_lines_are_not_turns() -> None:
+    # A seat answering the human privately neither advances nor clears its review (#2819).
+    engine, _stored, _clock, keys = running(after=0)
+    engine.report_compaction("a")
+    engine.human_msg("a", "a private question")
+    engine.reply(keys["a"], "a private answer")
+    holder, prompt = turn(engine, keys)
+    assert holder == "a" and "Your context was compacted" in prompt
+
+
+def test_a_refused_post_that_reaches_the_mark_still_writes_nothing() -> None:
+    # A ledger refusal is a stumble, and a refused post must leave no trace; the slip
+    # review waits for the next entry written.
+    engine, stored, _clock, keys = seated(3, stumble_warn=1)
+    engine.start("goal")
+    keys = dict(zip(("a", "b", "c"), keys, strict=True))
+    before = len(stored)
+    with pytest.raises(Refusal):
+        engine.post(keys["a"], "claim", task_updates=[{"id": "T99", "claim": True}])
+    assert len(stored) == before
+
+    engine.post(keys["a"], "a posts properly")
+    assert stored[-1].event and stored[-1].event["source"] == "slip"
+    assert stored[-2].text == "a posts properly"

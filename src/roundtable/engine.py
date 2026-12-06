@@ -91,6 +91,9 @@ class Seat:
         clean_posts: Posts since the last stumble; `stumble_reset_turns` of them clear
             `stumbles`. A quiet spell does not, because a seat that stopped talking is the
             case the count exists for.
+        slip_review_owed: True from the stumble that reached `stumble_warn` until the hub
+            records the slip review it triggers, which waits for the next entry written so a
+            refused post still writes nothing.
         timed_out: True once the seat has timed out `timeout_pause_after` times in a row
             and is skipped in the rotation until it calls `status_for` again.
         last_seen: When the agent last made a call with its key, in Unix-epoch seconds; `None`
@@ -106,6 +109,7 @@ class Seat:
     timeouts: int = 0
     stumbles: int = 0
     clean_posts: int = 0
+    slip_review_owed: bool = False
     timed_out: bool = False
     last_seen: float | None = None
 
@@ -747,22 +751,49 @@ class Engine:
 
         Returns:
             A self-review prompt when this turn is the seat's own review turn, a peer-review
-            prompt when it is the first turn after another seat's review turn, or empty text.
+            prompt for each seat whose review turn came just before, both when both are owed,
+            or empty text.
         """
         after = self.limits.review_after_turns
-        since = self._compactions.self_review_due(name, after)
-        if since is not None:
-            return messages.self_review(since)
-        peer = self._compactions.peer_review_due(name, after)
-        if peer is not None:
-            return messages.peer_review(*peer)
-        return ""
+        own = self._compactions.self_review_due(name, after)
+        text = messages.self_review(*own) if own is not None else ""
+        for other, since, source in self._compactions.peer_reviews_due(name, after):
+            text += messages.peer_review(other, since, source)
+        return text
 
     def _record_compaction(self, name: str, source: str) -> Entry:
         """Writes the system entry the compaction book reads; see `report_compaction`."""
         return self._system(
             messages.ev_compacted(name, source, self.limits.review_after_turns),
             {"type": compaction_mod.EVENT, "name": name, "source": source},
+        )
+
+    def _record_slip_review(self, seat: Seat) -> None:
+        """Makes a seat whose stumbles reached the warning mark review its recent posts now.
+
+        The review covers the posts the clean-post count would need to clear the stumbles,
+        since the cause lies in posts already made; the seat reviews on its next turn, and
+        the seat after it reviews the same posts (transcript of 2026-12-06, entry 2802).
+
+        Args:
+            seat: The seat whose stumble count just reached `stumble_warn`.
+        """
+        own = [
+            e.seq
+            for e in self._entries
+            if e.speaker == seat.name and e.kind in (Kind.MESSAGE, Kind.PASS) and not e.to
+        ]
+        recent = own[-self.limits.stumble_reset_turns :]
+        review_from = recent[0] - 1 if recent else self._last_seq()
+        self._system(
+            messages.ev_slip_review(seat.name, seat.stumbles, review_from),
+            {
+                "type": compaction_mod.EVENT,
+                "name": seat.name,
+                "source": "slip",
+                "review_from": review_from,
+                "after": 0,
+            },
         )
 
     def _resolve_seat(self, name: str) -> Seat:
@@ -2094,11 +2125,14 @@ class Engine:
                 length mark.
 
         Side effects:
-            Mutates the seat's counters only. Nothing is appended to the transcript: the
-            event that caused the stumble is already recorded there.
+            Mutates the seat's counters. Nothing is appended here: the event that caused the
+            stumble is already recorded, or was refused and must leave no trace. Reaching
+            `stumble_warn` marks the slip review owed, and the next entry written records it.
         """
         seat.stumbles += 1
         seat.clean_posts = 0
+        if seat.stumbles == self.limits.stumble_warn:
+            seat.slip_review_owed = True
 
     def _note_clean_post(self, seat: Seat) -> None:
         """Counts a post toward clearing a seat's stumbles, and clears them at the mark.
@@ -2187,6 +2221,10 @@ class Engine:
         if to is None:
             self._apply(entry)
         self._touch()
+        if to is None:
+            for seat in [s for s in self._seats if s.slip_review_owed]:
+                seat.slip_review_owed = False
+                self._record_slip_review(seat)
         return entry
 
     def _apply(self, entry: Entry) -> None:

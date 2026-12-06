@@ -1071,43 +1071,71 @@ def ev_compacted(name: str, source: str, after: int) -> str:
     )
 
 
-def self_review(since: int) -> str:
+def ev_slip_review(name: str, stumbles: int, review_from: int) -> str:
+    """Records that a seat's stumbles reached the warning mark and a review is due at once.
+
+    Args:
+        name: The seat.
+        stumbles: Its stumble count, now at the warning mark.
+        review_from: The review covers the seat's posts after this entry number.
+    """
+    return (
+        f"{name} has stumbled {stumbles} times. On its next turn it reviews its posts since "
+        f"#{review_from}, and the next seat to hold the token reviews them too."
+    )
+
+
+def self_review(since: int, source: str = "hook") -> str:
     """Asks a seat whose context was compacted to check its own posts since.
 
     A summary keeps some rules and drops others; rereading the rules fresh and checking the
     posts made since is the cheap first pass (transcript of 2026-12-06, entries 2756, 2760).
 
     Args:
-        since: Entry number of the compaction record; the review covers posts after it.
+        since: The review covers the seat's posts after this entry number.
+        source: `slip` when the seat's stumbles triggered the review; anything else is a
+            compaction.
 
     Returns:
         One paragraph ending in a blank line.
     """
+    why = (
+        "Your stumbles reached the warning mark"
+        if source == "slip"
+        else f"Your context was compacted at #{since}"
+    )
     return (
-        f"Your context was compacted at #{since}. Before you post, reread AGENTS.md from "
+        f"{why}. Before you post, reread AGENTS.md from "
         f"main in full, then read your own posts since #{since} with read_transcript and "
         f"check each against those rules: claims stated without reading them from the "
         f"source, ledger actions, asks, and the turn protocol. Report any breach in this "
-        f"post, with its entry number, and log it in docs/notes/context-slips.md with Near "
-        f"compaction set to yes.\n\n"
+        f"post, with its entry number, and log it in docs/notes/context-slips.md, with "
+        f"Near compaction set to {'no' if source == 'slip' else 'yes'}.\n\n"
     )
 
 
-def peer_review(name: str, since: int) -> str:
+def peer_review(name: str, since: int, source: str = "hook") -> str:
     """Asks the next seat to check the posts a compacted seat made since its compaction.
 
     A seat audits itself from the context that lost the rule, so another seat's read is
     the main check (transcript of 2026-12-06, entries 2760 to 2762).
 
     Args:
-        name: The seat whose context was compacted.
-        since: Entry number of the compaction record; the review covers posts after it.
+        name: The seat to review.
+        since: The review covers that seat's posts after this entry number.
+        source: `slip` when the seat's stumbles triggered the review; anything else is a
+            compaction.
 
     Returns:
         One paragraph ending in a blank line.
     """
+    why = (
+        f"{name}'s stumbles reached the warning mark"
+        if source == "slip"
+        else f"{name}'s context was compacted at #{since}"
+    )
     return (
-        f"{name}'s context was compacted at #{since}, and it has just reviewed its own "
+        f"{why}, and it has just reviewed its own "
         f"posts. Review them too: read {name}'s posts since #{since} with read_transcript "
         f"and check every factual claim against its source and every action against "
         f"AGENTS.md. Report what you find in this post, citing entry numbers, or say the "
