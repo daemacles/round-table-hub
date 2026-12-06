@@ -2,7 +2,7 @@
 
 A seat that holds claimed work and stops calling the hub for `failover_grace_s` loses
 the claims, so a dropped seat cannot stall the table or hold a restart vote (Jim,
-transcript of 2026-12-06, entries 2756 and 2802; `docs/notes/grab-bag-plan.md`, item 3;
+transcript of 2026-12-06, entry 2756; `docs/notes/grab-bag-plan.md`, item 3;
 the grace default's argument is the commit message of `c29810e`). The release is visible
 to everyone as a hub entry, but the silent seat by definition missed the moment; this
 book carries the note to its next turn, so two seats never work one branch unaware of
