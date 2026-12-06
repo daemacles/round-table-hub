@@ -1935,18 +1935,24 @@ async def run_cdp_assertions(
                 timeout_s=30.0,
             )
 
-            second_done = await post_as_drawer_seat(
-                "the other one is finished too",
-                task_updates=[{"id": ids[finished_b], "status": "merged"}],
-            )
-            assert "Posted as entry" in second_done, second_done
+            # Close the panel before the merge rather than after it. Both paths that re-fetch
+            # finished tasks are gated on the section being expanded, so a merge that arrives
+            # while the panel is still open is fetched on the spot and the staleness check
+            # below passes for the wrong reason: that is how this scenario failed once in two
+            # runs on `main` at `118ee61` (transcript entry 2284).
             await cdp.eval("document.getElementById('toggle-settings-btn').click()")
             assert await cdp.eval(
                 "document.getElementById('settings-panel')?.classList.contains('hidden')"
             ) is True, "the sidebar did not close, so the scenario proves nothing"
 
-            # The follow loop must have consumed that merge while the panel was shut, or it
-            # would fetch on the batch after the panel is open again and hide the bug.
+            second_done = await post_as_drawer_seat(
+                "the other one is finished too",
+                task_updates=[{"id": ids[finished_b], "status": "merged"}],
+            )
+            assert "Posted as entry" in second_done, second_done
+
+            # The wait is still needed: without it the check would pass merely because no
+            # batch has been processed since the merge.
             await asyncio.sleep(2.0)
             stale = await cdp.eval(
                 "document.getElementById('tasks-finished-list')?.textContent || ''"
