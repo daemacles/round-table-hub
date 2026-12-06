@@ -29,6 +29,9 @@ import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from hub_child import start_hub, stop_hub
+
 VENDOR_ASSETS = (
     "/ui/static/vendor/marked.min.js",
     "/ui/static/vendor/purify.min.js",
@@ -2542,19 +2545,12 @@ def run_checks(screenshot_path: Path | None) -> None:
     hub_port = free_port()
     cdp_port = free_port()
     with tempfile.TemporaryDirectory() as td, tempfile.TemporaryDirectory() as cdir:
-        hub = subprocess.Popen(
-            [
-                "uv",
-                "run",
-                "roundtable-hub",
-                "--port",
-                str(hub_port),
-                "--transcript-dir",
-                td,
-            ],
+        # A hard kill of this script skips the `finally` below; `start_hub` makes the hub die
+        # with it anyway (transcript entry 3288).
+        hub = start_hub(
+            ["--port", str(hub_port), "--transcript-dir", td],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
         )
         chrome: subprocess.Popen[bytes] | None = None
         try:
@@ -2609,8 +2605,7 @@ def run_checks(screenshot_path: Path | None) -> None:
             if chrome is not None:
                 chrome.terminate()
                 chrome.wait(timeout=5)
-            hub.terminate()
-            hub.wait(timeout=5)
+            stop_hub(hub, wait_s=5)
 
 
 def main() -> int:

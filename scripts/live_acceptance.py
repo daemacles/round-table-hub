@@ -29,6 +29,9 @@ import anyio
 import httpx
 from mcp import Client
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from hub_child import start_hub, stop_hub
+
 ROOT = Path(__file__).resolve().parent.parent
 
 # Seconds the placeholder's turn lasts in the wait test; over ten minutes, per acceptance 9.
@@ -175,11 +178,10 @@ def main() -> int:
     # only enough time for real turns.
     turn = WAIT_TURN_S if args.test == "wait" else 600
     rounds = 1 if args.test == "wait" else 3
-    hub = subprocess.Popen(
+    # A hard kill of this script skips the `finally` below; `start_hub` makes the hub die
+    # with it anyway (transcript entry 3288).
+    hub = start_hub(
         [
-            sys.executable,
-            "-m",
-            "roundtable.cli",
             "--port",
             str(args.port),
             "--transcript-dir",
@@ -243,8 +245,7 @@ def main() -> int:
         for proc in procs:
             if proc.poll() is None:
                 proc.kill()
-        hub.send_signal(2)
-        hub.wait(timeout=20)
+        stop_hub(hub)
 
     (transcript,) = (out / "transcripts").glob("*.jsonl")
     lines = [json.loads(line) for line in transcript.read_text().splitlines()]
