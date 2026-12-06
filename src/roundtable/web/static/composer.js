@@ -63,7 +63,38 @@ export function buildMentionCandidates(roster, human, replaceStart, replaceEnd, 
 }
 
 /**
- * Resolves slash-command or mention completion candidates for the current cursor state.
+ * Builds recipient completion items for the seat named after `/msg`, without `@`.
+ *
+ * `/msg` takes a bare seat name, so these items insert the name alone; the human
+ * moderator is not offered because a private line goes to a seat, not to the table.
+ *
+ * @param {Array<object> | null | undefined} roster Active seat descriptors from `/status`.
+ * @param {number} replaceStart Inclusive character index where the recipient token begins.
+ * @param {number} replaceEnd Exclusive character index in the input at the cursor.
+ * @param {string} query Text typed after `/msg `, or empty string for all candidates.
+ * @returns {Array<{ kind: string, label: string, detail: string, insert: string, search: string, replaceStart: number, replaceEnd: number }>}
+ *     Filtered recipient items ordered by seat position.
+ */
+export function buildMsgRecipientCandidates(roster, replaceStart, replaceEnd, query) {
+  const items = (roster || []).map((seat, idx) => ({
+    kind: "mention",
+    label: seat.name,
+    detail: `seat ${idx + 1}${seat.description ? ` — ${seat.description}` : ""}`,
+    insert: seat.name,
+    search: `${seat.name} ${idx + 1}`.toLowerCase(),
+    replaceStart,
+    replaceEnd,
+  }));
+  const q = (query || "").toLowerCase();
+  if (!q) return items;
+  return items.filter(
+    (item) => item.label.toLowerCase().startsWith(q) || item.search.includes(q)
+  );
+}
+
+/**
+ * Resolves slash-command, `/msg` recipient, or mention completion candidates for the
+ * current cursor state.
  *
  * @param {string} val Full text currently inside the composer textarea.
  * @param {number | null | undefined} cursor Caret offset within the textarea, or null for end.
@@ -79,7 +110,11 @@ export function findCompletionCandidates(val, cursor, commands, roster, human) {
   let matches = [];
   let typedToken = "";
 
-  if (val.startsWith("/") && !val.includes(" ") && !val.includes("\n")) {
+  const msgMatch = /^\/msg\s+(\S*)$/.exec(beforeCursor);
+  if (msgMatch) {
+    typedToken = msgMatch[1];
+    matches = buildMsgRecipientCandidates(roster, pos - msgMatch[1].length, pos, msgMatch[1]);
+  } else if (val.startsWith("/") && !val.includes(" ") && !val.includes("\n")) {
     typedToken = val;
     const commandList = commands || [];
     const prefix = val.toLowerCase();
