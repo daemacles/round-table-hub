@@ -55,6 +55,8 @@ class Entry:
             with `/msg`, or the human a seat answered with `reply`. Only that participant
             and the speaker are sent it, and it takes no part in turns, votes or the
             ledger. `None` for every entry the whole table sees.
+        catchup: True for a pass that carries the catch-up a seat wrote for the human at
+            the pause it brings on; false otherwise.
     """
 
     seq: int
@@ -71,6 +73,7 @@ class Entry:
     tasks: tuple[dict[str, Any], ...] = ()
     task_updates: tuple[dict[str, Any], ...] = ()
     to: str | None = None
+    catchup: bool = False
 
     def visible_to(self, name: str) -> bool:
         """Says whether a participant is sent this entry.
@@ -105,6 +108,8 @@ class Entry:
             out["task_updates"] = list(self.task_updates)
         if self.to is not None:
             out["to"] = self.to
+        if self.catchup:
+            out["catchup"] = True
         return out
 
     @classmethod
@@ -133,6 +138,7 @@ class Entry:
             tasks=tuple(data.get("tasks", ())),
             task_updates=tuple(data.get("task_updates", ())),
             to=data.get("to"),
+            catchup=bool(data.get("catchup", False)),
         )
 
 

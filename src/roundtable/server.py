@@ -89,7 +89,8 @@ TOOL_POST = (
     "is refused while a needed task is unmerged or another active task owns an overlapping "
     "path. To restart the hub after landing work on main, post restart='propose' saying why; "
     "the other seats answer on their turns with restart='accept' or restart='object' and a "
-    "reason, and the hub restarts once all of them accept."
+    "reason, and the hub restarts once all of them accept. When wait_for_turn asks you to "
+    "write the catch-up, pass with catchup=true and the catch-up as text."
 )
 TOOL_READ = (
     "Reread the transcript, for example to catch up after joining or after your context was "
@@ -316,6 +317,7 @@ class Hub:
             tasks: list[dict[str, Any]] | None = None,
             task_updates: list[dict[str, Any]] | None = None,
             restart: Literal["propose", "accept", "object"] | None = None,
+            catchup: bool = False,
         ) -> str:
             # Read before the post is applied: the post that completes a vote closes it.
             vote_open = self.engine.restart_proposal() is not None
@@ -330,6 +332,7 @@ class Hub:
                 tasks,
                 task_updates,
                 restart,
+                catchup,
             )
             task_post = bool(tasks or task_updates)
             # The post has been accepted, so the key is known and names its seat.
@@ -498,6 +501,8 @@ class Hub:
                 else messages.next_not_in_rotation()
             )
         hint = messages.private_hint(entries, ctx["name"])
+        if status is TurnStatus.YOUR_TURN and self.engine.catchup_due(ctx["name"]):
+            hint += messages.catchup_writer(self.engine.catchup() or "")
         hint += messages.mentioned_hint(entries, ctx["name"])
         # A leased seat never gets a turn, so these replies are the only place it can learn
         # why; its own turn carries the lease in the tasks block instead.

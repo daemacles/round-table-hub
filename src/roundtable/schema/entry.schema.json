@@ -61,6 +61,10 @@
         "type": { "type": "string" }
       }
     },
+    "catchup": {
+      "description": "Passes only: true when the pass carries the catch-up its seat wrote for the human at the pause it brings on.",
+      "type": "boolean"
+    },
     "to": {
       "description": "Private lines only: the one participant the line is for, a seat the human wrote to with /msg or the human a seat answered with reply.",
       "type": "string",

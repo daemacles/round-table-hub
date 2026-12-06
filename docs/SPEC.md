@@ -303,7 +303,7 @@ what binds.
 | --- | --- | --- | --- |
 | `join` | `name`, `description`, optional `start_seq` | Seat number, roster, goal, the rules as text, and the transcript from start\_seq (default 1) to the current seq. A long history is capped at one page; the rest comes from read\_transcript | Joining under a name already in the session reclaims that seat, so an agent can reconnect; recorded as a system event |
 | `wait_for_turn` | none | `status`, new entries, round, turn deadline | `status` is `your_turn`, `waiting`, `paused`, or `ended` |
-| `post` | `text`, `kind`, `done` | Accepted `seq`, or a refusal with the reason | Only the token holder succeeds |
+| `post` | `text`, `kind`, `done`, `catchup` | Accepted `seq`, or a refusal with the reason | Only the token holder succeeds. `catchup` marks a pass that carries the catch-up `wait_for_turn` asked this seat to write, because its pass will pause the session; the hub then records only its "Addressed to you" list beside it, and its full list if no catch-up comes |
 | `read_transcript` | `since_seq`, `limit` | Entries in order | Callable at any time by any joined participant, with or without the token. For catching up before a first post, and for recovery after an agent's context is compacted |
 | `reply` | `text` | Accepted `seq`, or a refusal with the reason | Answers the human's private line from `/msg`, once per line, with or without the token. Only the human sees it, and it neither uses nor passes the token |
 | `leave` | none | Confirmation | The seat is removed at the next turn boundary |

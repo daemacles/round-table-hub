@@ -498,6 +498,7 @@ class Engine:
         tasks: list[dict[str, Any]] | None = None,
         task_updates: list[dict[str, Any]] | None = None,
         restart: str | None = None,
+        catchup: bool = False,
     ) -> int:
         """Records the token holder's one contribution for this turn and passes the token on.
 
@@ -519,6 +520,9 @@ class Engine:
             restart: `propose` to propose restarting the hub, with the text saying why;
                 `accept` or `object` to answer the open proposal, an objection with the text
                 saying why. See `restart_vote`. `None` or empty votes on nothing.
+            catchup: True when this pass carries the catch-up the seat was asked to write,
+                because the pass will pause the session; see `catchup_due`. The engine then
+                records no catch-up of its own at that pause.
 
         Returns:
             The sequence number the post was stored under.
@@ -533,8 +537,8 @@ class Engine:
             Refusal: The key is unknown, the caller does not hold the token, the kind is
                 unknown, the text is empty for a message, the text exceeds the size limit,
                 an ask is empty, too long or one too many, a name to strike is unknown, a
-                task change breaks a ledger rule, or a restart vote breaks a rule in
-                `_check_restart`.
+                task change breaks a ledger rule, a restart vote breaks a rule in
+                `_check_restart`, or a catch-up is not a pass with text or is not due.
                 A second post in one turn is refused as not holding the token, because the
                 first post already passed it on. Nothing is recorded.
         """
@@ -553,6 +557,10 @@ class Engine:
             raise Refusal(
                 messages.refuse_too_long(len(text), self.limits.max_message_chars)
             )
+        if catchup and (kind != Kind.PASS or not text.strip()):
+            raise Refusal(messages.refuse_catchup_shape())
+        if catchup and not self.catchup_due(seat.name):
+            raise Refusal(messages.refuse_catchup_not_due())
         new_asks, to_close = self._check_ask_changes(asks or [], closes or [])
         try:
             new_tasks, updates = self._tasks.check(
@@ -578,6 +586,7 @@ class Engine:
             closes=to_close,
             tasks=new_tasks,
             task_updates=updates,
+            catchup=catchup,
         )
         # Speaking ends any heads-down spell, which the book did when the post was applied;
         # one requested in this post starts afresh.
@@ -1616,17 +1625,45 @@ class Engine:
                     name, leases_mod.Lease(lease["task"], lease["started"], lease["until"])
                 )
 
+    def catchup_due(self, name: str) -> bool:
+        """Says whether a seat's pass now would pause the session over a stretch worth a catch-up.
+
+        That seat is the one asked to write the catch-up: every other seat taking turns has
+        passed this round, it is the last of them in the round, and the stretch since the
+        last pause holds speech or a ledger change (transcript of 2026-12-06, entries 2550
+        and 2554).
+
+        Args:
+            name: The seat to ask about; only the token holder can be due.
+        """
+        if self._state is not State.RUNNING or self._holder != name:
+            return False
+        rotation = self._rotation()
+        leaving = {s.name for s in self._seats if s.leaving}
+        away = leaving | set(self._leases) | self._absent() | self._timed_out()
+        if next_seat(rotation, name, skip=away) is not None:
+            return False
+        others = set(rotation) - away - {name}
+        return others <= self._tally.passed and self.catchup() is not None
+
     def catchup(self) -> str | None:
-        """Summarises the transcript since the session last paused, from the record alone.
+        """Lists what the transcript holds since the session last paused, from the record alone.
 
         Returns:
-            The summary text, or `None` when nobody posted a message in that stretch.
+            The list as text, or `None` when that stretch holds no speech and no ledger or
+            ask change.
         """
-        # Private lines are for one reader; the catch-up is posted to the whole table.
-        span = catchup_mod.span([e for e in self._entries if e.to is None])
         return catchup_mod.render(
-            span, self.tasks(include_finished=True), self.asks(include_closed=True), HUMAN
+            self._public_span(),
+            self.tasks(include_finished=True),
+            self.asks(include_closed=True),
+            HUMAN,
         )
+
+    def _public_span(self) -> list[Entry]:
+        """Returns the entries since the last pause that the whole table can see."""
+        # Private lines are for one reader; the catch-up is posted to the whole table.
+        return list(catchup_mod.span([e for e in self._entries if e.to is None]))
 
     def asks(self, include_closed: bool = False) -> list[asks_mod.Ask]:
         """Returns the requests agents have made of the human, in the order they were opened.
@@ -1800,14 +1837,30 @@ class Engine:
             self._enter_pause(pause_reason)
             self._idle_pause = idle
             # A pause because every seat passed is where the human catches up (transcript of
-            # 2026-12-06, entry 2438), so the hub records what the stretch held.
+            # 2026-12-06, entry 2438). The last pass carries a seat's catch-up when it wrote
+            # one; otherwise the hub records the list, so silence always means nothing
+            # happened, never that the writer vanished (entry 2554).
             if pause_reason == messages.reason_all_passed():
-                summary = self.catchup()
+                # Under a seat's catch-up the hub still lists the posts that called on the
+                # human, so a request made in prose cannot be left out (entry 2657).
+                summary = (
+                    catchup_mod.addressed(self._public_span(), HUMAN)
+                    if self._wrote_catchup()
+                    else self.catchup()
+                )
                 if summary is not None:
                     self._system(summary, {"type": "catchup"})
             return
         assert nxt is not None
         self._grant(nxt)
+
+    def _wrote_catchup(self) -> bool:
+        """Says whether the last seat entry is a pass carrying a catch-up."""
+        last = next(
+            (e for e in reversed(self._entries) if e.kind is not Kind.SYSTEM and e.to is None),
+            None,
+        )
+        return last is not None and last.catchup
 
     def _grant(self, name: str) -> None:
         """Gives the token to a seat and starts its turn clock."""
@@ -2004,6 +2057,7 @@ class Engine:
         tasks: tuple[dict[str, Any], ...] = (),
         task_updates: tuple[dict[str, Any], ...] = (),
         to: str | None = None,
+        catchup: bool = False,
     ) -> Entry:
         """Creates the next entry, hands it to the sink, then adds it to memory.
 
@@ -2033,6 +2087,7 @@ class Engine:
             tasks=tasks,
             task_updates=task_updates,
             to=to,
+            catchup=catchup,
         )
         self._sink(entry)
         self._entries.append(entry)

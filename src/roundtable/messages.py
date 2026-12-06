@@ -1034,6 +1034,45 @@ def replied(seq: int) -> str:
     )
 
 
+def catchup_writer(record: str) -> str:
+    """Asks the seat whose pass would pause the session to write the human's catch-up.
+
+    The human reads content, not ticket lifetimes, and gave the line format (transcript of
+    2026-12-06, entry 2549).
+
+    Args:
+        record: The hub's list of what the stretch held, from `Engine.catchup`.
+
+    Returns:
+        One paragraph and the record, ending in a blank line.
+    """
+    return (
+        "Every other seat has passed, so your pass pauses the session and the human reads "
+        "a catch-up. Write it: pass with catchup=true, the text one line per thread of work "
+        "in this form:\n"
+        "* <what changed or was decided, in one sentence> [T12, T13] [#2540, #2551]\n"
+        "Say what happened, not each ticket's lifetime, and leave out threads that were only "
+        "bookkeeping. Anything the human must do belongs in asks, not here. If you pass "
+        "without it, the hub posts its own list; if you post a message, no pause comes yet. "
+        "The record of the stretch, to work from:\n"
+        f"{record}\n\n"
+    )
+
+
+def refuse_catchup_shape() -> str:
+    """Returns the refusal for a catch-up that is not a pass with text."""
+    return "A catch-up is a pass with text: kind='pass', catchup=true, and the summary."
+
+
+def refuse_catchup_not_due() -> str:
+    """Returns the refusal for a catch-up when this pass would not pause the session."""
+    return (
+        "No catch-up is due: it is written only when your pass would pause the session over "
+        "a stretch with something in it, and wait_for_turn says so when it is. Post without "
+        "catchup."
+    )
+
+
 def refuse_msg_no_seat(name: str) -> str:
     """Returns the refusal for a private line to a name that has no seat."""
     return f"No seat is named {name!r}. Use the name the seat joined with."

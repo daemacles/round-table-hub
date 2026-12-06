@@ -1,10 +1,12 @@
-"""The catch-up: a fixed summary of what happened since the session last paused.
+"""The record of what happened since the session last paused, behind the human's catch-up.
 
 The human skims the transcript to keep up with several seats and asked for a summary at each
-pause (transcript of 2026-12-06, entry 2438). The seats agreed it should be built from the
-record, not written by a seat, so it costs no seat any context and cannot misreport (entries
-2441 to 2444). The engine records one when every seat has passed, and the human can ask for
-one at any time with `/catchup`.
+pause (transcript of 2026-12-06, entry 2438). The first one was built from the record alone
+(entries 2441 to 2444), but a list of ticket lifetimes is bookkeeping, and the human asked
+for content (entry 2549). So the seat whose pass would bring on the pause now writes the
+catch-up, given this record to work from; the engine posts the record itself only when that
+seat passes without writing one. The human can ask for the record at any time with
+`/catchup`.
 
 Everything here is a pure function of the transcript, the task ledger and the asks list.
 """
@@ -72,10 +74,12 @@ def render(
         human: The human's speaker name, whose lines are quoted.
 
     Returns:
-        The summary text, or `None` when nobody posted a message in the span: a stretch of
-        passes alone has nothing to report, and an empty summary teaches readers to skip it.
+        The summary text, or `None` when the span holds no message and no ledger or ask
+        change: a stretch of bare passes has nothing to report, and an empty summary teaches
+        readers to skip it. A pass can carry a merge mark, so ledger changes count
+        (transcript of 2026-12-06, entry 2554).
     """
-    if not any(e.kind is Kind.MESSAGE for e in entries):
+    if not any(_eventful(e) for e in entries):
         return None
     first, last = entries[0].seq, entries[-1].seq
 
@@ -117,7 +121,46 @@ def render(
     said = [e for e in entries if e.speaker == human and e.kind is Kind.MESSAGE]
     for e in said:
         lines.append(f"- You at #{e.seq}: {_quote(e.text)}")
+    section = addressed(entries, human)
+    if section is not None:
+        lines.append(section)
     return "\n".join(lines)
+
+
+def addressed(entries: Sequence[Entry], human: str) -> str | None:
+    """Lists the posts in a span that call on the human by name.
+
+    The human missed a request made in prose because nothing surfaced it (transcript of
+    2026-12-06, entries 2622 and 2630). This list is built from the mentions the hub records,
+    so no seat has to remember to file an ask for it to be seen.
+
+    Args:
+        entries: The span, as `span` returns it.
+        human: The human's speaker name.
+
+    Returns:
+        A heading line and one line per post, or `None` when no post in the span mentions
+        the human.
+    """
+    calls = [
+        e
+        for e in entries
+        if e.kind is not Kind.SYSTEM
+        and e.speaker != human
+        and any(m.get("name") == human for m in e.mentions)
+    ]
+    if not calls:
+        return None
+    return "Addressed to you:\n" + "\n".join(
+        f"- #{e.seq} {e.speaker}: {_quote(e.text)}" for e in calls
+    )
+
+
+def _eventful(entry: Entry) -> bool:
+    """Says whether an entry is worth a catch-up: speech, or a ledger or ask change."""
+    if entry.kind is Kind.MESSAGE:
+        return True
+    return bool(entry.asks or entry.closes or entry.tasks or entry.task_updates)
 
 
 def _task(task: Task) -> str:

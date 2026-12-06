@@ -6,10 +6,15 @@ the seats agreed it must come from the record and say nothing when nothing was s
 as an ordinary entry.
 """
 
+from pathlib import Path
+
+import anyio
+import pytest
+from conftest import Agent, start_hub, stop_hub
 from test_engine import seated
 
 from roundtable import catchup
-from roundtable.engine import HUMAN, Engine
+from roundtable.engine import HUMAN, Engine, Refusal
 from roundtable.entry import Entry, Kind
 from roundtable.human_commands import handle_line
 from roundtable.limits import Limits
@@ -147,3 +152,149 @@ def test_a_task_opened_and_merged_in_one_stretch_is_listed_once() -> None:
     [entry] = catchups(stored)
     assert "Merged: T1 quick" in entry.text
     assert "Opened:" not in entry.text
+
+
+# ----- The seat-written catch-up (transcript of 2026-12-06, entries 2549, 2550, 2554) -------
+
+
+def to_writer(engine: Engine, keys: dict[str, str]) -> str:
+    """Has seats pass until the token reaches the last seat with all others passed."""
+    for _ in range(8):
+        holder = engine.status().holder or ""
+        if engine.catchup_due(holder):
+            return holder
+        say(engine, keys)
+    raise AssertionError("no seat became due to write the catch-up")
+
+
+def test_only_the_last_seat_after_every_other_passed_is_due() -> None:
+    engine, _stored, _clock, keys = started()
+    say(engine, keys, "some work")
+    assert not engine.catchup_due(engine.status().holder or "")
+    say(engine, keys)
+    say(engine, keys)
+    say(engine, keys)  # a passes in the new round
+    say(engine, keys)  # b passes
+    assert engine.status().holder == "c"
+    assert engine.catchup_due("c")
+    assert not engine.catchup_due("a")
+
+
+def test_nothing_to_report_means_no_writer_is_due() -> None:
+    engine, _stored, _clock, keys = started()
+    say(engine, keys)
+    say(engine, keys)
+    assert engine.status().holder == "c"
+    assert not engine.catchup_due("c")
+
+
+def test_a_written_catch_up_replaces_the_hub_list() -> None:
+    engine, stored, _clock, keys = started()
+    say(engine, keys, "built the thing")
+    writer = to_writer(engine, keys)
+    engine.post(
+        keys[writer], "* the thing was built [] [#3]", kind="pass", catchup=True
+    )
+
+    assert engine.status().state == "paused"
+    [written] = [e for e in stored if e.catchup]
+    assert written.speaker == writer
+    assert written.kind is Kind.PASS
+    assert catchups(stored) == []
+
+
+def test_a_writer_that_passes_plainly_gets_the_hub_list() -> None:
+    # Silence must mean nothing happened, never that the writer vanished (#2554).
+    engine, stored, _clock, keys = started()
+    say(engine, keys, "built the thing")
+    writer = to_writer(engine, keys)
+    engine.post(keys[writer], "", kind="pass")
+    [entry] = catchups(stored)
+    assert entry.text.startswith("Since the last pause")
+
+
+def test_a_catch_up_out_of_place_is_refused() -> None:
+    engine, _stored, _clock, keys = started()
+    say(engine, keys, "built the thing")
+    holder = engine.status().holder or ""
+    with pytest.raises(Refusal, match="No catch-up is due"):
+        engine.post(keys[holder], "* early", kind="pass", catchup=True)
+    writer = to_writer(engine, keys)
+    with pytest.raises(Refusal, match="a pass with text"):
+        engine.post(keys[writer], "* as a message", catchup=True)
+    with pytest.raises(Refusal, match="a pass with text"):
+        engine.post(keys[writer], "", kind="pass", catchup=True)
+
+
+def test_a_stretch_of_passes_carrying_a_merge_still_gets_a_catch_up() -> None:
+    # #2526 was a pass carrying a merge mark; a stretch of only such passes is not empty.
+    engine, stored, _clock, keys = started()
+    engine.branch_check = lambda _name: None
+    engine.scope_check = lambda _name, _owns: []
+    say(
+        engine,
+        keys,
+        "open",
+        tasks=[{"title": "q", "owns": ["q/"], "claim": True, "branch": "agents/q"}],
+    )
+    all_pass(engine, keys)
+    all_pass(engine, keys)
+    engine.resume()
+    holder = engine.status().holder or ""
+    engine.post(
+        keys[holder], "", kind="pass", task_updates=[{"id": "T1", "status": "merged"}]
+    )
+    all_pass(engine, keys)
+    assert "Merged: T1 q" in catchups(stored)[-1].text
+
+
+def test_posts_addressed_to_the_human_are_listed_under_a_written_catch_up() -> None:
+    engine, stored, _clock, keys = started()
+    say(engine, keys, f"@{HUMAN}, send the line when you are ready")
+    say(engine, keys, "unrelated work")
+    writer = to_writer(engine, keys)
+    engine.post(keys[writer], "* work happened [] [#3]", kind="pass", catchup=True)
+
+    [listed] = catchups(stored)
+    assert listed.text.startswith("Addressed to you:")
+    assert "send the line when you are ready" in listed.text
+    assert "unrelated work" not in listed.text
+
+
+def test_the_writer_is_told_on_its_turn(tmp_path: Path) -> None:
+    """The prompt reaches the seat through the real hub, not a hand-built one (T130, T132)."""
+    anyio.run(_writer_is_told, tmp_path)
+
+
+async def _writer_is_told(tmp_path: Path) -> None:
+    hub = start_hub(tmp_path, "--wait-hold-s", "2")
+    try:
+        async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
+            await a.join()
+            await b.join()
+            assert hub.human("/start catch-up")["ok"]
+            await a.wait_until("your_turn")
+            ok, _ = await a.call("post", key=a.key, text="did some work")
+            assert ok
+            await b.wait_until("your_turn")
+            assert (await b.call("post", key=b.key, text="", kind="pass"))[0]
+            await a.wait_until("your_turn")
+            assert (await a.call("post", key=a.key, text="", kind="pass"))[0]
+            reply = await b.wait_until("your_turn")
+            assert "pass with catchup=true" in reply
+            assert "Since the last pause" in reply
+            ok, out = await b.call(
+                "post",
+                key=b.key,
+                text="* a did some work [] [#5]",
+                kind="pass",
+                catchup=True,
+            )
+            assert ok, out
+        lines = hub.lines()
+        assert any(line.get("catchup") for line in lines)
+        assert not any(
+            (line.get("event") or {}).get("type") == "catchup" for line in lines
+        )
+    finally:
+        stop_hub(hub)

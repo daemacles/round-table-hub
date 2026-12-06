@@ -443,10 +443,29 @@ export function createTranscriptView({
       entry.kind !== "system" && entry.kind !== "pass" && entry.speaker === human;
     let entryNode = null;
 
-    if (entry.kind === "system") {
+    // The catch-up, whether a seat wrote it or the hub listed the record, is where the human
+    // rejoins after a pause, so it stands apart from other entries: the hub entries' dim
+    // value with a warm hue against their cool one (Jim, transcript entry 2549).
+    const CATCHUP_BOX = "bg-amber-950/40 border border-amber-800/60";
+    if (entry.kind === "pass" && entry.catchup) {
+      const card = el("article", `rounded-lg ${CATCHUP_BOX} px-3.5 py-2.5`);
+      const head = el("div", "flex flex-wrap items-center gap-2 mb-1.5 text-xs");
+      head.appendChild(makeSeqMetaSpan(entry.seq, entry.round, "font-mono text-slate-500"));
+      head.appendChild(
+        el("span", `px-2 py-0.5 rounded border font-semibold ${getSpeakerStyle(entry.speaker).badge}`, entry.speaker)
+      );
+      head.appendChild(el("span", "font-medium text-amber-300", "catch-up"));
+      if (timeText) head.appendChild(makeTimeSpan("ml-auto font-mono text-[11px] text-slate-500"));
+      card.appendChild(head);
+      card.appendChild(renderMessageBody(entry.text, false, shouldScroll, entry.mentions));
+      entryNode = card;
+    } else if (entry.kind === "system") {
+      const isCatchup = (entry.event || {}).type === "catchup";
       const row = el(
         "div",
-        "flex items-baseline gap-2 px-2.5 py-1 rounded text-xs text-slate-400 bg-slate-900/50 border border-slate-800/70"
+        `flex items-baseline gap-2 px-2.5 py-1 rounded text-xs text-slate-400 ${
+          isCatchup ? CATCHUP_BOX : "bg-slate-900/50 border border-slate-800/70"
+        }`
       );
       row.appendChild(makeSeqMetaSpan(entry.seq, entry.round, "font-mono text-slate-500 shrink-0"));
       // A hub entry can run to several lines, such as the catch-up recorded at a pause, so its
