@@ -42,6 +42,8 @@ from roundtable.policy import next_seat
 
 # The human's fixed participant name (docs/SPEC.md, Participants and identity).
 HUMAN = "jim"
+# Window after a seat's last authenticated call within which another join warns of two clients.
+RECENT_KEY_WARN_S = 120
 
 
 class State(StrEnum):
@@ -136,6 +138,7 @@ class JoinResult:
         rejoined: True when this join reclaimed an existing seat.
         skipped: First and last sequence numbers of unread entries left out before the page,
             or `None` when nothing unread was left out.
+        rejoin_warning: Warning shown when the previous key was used recently, or empty text.
     """
 
     key: str
@@ -146,6 +149,7 @@ class JoinResult:
     more_from: int | None
     rejoined: bool
     skipped: tuple[int, int] | None = None
+    rejoin_warning: str = ""
 
 
 @dataclass(frozen=True)
@@ -325,6 +329,8 @@ class Engine:
         # resumes it, and seats not yet rejoined are skipped until they do (transcript of
         # 2026-12-03, entry 374).
         self._resume_on_rejoin = False
+        # Previous keys replaced by a subsequent join in this process: key -> (seat name, ts).
+        self._replaced_keys: dict[str, tuple[str, float]] = {}
         # Incremented on every change, so the server can tell waiters something happened.
         self.version = 0
         if not _restoring:
@@ -382,9 +388,17 @@ class Engine:
         # the connection on its own side; the hub treats that as a context compaction when
         # no harness hook reported one (docs/notes/grab-bag-plan.md, item 6).
         lost_context = seat is not None and bool(seat.key)
+        rejoin_warning = ""
+        now = self._clock()
         if seat is not None:
+            if seat.key:
+                self._replaced_keys[seat.key] = (seat.name, now)
+                if seat.last_seen is not None:
+                    age_s = max(0, int(now - seat.last_seen))
+                    if age_s <= RECENT_KEY_WARN_S:
+                        rejoin_warning = messages.rejoin_recent_warning(seat.name, age_s)
             seat.key = key
-            seat.last_seen = self._clock()
+            seat.last_seen = now
             seat.description = description or seat.description
             seat.leaving = False
             seat.timed_out = False
@@ -448,6 +462,7 @@ class Engine:
             more_from=more_from,
             rejoined=rejoined,
             skipped=skipped,
+            rejoin_warning=rejoin_warning,
         )
 
     def status_for(self, key: str) -> TurnStatus:
@@ -2447,6 +2462,12 @@ class Engine:
         """Returns the sequence number of the newest entry, or zero when there is none."""
         return len(self._entries)
 
+    def opened_tasks(self, seq: int) -> tuple[str, ...]:
+        """Returns the task IDs opened in entry `seq`, in order, or empty when none."""
+        if 1 <= seq <= len(self._entries):
+            return tuple(t["id"] for t in self._entries[seq - 1].tasks if "id" in t)
+        return ()
+
     def _seat_by_name(self, name: str | None) -> Seat | None:
         """Finds a seat by participant name."""
         return next((s for s in self._seats if s.name == name), None)
@@ -2458,10 +2479,15 @@ class Engine:
             Records the time as the seat's `last_seen`, since every agent call passes here.
 
         Raises:
-            Refusal: No seat has this key.
+            Refusal: No seat has this key; if a newer join replaced it in this process,
+                names that join timestamp.
         """
         for seat in self._seats:
             if seat.key and secrets.compare_digest(seat.key, key):
                 seat.last_seen = self._clock()
                 return seat
+        replaced = self._replaced_keys.get(key)
+        if replaced is not None:
+            name, ts = replaced
+            raise Refusal(messages.refuse_replaced_key(name, format_ts(ts)))
         raise Refusal(messages.refuse_bad_key())

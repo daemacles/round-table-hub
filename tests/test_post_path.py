@@ -14,6 +14,7 @@ rather than pass a test that only looks for a substring.
 """
 
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -87,7 +88,12 @@ def scratch_repo(root: Path) -> None:
         subprocess.run(["git", "-C", str(repo), *args], check=True)
 
 
-def expected_reply(seq: int, with_length: bool, with_hash: bool = True) -> str:
+def expected_reply(
+    seq: int,
+    with_length: bool,
+    with_hash: bool = True,
+    opened: Sequence[str] = (),
+) -> str:
     """The whole reply for `BODY`, written out as the contract rather than as substrings.
 
     Args:
@@ -96,9 +102,14 @@ def expected_reply(seq: int, with_length: bool, with_hash: bool = True) -> str:
             ledger work gets.
         with_hash: Whether it carries the unresolved-hash warning, which a hub outside a
             git repository has no way to form.
+        opened: Task identifiers opened by this post, in ledger order.
     """
     chars = len(BODY)
-    reply = f"Posted as entry {seq} ({chars:,} characters). Your turn is over. Call wait_for_turn now."
+    opened_note = f" Opened: {', '.join(opened)}." if opened else ""
+    reply = (
+        f"Posted as entry {seq} ({chars:,} characters).{opened_note} "
+        "Your turn is over. Call wait_for_turn now."
+    )
     if with_hash:
         reply += (
             "\nWarning: `badc0de` names no commit in the hub's repository. If you meant a "
@@ -146,7 +157,9 @@ async def test_a_long_task_post_gets_all_four_notes_in_order(
                 tasks=[{"title": "post-path probe", "owns": ["probe.md"]}],
             )
             assert ok, reply
-            assert reply == expected_reply(seq_of(reply), with_length=True)
+            assert reply == expected_reply(
+                seq_of(reply), with_length=True, opened=("T1",)
+            )
 
             # The fourth note is not in the reply: it goes to every seat through the
             # transcript, which is the half seats could not confirm at #1826 and #1828.
@@ -190,7 +203,9 @@ async def test_a_hub_with_no_repository_drops_its_one_silent_note(
                 tasks=[{"title": "no-repo probe", "owns": ["probe.md"]}],
             )
             assert ok, reply
-            assert reply == expected_reply(seq_of(reply), with_length=True, with_hash=False)
+            assert reply == expected_reply(
+                seq_of(reply), with_length=True, with_hash=False, opened=("T1",)
+            )
             assert "badc0de" not in reply
     finally:
         stop_hub(hub)
