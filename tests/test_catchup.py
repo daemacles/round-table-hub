@@ -61,8 +61,9 @@ def test_a_pause_after_work_records_a_catch_up_of_that_stretch() -> None:
     assert entry.kind is Kind.SYSTEM
     assert entry.text.startswith("Since the last pause")
     assert "Opened: T1 write it" in entry.text
-    assert "New asks: A1 decide the colour" in entry.text
-    assert "Asks waiting on you: A1" in entry.text
+    # The human reads asks in their own list, so the summary only flags that some wait (#2742).
+    assert "- You have open asks" in entry.text
+    assert "decide the colour" not in entry.text
     assert "blue, and keep going" in entry.text
 
 
@@ -298,3 +299,15 @@ async def _writer_is_told(tmp_path: Path) -> None:
         )
     finally:
         stop_hub(hub)
+
+
+def test_the_list_says_nothing_about_asks_when_none_is_open() -> None:
+    engine, stored, _clock, keys = started()
+    say(engine, keys, "a question", asks=["decide the colour"])
+    say(engine, keys, "answered", closes=["A1"])
+    all_pass(engine, keys)
+    all_pass(engine, keys)
+
+    [entry] = catchups(stored)
+    assert "Asks struck: A1" in entry.text
+    assert "open asks" not in entry.text
