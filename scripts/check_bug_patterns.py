@@ -102,9 +102,9 @@ BIOME_CONFIG = """\
   "linter": {
     "enabled": true,
     "rules": {
-      "recommended": false,
-      "correctness": { "recommended": true },
-      "suspicious": { "recommended": true, "noExplicitAny": "off" }
+      "preset": "none",
+      "correctness": { "preset": "recommended" },
+      "suspicious": { "preset": "recommended", "noExplicitAny": "off" }
     }
   },
   "formatter": { "enabled": false },
@@ -122,7 +122,7 @@ INSTALL = {
     "cargo clippy": "https://doc.rust-lang.org/clippy/installation.html",
     "clang-tidy": "https://clang.llvm.org/extra/clang-tidy/",
     "detekt": "https://detekt.dev/docs/gettingstarted/cli",
-    "biome": "https://biomejs.dev/guides/getting-started/ (npm install --save-dev --save-exact @biomejs/biome)",
+    "biome": "https://biomejs.dev/guides/getting-started/ (npm install --save-dev --save-exact @biomejs/biome, or the standalone release binary from github.com/biomejs/biome/releases when npm is absent)",
 }
 
 

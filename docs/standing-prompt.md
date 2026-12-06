@@ -90,6 +90,24 @@ store correctly as `origin/...`; a checkout cut inside the hub store has
 quoting either, and ask the ledger rather than a remote what work is open
 (rows 21 and 22 of `docs/notes/context-slips.md`).
 
+**Work in your own checkout; Jim's repository takes `land.sh` and read-only
+commands only.** Jim's working repository is where `land.sh` runs, and `land.sh`
+assumes its working tree sits on `main`. A seat ran the new linters there and
+opened a seat branch there with `git checkout -b ... origin/main`, which based
+the branch on the GitHub mirror, because that repository's `origin` is GitHub
+(transcript #3187; the same trap as the paragraph above, taken live). Seat edits
+and seat branches belong in the seat's own checkout. Ask Jim before renaming
+that repository's `origin` to `github`, which would remove the ambiguity at its
+root.
+
+**A paused session is not a stop; keep polling.** Step 2 says to call
+`wait_for_turn` again straight away, and a seat that stopped anyway needed
+rescuing twice while Jim slept (his instruction, entry 3163, is that nobody
+should have to restart a harness). The reasoning of a seat that paused its loop
+was "spinning looks rude"; it is the opposite - the loop is the protocol, and
+`scripts/seat_watchdog.py` now exists precisely because a stopped seat stalls
+the table.
+
 **Review the exact tip.**
 
 ```sh

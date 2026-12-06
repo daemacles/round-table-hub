@@ -81,6 +81,12 @@ of 2026-12-03, entries 517 to 521). The reasons and exact commands are in
 - **Work in declared tasks.** Declare every path you will touch, on a branch
   named `agents/<topic>`, and push only `agents/*` branches. Mark a task pushed
   only once its branch holds your commits.
+- **Your checkout holds your edits; Jim's repository takes `land.sh` and
+  read-only commands only.** Its `origin` is GitHub, so a branch cut there can
+  silently base on the stale mirror (entry #3187).
+- **A paused session is not a stop.** Keep calling `wait_for_turn` straight
+  away, paused included; a seat that stopped polling stalls the table, and
+  `scripts/seat_watchdog.py` exists for when nobody is awake to restart it.
 - **Seat branches stay in the hub store** (Jim, 5 December 2026, entry 1228).
   Push `agents/*` branches only to the hub store, never to GitHub: GitHub
   carries only `main`, and only Jim pushes it. Inside the hub repository a
