@@ -49,6 +49,8 @@ class ToolReport:
         emitted_lines: Line count printed after applying the filter.
         emitted_bytes: UTF-8 byte count printed after applying the filter.
         filtered: True when a deterministic filter handled `tool`.
+        argv: Command line run, truncated; empty for telemetry written before
+            this field existed.
     """
 
     tool: str
@@ -61,6 +63,7 @@ class ToolReport:
     emitted_lines: int
     emitted_bytes: int
     filtered: bool
+    argv: str = ""
 
 
 def filter_ui_check(output: str, code: int) -> tuple[str, tuple[str, ...]]:
@@ -176,13 +179,14 @@ KNOWN_FILTERS: dict[str, Callable[[str, int], tuple[str, tuple[str, ...]]]] = {
 }
 
 
-def build_report(tool: str, output: str, code: int) -> ToolReport:
+def build_report(tool: str, output: str, code: int, argv: str = "") -> ToolReport:
     """Apply any registered filter to raw output and measure byte and line savings.
 
     Args:
         tool: Logical command name looked up in `KNOWN_FILTERS`.
         output: Raw combined stdout and stderr emitted by the command.
         code: Process exit status returned by the command.
+        argv: Command line run, recorded in telemetry so retries can be spotted.
 
     Returns:
         Completed `ToolReport` with filtered lines and size measurements.
@@ -210,20 +214,82 @@ def build_report(tool: str, output: str, code: int) -> ToolReport:
         emitted_lines=len(emitted_parts),
         emitted_bytes=len(emitted_text.encode("utf-8")),
         filtered=filtered,
+        argv=argv[:160],
     )
 
 
+def _stdout_is_terminal() -> bool:
+    """Whether the shim's stdout is a terminal, so output is not piped away.
+
+    Returns:
+        True only for an interactive terminal; a raising or missing `isatty`
+        counts as piped, which is the safe reading for friction counting.
+    """
+    try:
+        return sys.stdout.isatty()
+    except (ValueError, AttributeError):
+        return False
+
+
+def _seen_recently(
+    log_path: Path, report: ToolReport, now: datetime, window_s: int
+) -> bool:
+    """Whether the same tool and command ran within `window_s` seconds before `now`.
+
+    Args:
+        log_path: The noise log to scan; a missing file means no earlier run.
+        report: The run being recorded; only `tool` and `argv` are matched.
+        now: Timestamp of the run being recorded.
+        window_s: Look-back window in seconds.
+
+    Returns:
+        True when an earlier record names the same tool and command line inside
+        the window, which marks this run as a retry of an outcome the seat may
+        already have read.
+    """
+    if not report.argv:
+        return False
+    try:
+        lines = log_path.read_text(encoding="utf-8").splitlines()[-200:]
+    except OSError:
+        return False
+    for line in reversed(lines):
+        try:
+            record = json.loads(line)
+            when = datetime.strptime(record["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(
+                tzinfo=UTC
+            )
+        except (ValueError, TypeError, KeyError):
+            continue
+        if (now - when).total_seconds() > window_s:
+            return False
+        if record.get("tool") == report.tool and record.get("argv") == report.argv:
+            return True
+    return False
+
+
 def append_noise_log(
-    log_path: Path, report: ToolReport, now: datetime | None = None
+    log_path: Path,
+    report: ToolReport,
+    now: datetime | None = None,
+    retry_window_s: int = 120,
 ) -> None:
     """Append one JSONL noise telemetry record, failing open on write errors.
+
+    Every run is tagged with its outcome, passing runs included, so the friction
+    report can count quiet friction (transcript entry 3363, PMB section 3 item 4):
+    `empty` for no output at all, `piped` for output handed to a pipe rather than
+    a terminal, `retry` for a repeat of the same command inside `retry_window_s`,
+    and `refused` for a command that never ran (exit 126 or 127).
 
     Args:
         log_path: Target JSONL file path for noise measurements.
         report: Completed `ToolReport` whose sizes and outcome are recorded.
         now: Optional timestamp override in UTC; defaults to current UTC time.
+        retry_window_s: Look-back window for the `retry` tag.
     """
-    ts = (now or datetime.now(UTC)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = now or datetime.now(UTC)
+    ts = stamp.strftime("%Y-%m-%dT%H:%M:%SZ")
     record = {
         "ts": ts,
         "tool": report.tool,
@@ -234,6 +300,11 @@ def append_noise_log(
         "raw_bytes": report.raw_bytes,
         "emitted_lines": report.emitted_lines,
         "emitted_bytes": report.emitted_bytes,
+        "argv": report.argv,
+        "empty": report.raw_lines == 0,
+        "piped": not _stdout_is_terminal(),
+        "refused": report.code in (126, 127),
+        "retry": _seen_recently(log_path, report, stamp, retry_window_s),
     }
     try:
         log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -454,7 +525,7 @@ def run_wrapped(
         except OSError as exc:
             output = f"{argv[0]}: {exc}\n"
             code = 127
-    report = build_report(tool, output, code)
+    report = build_report(tool, output, code, argv=" ".join(argv))
     append_noise_log(log_path, report, now=now)
     return report
 
@@ -501,7 +572,7 @@ def run_shim(
         if stream_err is not None:
             stream_err.write(err_text.encode("utf-8"))
             stream_err.flush()
-        report = build_report(tool, err_text, 127)
+        report = build_report(tool, err_text, 127, argv=" ".join([tool, *args]))
         append_noise_log(log_path, report, now=now)
         return report, "", "" if stream_err is not None else err_text
     cmd = [real_bin, *args]
@@ -513,7 +584,7 @@ def run_shim(
     )
     gap = "\n" if out_text and err_text and not out_text.endswith("\n") else ""
     output = out_text + gap + err_text
-    report = build_report(tool, output, code)
+    report = build_report(tool, output, code, argv=" ".join(cmd))
     append_noise_log(log_path, report, now=now)
     # The footer goes to stdout after everything else, so it is the last line
     # a caller sees whether or not it merged stderr into stdout.

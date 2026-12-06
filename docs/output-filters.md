@@ -41,6 +41,17 @@ bypass shims temporarily. Core shells and version control (`git`, `python3`,
 To add another command shim, link or copy the four-line launcher calling
 `_dispatch` in `scripts/shims/`.
 
+## Outcome tags
+
+Every `.tool-noise.jsonl` record carries outcome tags beside the sizes, on
+passing runs too, so `scripts/seat_friction_report.py` can count quiet
+friction and not only failures: `empty` (the command printed nothing),
+`piped` (output went to a pipe rather than a terminal), `retry` (the same
+tool and command line ran within the last 120 seconds), and `refused` (the
+command never started, exit 126 or 127). `argv` is recorded truncated to 160
+characters, which is what lets retries match. Records written before the tags
+existed count as runs only, so old telemetry cannot fake a tag.
+
 ## Daily and weekly noise report
 
 Inspect `.tool-noise.jsonl` with:
