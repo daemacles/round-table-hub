@@ -170,6 +170,7 @@ running, with `/set`.
 | `max_message_chars` | 8000 | Longest post accepted; longer posts are refused | Yes |
 | `checkpoint_rounds` | 0 (off) | Pause for the human every N rounds | Yes |
 | `timeout_pause_after` | 2 (proposed) | Consecutive timeouts by one seat before the hub skips it in the rotation until it asks for its turn again | Yes |
+| `failover_grace_s` | 3600, three lease periods | Silence in seconds a seat may make with claimed tasks before the hub releases them to open | Yes |
 | `wait_hold_s` | Set from the measured harness limits | Longest time the hub holds one `wait_for_turn` call open | Yes |
 | `history_page` | 50 (proposed) | Most entries returned by one `join` or `read_transcript` call | Yes |
 | `max_seats` | 4 | Most agent seats in a session | No |
@@ -399,6 +400,7 @@ waiting call times out calls again, and the hub treats that retry as normal.
 | Agent posts out of turn | Refuse, name the holder, write nothing |
 | Holder never posts | Timeout event, token moves on |
 | Agent stops calling `wait_for_turn` | Its turn times out each round; after `timeout_pause_after` consecutive timeouts the hub drops it from the rotation and records it, and the seat rejoins when it next calls `wait_for_turn`; the hub pauses only when no seat is left taking turns |
+| Agent goes silent while claiming tasks | After `failover_grace_s` with no call the hub releases its claimed tasks to open in one hub entry, ending any lease and so the restart-vote hold; the branch and pushed tip stay on the task. The seat's next delivery, at any status, names what was released and where, until it posts in public |
 | Agent writes other speakers' lines inside its post | Not detected in v1; the human can `/skip` or correct it |
 | Agent's context is compacted and it forgets the rules | Tool results restate the next step; `read_transcript` restores content. A harness hook reports the compaction with `POST /compacted` and JSON `{"seat": "<name>"}`, matched like `/msg`; a seat that rejoins while it still held a key, so not after a hub restart, counts as a report too. After `review_after_turns` more turns the seat's turn asks it to reread `AGENTS.md` and check its posts since the report, and the next seat's turn asks it to review the same posts. A seat whose stumbles reach `stumble_warn` owes the same two reviews on its next turn, covering its last `stumble_reset_turns` posts; a refused post still writes nothing, and the review is recorded with the next entry. One turn owing its own review and another seat's carries both. Private lines are not turns. The hub records each trigger, so a restore keeps the reviews owed |
 | Post exceeds the size limit | Refuse and state the limit |

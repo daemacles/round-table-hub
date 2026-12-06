@@ -30,6 +30,7 @@ from typing import Any, Protocol
 from roundtable import asks as asks_mod
 from roundtable import catchup as catchup_mod
 from roundtable import compaction as compaction_mod
+from roundtable import failover as failover_mod
 from roundtable import leases as leases_mod
 from roundtable import mentions, messages
 from roundtable import restart_vote as rv
@@ -296,6 +297,9 @@ class Engine:
         # Each seat's latest reported context compaction, derived like the asks, so a
         # restored hub still owes the reviews the old one did.
         self._compactions = compaction_mod.CompactionBook()
+        # Tasks released from silent seats that have not yet been told, derived the same
+        # way, so a restored hub still owes the note it owed (grab-bag plan item 3).
+        self._releases = failover_mod.ReleaseBook()
         # True while paused because everyone still taking turns passed, or no one was left
         # to take one, while some agent was heads down or had not yet rejoined after a
         # restart; that agent finishing or rejoining resumes the session, since the seats
@@ -761,6 +765,45 @@ class Engine:
             text += messages.peer_review(other, since, source)
         return text
 
+    def failover_note(self, name: str) -> str:
+        """Returns the line telling a seat about tasks released while it was silent, if any.
+
+        Args:
+            name: The seat whose turn it is.
+
+        Returns:
+            The note paragraph, or empty text when the seat owes none.
+        """
+        release = self._releases.pending(name)
+        if release is None:
+            return ""
+        return messages.note_tasks_released(release.tasks, release.seq)
+
+    def _release_silent_seats(self, now: float) -> None:
+        """Returns the claimed tasks of seats silent past the grace to open, and says so.
+
+        Called from `tick`. A release is one system entry per seat carrying the ledger
+        changes, so the tasks, the lease (which ends on the event) and the note book all
+        move from the same record, and a restore replays the release exactly. The branch
+        and any pushed tip stay on the task: what a release loses is the claim, never the
+        record of the work (docs/notes/grab-bag-plan.md, item 3).
+
+        Args:
+            now: The tick's clock reading, in Unix-epoch seconds.
+        """
+        grace = self.limits.failover_grace_s
+        for seat in self._seats:
+            if seat.last_seen is None or now - seat.last_seen < grace:
+                continue
+            claimed = [t.id for t in self._tasks.claimed_by(seat.name)]
+            if not claimed:
+                continue
+            self._system(
+                messages.ev_tasks_released(seat.name, claimed, grace),
+                {"type": failover_mod.EVENT, "name": seat.name, "tasks": claimed},
+                task_updates=tuple({"id": t, "release": True} for t in claimed),
+            )
+
     def _record_compaction(self, name: str, source: str) -> Entry:
         """Writes the system entry the compaction book reads; see `report_compaction`."""
         return self._system(
@@ -781,7 +824,9 @@ class Engine:
         own = [
             e.seq
             for e in self._entries
-            if e.speaker == seat.name and e.kind in (Kind.MESSAGE, Kind.PASS) and not e.to
+            if e.speaker == seat.name
+            and e.kind in (Kind.MESSAGE, Kind.PASS)
+            and not e.to
         ]
         recent = own[-self.limits.stumble_reset_turns :]
         review_from = recent[0] - 1 if recent else self._last_seq()
@@ -1046,13 +1091,19 @@ class Engine:
     # ----- Time ------------------------------------------------------------------------------
 
     def next_deadline(self) -> float | None:
-        """Returns when `tick` next has work: a turn timeout or a lease lapsing.
+        """Returns when `tick` next has work: a turn timeout, a lease lapsing, or a release.
 
         In Unix-epoch seconds, or `None` when nothing is due.
         """
         due = [lease.until for _name, lease in self._leases.items()]
         if self._deadline is not None:
             due.append(self._deadline)
+        grace = self.limits.failover_grace_s
+        for seat in self._seats:
+            # Only a seat holding claimed work can fall due for a release; one that has
+            # never called has no `last_seen` and is the restart vote's problem, not this.
+            if seat.last_seen is not None and self._tasks.claimed_by(seat.name):
+                due.append(seat.last_seen + grace)
         return min(due) if due else None
 
     def tick(self) -> None:
@@ -1084,6 +1135,7 @@ class Engine:
                 # Every seat is still heads down, absent or dropped; the next lapse or
                 # rejoin tries again.
                 pass
+        self._release_silent_seats(now)
         if (
             self._deadline is None
             or self._clock() < self._deadline
@@ -1451,7 +1503,9 @@ class Engine:
                 raise Refusal(messages.refuse_lease_cap())
             self._leases.renew(seat.name, min(now + self.limits.lease_s, cap))
             self._touch()
-        return messages.heartbeat_ok(task.id, format_ts(self._leases.get(seat.name).until))
+        return messages.heartbeat_ok(
+            task.id, format_ts(self._leases.get(seat.name).until)
+        )
 
     def mark_merged_by_hub(self, task_ids: list[str]) -> list[str]:
         """Records pushed tasks as merged on the hub's own authority, from evidence in git.
@@ -1471,7 +1525,8 @@ class Engine:
         updates = [
             {"id": t, "status": tasks_mod.MERGED}
             for t in task_ids
-            if (task := self._tasks.get(t)) is not None and task.status == tasks_mod.PUSHED
+            if (task := self._tasks.get(t)) is not None
+            and task.status == tasks_mod.PUSHED
         ]
         if not updates:
             return []
@@ -1527,7 +1582,9 @@ class Engine:
                 raise Refusal(messages.refuse_lease_closing(task_id))
             if not (holds or task_id in claiming):
                 raise Refusal(
-                    self._lease_refusal(name, str(raw.get("id", "")).strip(), task_id, task)
+                    self._lease_refusal(
+                        name, str(raw.get("id", "")).strip(), task_id, task
+                    )
                 )
             wanted.append(task_id)
         wanted += [s["id"] for s in opened if s.get("heads_down")]
@@ -1620,7 +1677,9 @@ class Engine:
         if vote == rv.PROPOSE:
             if self._vote.proposal is not None:
                 raise Refusal(
-                    messages.refuse_restart_open(self._vote.proposal.by, self._vote.proposal.seq)
+                    messages.refuse_restart_open(
+                        self._vote.proposal.by, self._vote.proposal.seq
+                    )
                 )
             if self.merge_running():
                 raise Refusal(messages.refuse_restart_merging())
@@ -1651,7 +1710,9 @@ class Engine:
                 messages.ev_restart_cancelled(name, post.text.strip()),
                 {"type": rv.EV_CANCELLED, "by": name, "reason": post.text.strip()},
             )
-        elif (proposal := self._vote.proposal) is not None and name not in proposal.accepted:
+        elif (
+            proposal := self._vote.proposal
+        ) is not None and name not in proposal.accepted:
             self._system(
                 messages.ev_restart_accepted(
                     name,
@@ -1746,7 +1807,8 @@ class Engine:
         for name, lease in (agreed.get("leases") or {}).items():
             if self._seat_by_name(name) is not None and lease["until"] > now:
                 self._leases.load(
-                    name, leases_mod.Lease(lease["task"], lease["started"], lease["until"])
+                    name,
+                    leases_mod.Lease(lease["task"], lease["started"], lease["until"]),
                 )
 
     def catchup_due(self, name: str) -> bool:
@@ -1981,7 +2043,11 @@ class Engine:
     def _wrote_catchup(self) -> bool:
         """Says whether the last seat entry is a pass carrying a catch-up."""
         last = next(
-            (e for e in reversed(self._entries) if e.kind is not Kind.SYSTEM and e.to is None),
+            (
+                e
+                for e in reversed(self._entries)
+                if e.kind is not Kind.SYSTEM and e.to is None
+            ),
             None,
         )
         return last is not None and last.catchup
@@ -2031,7 +2097,10 @@ class Engine:
         if self._queue_store is None:
             return
         self._queue_store.save(
-            [{"text": message.text, "seq": message.seq} for message in self._human_queue]
+            [
+                {"text": message.text, "seq": message.seq}
+                for message in self._human_queue
+            ]
         )
 
     def _adopt_queued(self, queue: HumanQueue, stopped_at: int) -> None:
@@ -2053,10 +2122,14 @@ class Engine:
             text = str(item.get("text") or "")
             seq = item.get("seq")
             if text.strip():
-                waiting.append(QueuedMessage(text, seq if isinstance(seq, int) else None))
+                waiting.append(
+                    QueuedMessage(text, seq if isinstance(seq, int) else None)
+                )
         self._queue_store = queue
         self._human_queue = [
-            message for message in waiting if message.seq is None or message.seq > stopped_at
+            message
+            for message in waiting
+            if message.seq is None or message.seq > stopped_at
         ]
         for message in self._human_queue:
             self._record_human(message.text)
@@ -2165,9 +2238,24 @@ class Engine:
         if seat is not None:
             self._record_stumble(seat)
 
-    def _system(self, text: str, event: dict[str, Any]) -> Entry:
-        """Records a hub event as a system entry and logs it to the console."""
-        entry = self._append(HUB, Kind.SYSTEM, text, event=event)
+    def _system(
+        self,
+        text: str,
+        event: dict[str, Any],
+        task_updates: tuple[dict[str, Any], ...] = (),
+    ) -> Entry:
+        """Records a hub event as a system entry and logs it to the console.
+
+        Args:
+            text: The transcript line.
+            event: The event payload.
+            task_updates: Ledger changes the event carries, applied as if recorded, for
+                hub-initiated changes no seat posted, such as releasing a silent seat's
+                tasks.
+        """
+        entry = self._append(
+            HUB, Kind.SYSTEM, text, event=event, task_updates=task_updates
+        )
         self._log(f"event: {text}")
         return entry
 
@@ -2231,6 +2319,7 @@ class Engine:
         """Feeds one table-wide entry to the asks, ledger, lease, vote, turn and compaction trackers."""
         self._asks.apply(entry)
         self._compactions.apply(entry, self.limits.review_after_turns)
+        self._releases.apply(entry)
         self._tasks.apply(entry)
         self._leases.apply(entry, self.limits.lease_s)
         self._vote.apply(entry)

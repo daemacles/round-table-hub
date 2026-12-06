@@ -326,9 +326,7 @@ RULES = (
 )
 
 
-def stumble_note(
-    stumbles: int, warn_at: int, remind_at: int, reset_turns: int
-) -> str:
+def stumble_note(stumbles: int, warn_at: int, remind_at: int, reset_turns: int) -> str:
     """Returns the note a seat gets about its own recent stumbles, or empty text.
 
     Args:
@@ -483,7 +481,9 @@ class ReplyNotes:
         it (transcript entries 1825 to 1832).
         """
         size = f" ({self.chars:,} characters)" if self.chars is not None else ""
-        reply = f"Posted as entry {seq}{size}. Your turn is over. Call wait_for_turn now."
+        reply = (
+            f"Posted as entry {seq}{size}. Your turn is over. Call wait_for_turn now."
+        )
         for warning in self.warnings:
             reply += f"\nWarning: {warning}"
         return reply
@@ -1241,6 +1241,48 @@ def human_resumed(holder: str) -> str:
 def human_skipped(name: str) -> str:
     """Returns the reply after skipping a turn."""
     return f"Skipped {name}."
+
+
+# ----- Failover ----------------------------------------------------------------------------
+
+
+def ev_tasks_released(name: str, task_ids: list[str], grace_s: int) -> str:
+    """Records that the hub returned a silent seat's claimed tasks to open.
+
+    Args:
+        name: The seat that went silent.
+        task_ids: The tasks released, in ledger order.
+        grace_s: The silence limit that elapsed, in seconds.
+
+    Returns:
+        One line for the transcript.
+    """
+    listed = ", ".join(task_ids)
+    plural = "s" if len(task_ids) != 1 else ""
+    return (
+        f"{name} made no call for {grace_s} s while claiming {listed}. "
+        f"Task{plural} released to open; the branch keeps whatever was last pushed."
+    )
+
+
+def note_tasks_released(task_ids: list[str], seq: int) -> str:
+    """Returns the line telling a seat its tasks were released while it was silent.
+
+    Args:
+        task_ids: The tasks the seat had claimed and lost, in ledger order.
+        seq: Entry number of the hub entry recording the release.
+
+    Returns:
+        One paragraph ending in a blank line, for the seat's next turn delivery.
+    """
+    listed = ", ".join(task_ids)
+    one = len(task_ids) == 1
+    it = "it" if one else "them"
+    return (
+        f"While you were silent the hub released your task{'' if one else 's'} {listed} to "
+        f"open at #{seq}. Nothing was lost - claim {listed} again if you are still working "
+        f"on {it}, and start from the branch's last pushed commit.\n\n"
+    )
 
 
 # ----- Console lines -----------------------------------------------------------------------
