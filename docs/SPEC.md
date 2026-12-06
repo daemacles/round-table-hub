@@ -400,7 +400,7 @@ waiting call times out calls again, and the hub treats that retry as normal.
 | Holder never posts | Timeout event, token moves on |
 | Agent stops calling `wait_for_turn` | Its turn times out each round; after `timeout_pause_after` consecutive timeouts the hub drops it from the rotation and records it, and the seat rejoins when it next calls `wait_for_turn`; the hub pauses only when no seat is left taking turns |
 | Agent writes other speakers' lines inside its post | Not detected in v1; the human can `/skip` or correct it |
-| Agent's context is compacted and it forgets the rules | Tool results restate the next step; `read_transcript` restores content |
+| Agent's context is compacted and it forgets the rules | Tool results restate the next step; `read_transcript` restores content. A harness hook reports the compaction with `POST /compacted` and JSON `{"seat": "<name>"}`, matched like `/msg`; a seat that rejoins while it still held a key, so not after a hub restart, counts as a report too. After `review_after_turns` more turns the seat's turn asks it to reread `AGENTS.md` and check its posts since the report, and the next seat's turn asks it to review the same posts. The hub records each report, so a restore keeps the reviews owed |
 | Post exceeds the size limit | Refuse and state the limit |
 | Harness stalls on a permission prompt | Appears as a turn timeout; setup must pre-approve the hub's tools |
 | Hub crashes | Transcript is intact on disk; restart reopens the session paused; agents rejoin under the same names |

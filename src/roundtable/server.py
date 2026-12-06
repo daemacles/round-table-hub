@@ -504,6 +504,8 @@ class Hub:
         if status is TurnStatus.YOUR_TURN and self.engine.catchup_due(ctx["name"]):
             hint += messages.catchup_writer(self.engine.catchup() or "")
         hint += messages.mentioned_hint(entries, ctx["name"])
+        if status is TurnStatus.YOUR_TURN:
+            hint += self.engine.review_prompt(ctx["name"])
         # A leased seat never gets a turn, so these replies are the only place it can learn
         # why; its own turn carries the lease in the tasks block instead.
         if status in (TurnStatus.WAITING, TurnStatus.PAUSED) and not self._stopping:
@@ -615,6 +617,24 @@ class Hub:
                     ]
                 }
             )
+
+        @mcp.custom_route("/compacted", methods=["POST"])
+        async def compacted(request: Request) -> JSONResponse:
+            # A harness hook's report that its seat's context was compacted. Keyed by seat
+            # name, since a hook cannot know the key, which changes on every restart.
+            try:
+                body = await request.json()
+                entry = self.engine.report_compaction(str(body.get("seat", "")))
+            except Refusal as refusal:
+                return JSONResponse({"ok": False, "text": str(refusal)}, status_code=404)
+            except (ValueError, AttributeError):
+                return JSONResponse(
+                    {"ok": False, "text": 'Send JSON: {"seat": "<name>"}.'},
+                    status_code=400,
+                )
+            self.notify()
+            self.console.info(f"compaction reported: {entry.text[:60]!r}")
+            return JSONResponse({"ok": True, "seq": entry.seq})
 
         @mcp.custom_route("/human/line", methods=["POST"])
         async def line(request: Request) -> JSONResponse:

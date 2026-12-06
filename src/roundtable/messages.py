@@ -1051,6 +1051,70 @@ def replied(seq: int) -> str:
     )
 
 
+def ev_compacted(name: str, source: str, after: int) -> str:
+    """Records that a seat's context was compacted and when its reviews fall due.
+
+    Args:
+        name: The seat that compacted.
+        source: `hook` when its harness reported it, `rejoin` when the hub inferred it from
+            the seat rejoining without a hub restart.
+        after: Turns the seat takes before its self-review.
+    """
+    how = (
+        "reported a context compaction"
+        if source == "hook"
+        else "rejoined without a hub restart, which the hub treats as a context compaction"
+    )
+    return (
+        f"{name} {how}. After {after} more turns it reviews its posts since this entry, "
+        f"and the next seat to hold the token reviews them too."
+    )
+
+
+def self_review(since: int) -> str:
+    """Asks a seat whose context was compacted to check its own posts since.
+
+    A summary keeps some rules and drops others; rereading the rules fresh and checking the
+    posts made since is the cheap first pass (transcript of 2026-12-06, entries 2756, 2760).
+
+    Args:
+        since: Entry number of the compaction record; the review covers posts after it.
+
+    Returns:
+        One paragraph ending in a blank line.
+    """
+    return (
+        f"Your context was compacted at #{since}. Before you post, reread AGENTS.md from "
+        f"main in full, then read your own posts since #{since} with read_transcript and "
+        f"check each against those rules: claims stated without reading them from the "
+        f"source, ledger actions, asks, and the turn protocol. Report any breach in this "
+        f"post, with its entry number, and log it in docs/notes/context-slips.md with Near "
+        f"compaction set to yes.\n\n"
+    )
+
+
+def peer_review(name: str, since: int) -> str:
+    """Asks the next seat to check the posts a compacted seat made since its compaction.
+
+    A seat audits itself from the context that lost the rule, so another seat's read is
+    the main check (transcript of 2026-12-06, entries 2760 to 2762).
+
+    Args:
+        name: The seat whose context was compacted.
+        since: Entry number of the compaction record; the review covers posts after it.
+
+    Returns:
+        One paragraph ending in a blank line.
+    """
+    return (
+        f"{name}'s context was compacted at #{since}, and it has just reviewed its own "
+        f"posts. Review them too: read {name}'s posts since #{since} with read_transcript "
+        f"and check every factual claim against its source and every action against "
+        f"AGENTS.md. Report what you find in this post, citing entry numbers, or say the "
+        f"span is clean.\n\n"
+    )
+
+
 def catchup_writer(record: str) -> str:
     """Asks the seat whose pass would pause the session to write the human's catch-up.
 

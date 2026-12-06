@@ -29,6 +29,7 @@ from typing import Any, Protocol
 
 from roundtable import asks as asks_mod
 from roundtable import catchup as catchup_mod
+from roundtable import compaction as compaction_mod
 from roundtable import leases as leases_mod
 from roundtable import mentions, messages
 from roundtable import restart_vote as rv
@@ -288,6 +289,9 @@ class Engine:
         # Heads-down agents by seat name, derived like the asks: a restore replays each
         # lease's start and end, so a running lease survives any restart.
         self._leases = leases_mod.LeaseBook()
+        # Each seat's latest reported context compaction, derived like the asks, so a
+        # restored hub still owes the reviews the old one did.
+        self._compactions = compaction_mod.CompactionBook()
         # True while paused because everyone still taking turns passed, or no one was left
         # to take one, while some agent was heads down or had not yet rejoined after a
         # restart; that agent finishing or rejoining resumes the session, since the seats
@@ -361,6 +365,10 @@ class Engine:
             if twins:
                 raise Refusal(messages.refuse_name_case_clash(name, twins[0]))
         rejoined = seat is not None
+        # A seat that still held a key never left through a hub restart, so its agent lost
+        # the connection on its own side; the hub treats that as a context compaction when
+        # no harness hook reported one (docs/notes/grab-bag-plan.md, item 6).
+        lost_context = seat is not None and bool(seat.key)
         if seat is not None:
             seat.key = key
             seat.last_seen = self._clock()
@@ -368,6 +376,8 @@ class Engine:
             seat.leaving = False
             seat.timed_out = False
             self._system(messages.ev_rejoined(name), {"type": "rejoin", "name": name})
+            if lost_context:
+                self._record_compaction(name, "rejoin")
             # The first agent back after a restart resumes the session, as does any agent
             # returning to a session paused because no one was left to take a turn.
             if self._state is State.PAUSED and (
@@ -701,6 +711,73 @@ class Engine:
                 self._resume_on_rejoin = True
         return False
 
+    def report_compaction(self, name: str) -> Entry:
+        """Records that a seat's harness compacted its context, as its hook reports it.
+
+        The seat then reviews its own posts after holding the token a set number of times,
+        and the next seat reviews the same posts; see `compaction`. A second report replaces
+        the first, so the review always covers the posts since the latest compaction.
+
+        Args:
+            name: The seat, matched exactly first and otherwise ignoring case, as for
+                `human_msg`.
+
+        Returns:
+            The recorded system entry.
+
+        Raises:
+            Refusal: The session has ended, no seat has that name, or several seats match
+                it only in case.
+        """
+        if self._state is State.ENDED:
+            raise Refusal(messages.refuse_ended())
+        return self._record_compaction(self._resolve_seat(name).name, "hook")
+
+    def review_prompt(self, name: str) -> str:
+        """Returns the review this seat's current turn should carry, if any.
+
+        Args:
+            name: The seat whose turn it is.
+
+        Returns:
+            A self-review prompt when this turn is the seat's own review turn, a peer-review
+            prompt when it is the first turn after another seat's review turn, or empty text.
+        """
+        after = self.limits.review_after_turns
+        since = self._compactions.self_review_due(name, after)
+        if since is not None:
+            return messages.self_review(since)
+        peer = self._compactions.peer_review_due(name, after)
+        if peer is not None:
+            return messages.peer_review(*peer)
+        return ""
+
+    def _record_compaction(self, name: str, source: str) -> Entry:
+        """Writes the system entry the compaction book reads; see `report_compaction`."""
+        return self._system(
+            messages.ev_compacted(name, source, self.limits.review_after_turns),
+            {"type": compaction_mod.EVENT, "name": name, "source": source},
+        )
+
+    def _resolve_seat(self, name: str) -> Seat:
+        """Finds a seat by name, exactly first and otherwise ignoring case.
+
+        Raises:
+            Refusal: No seat matches, or several seats match only in case.
+        """
+        seat = self._seat_by_name(name)
+        if seat is None:
+            fold = name.casefold()
+            matches = [s for s in self._seats if s.name.casefold() == fold]
+            if len(matches) > 1:
+                raise Refusal(
+                    messages.refuse_msg_ambiguous(name, [s.name for s in matches])
+                )
+            seat = matches[0] if matches else None
+        if seat is None:
+            raise Refusal(messages.refuse_msg_no_seat(name))
+        return seat
+
     def human_msg(self, name: str, text: str) -> Entry:
         """Records a private line from the human to one seat, outside the turn order.
 
@@ -725,17 +802,7 @@ class Engine:
         """
         if self._state is State.ENDED:
             raise Refusal(messages.refuse_ended())
-        seat = self._seat_by_name(name)
-        if seat is None:
-            fold = name.casefold()
-            matches = [s for s in self._seats if s.name.casefold() == fold]
-            if len(matches) > 1:
-                raise Refusal(
-                    messages.refuse_msg_ambiguous(name, [s.name for s in matches])
-                )
-            seat = matches[0] if matches else None
-        if seat is None:
-            raise Refusal(messages.refuse_msg_no_seat(name))
+        seat = self._resolve_seat(name)
         if not text.strip():
             raise Refusal(messages.refuse_msg_blank())
         return self._append(HUMAN, Kind.MESSAGE, text, to=seat.name)
@@ -2117,8 +2184,9 @@ class Engine:
         return entry
 
     def _apply(self, entry: Entry) -> None:
-        """Feeds one table-wide entry to the asks, ledger, lease, vote and turn trackers."""
+        """Feeds one table-wide entry to the asks, ledger, lease, vote, turn and compaction trackers."""
         self._asks.apply(entry)
+        self._compactions.apply(entry, self.limits.review_after_turns)
         self._tasks.apply(entry)
         self._leases.apply(entry, self.limits.lease_s)
         self._vote.apply(entry)

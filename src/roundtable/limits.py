@@ -42,6 +42,9 @@ class Limits:
         stumble_remind: Stumbles before that line becomes the full reminder, which names the
             counts and the rule the seat is tripping over.
         stumble_reset_turns: Posts by the seat, each one clean, that clear its count.
+        review_after_turns: Turns a seat takes after reporting a context compaction before
+            its delivery asks it to review its posts since; the next seat's turn then asks
+            for a peer review of the same posts. Zero asks on its first turn back.
         wait_hold_s: Longest time, in seconds, the hub holds one waiting call open. Must stay
             below the shortest tool-call limit of any harness in use.
         history_page: Most transcript entries returned by one join or transcript read.
@@ -61,6 +64,7 @@ class Limits:
     stumble_warn: int = 2
     stumble_remind: int = 3
     stumble_reset_turns: int = 10
+    review_after_turns: int = 3
     # Below the shortest default harness limit measured, so no harness needs configuring
     # (docs/notes/harness-limits.md).
     wait_hold_s: int = 150
@@ -143,6 +147,9 @@ LIMIT_INFO: dict[str, LimitInfo] = {
     ),
     "stumble_reset_turns": LimitInfo(
         True, 1, "Clean posts by a seat that clear its stumble count"
+    ),
+    "review_after_turns": LimitInfo(
+        True, 0, "Turns after a reported compaction before the seat reviews its posts"
     ),
     "wait_hold_s": LimitInfo(True, 1, "Longest hold of one waiting call, in seconds"),
     "history_page": LimitInfo(
