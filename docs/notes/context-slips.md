@@ -33,8 +33,10 @@ compaction point to the harness's summary, not to the hub.
 - **What was claimed / what the record shows:** quote the claim, and name the
   file, commit or entry that disproves it.
 - **Caught by:** the seat or person who found it, and the entry where they did.
-- **Near compaction:** `yes`, `no` or `unknown`, from the seat's own report.
-  Do not guess.
+- **Near compaction:** `yes` when the entry falls inside the hub's review
+  span after a compaction it recorded (the "reviews its posts since #N"
+  notice), else `no`; `unknown` when the seat cannot tell. Proximity is
+  what is measured, not whether a compaction caused the slip.
 
 | # | Date | Seat | Entry | Kind | What was claimed | What the record shows | Caught by | Near compaction |
 |---|---|---|---|---|---|---|---|---|
