@@ -46,6 +46,7 @@ exercises the page for real.
 | GET /ui | Claude | 307 redirect to /ui/, so the page's relative URLs resolve |
 | GET /ui/api/meta | Claude | {"human", "commands":[{"name","usage","help"}], "limits":{name:{"value","default","help","runtime","type","minimum"}}} |
 | GET /status, GET /human/events, POST /human/line | unchanged | as today |
+
 Settings changes go through POST /human/line as "/set <name> <value>", so
 validation stays in human_commands.py.
 
