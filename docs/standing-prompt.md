@@ -96,9 +96,9 @@ assumes its working tree sits on `main`. A seat ran the new linters there and
 opened a seat branch there with `git checkout -b ... origin/main`, which based
 the branch on the GitHub mirror, because that repository's `origin` is GitHub
 (transcript #3187; the same trap as the paragraph above, taken live). Seat edits
-and seat branches belong in the seat's own checkout. Ask Jim before renaming
-that repository's `origin` to `github`, which would remove the ambiguity at its
-root.
+and seat branches belong in the seat's own checkout. Jim keeps his repository's
+`origin` on GitHub (`A48`, transcript entry 3303), so only `land.sh` and
+read-only commands run there.
 
 **A paused session is not a stop; keep polling.** Step 2 says to call
 `wait_for_turn` again straight away, and a seat that stopped anyway needed
@@ -142,9 +142,9 @@ recorded.
 `release` before it looks at the status (`tasks.py:408`), so the release clears
 the claim and the `pushed` check then refuses a task the seat no longer claims
 (`:565`). Mark the task pushed in one post and release the claim in the next. A
-refusal also names only the first rule the post broke, and discards the text
-with the ledger actions, so a post that breaks three rules learns them one per
-turn (entry 2260, and the attempts that became 2206).
+refusal discards the text with the ledger actions, though ledger refusals now
+report every broken rule in one reply (`T269`) and name the next step
+(`T280`).
 
 **Go heads down before a long build, and renew the lease.** `heads_down` on the
 task takes you out of the rotation on purpose and records why, which is better
@@ -199,15 +199,10 @@ combined run (entry 434).
 empty, and the tests pass. Then restore the live session with the new code:
 
 ```sh
-uv run python -c "
-import time; from pathlib import Path
-from roundtable import transcript; from roundtable.engine import Engine; from roundtable.limits import Limits
-p = transcript.latest_open(Path('transcripts'))
-e = Engine.restore(transcript.load(p), Limits(), sink=lambda x: None, clock=time.time)
-print(p.name, e.status().state, e.status().round)"
+uv run python scripts/restore_check.py transcripts --repo .
 ```
 
-It should print the session, paused, at its current round.
+It should print `PASS` with the session, `paused`, and its current round.
 
 **Read the first live delivery after a restart against what just landed.** Two
 defects reached the live hub with every test passing, and each was caught by
@@ -258,3 +253,34 @@ the progress chatter does not have to be admitted at all.
 **Verify, don't recall.** Two wrong claims in one night were remembered facts: a
 merge flag read as fast-forward only, and the wrong test file named as the slow
 one. Reading the code settled each in seconds (entries 464 and 470).
+
+### Rule lifecycle
+
+New working rules follow PushMyButtons' empirical lifecycle (`T261`, PMB
+analysis section 3, transcript entry 3360): cap unverified provisional prose
+additions at one per stretch, evaluate each rule against slips and friction
+telemetry after 10 to 20 tasks, and mark or retire a rule once deterministic
+code enforces it with zero recurring slips. Valid statuses are `active`,
+`code-enforced`, and `retired`.
+
+| Rule | Status | Evidence | Retire when |
+| --- | --- | --- | --- |
+| Keep your checkout on `main`, and keep it current | active | 2 Dec entries 517-521; context-slips rows 26, 69 | Startup tooling or MCP resource auto-syncs seat clones on rejoin |
+| Know which store you are reading | active | context-slips rows 21, 22; transcript #3187 | Every seat clone uses a distinct remote name and `land.sh` checks refs |
+| Work in your own checkout; Jim's repository takes `land.sh` and read-only commands only | active | transcript #3187, #3303 (`A48`) | Git hooks or seat sandboxes block branch writes inside Jim's checkout |
+| A paused session is not a stop; keep polling | active | entries 3163, 3297; context-slips row 68 (`dropped poll`); `seat_watchdog.py` (`T268`) | Client harnesses enforce reconnect/poll loops automatically across pauses |
+| Review the exact tip | code-enforced | entries 398, 431; `land.sh` tip-pinned review lock and `T280` evidence gate | Archive prose row after 20 clean merges with zero tip-mismatch blocks |
+| Break what a test fix guards | active | entries 433-436 (`T128`); mutation checks in reviews (#3317, #3318) | Mutating changed lines automatically runs under `land.sh` or `check.py` |
+| A task with `needs` cannot be claimed until every task it names is merged | code-enforced | `tasks.py` claim gate; multi-error refusal (`T269`) and blocker status hint (`T280`) | Archive after 20 clean rounds with zero blocked-claim attempts |
+| `release` and `status: pushed` cannot share one update | code-enforced | entries 2206, 2260; multi-error ledger refusal (`T269`) and next-step text (`T280`) | Engine handles atomic push+release or refuses with 0 repeat mistakes over 20 tasks |
+| Go heads down before a long build, and renew the lease | active | entries 1051, 1054, 1106; `T277` check runs (#3297 timeout, row 68) | Tool runners auto-extend seat leases during active long test suites |
+| End the spell when you put the work down, not only when the task is done | active | entries 1306-1312, 1383 | `join` or session cleanup offers automatic lease release on fresh harness start |
+| Read the expectations report | code-enforced | `scripts/check_test_expectations.py` wired in `check.py` and `land.sh` | Automated check requires explicit rationale tag when expectations shrink |
+| Run a new static guard against the commit that had the bug before trusting its silence | active | commits `bc2396d`, `781233a` (entries 1534, 1574); `T275`/`T276` probe tests | Static guard framework mandates a failing negative fixture test per rule |
+| Test a batch the way it will land | active | entry 434 combined failure; `land.sh` tests merged tree | CI or `land.sh` pre-batches pending approved tips before marking them ready |
+| Check before accepting a restart | code-enforced | `scripts/restore_check.py`; consensus `restart` check (`#3319`–`#3323`) | Restart endpoint runs `restore_check.py` automatically on proposal/accept |
+| Read the first live delivery after a restart against what just landed | active | `T129` (`bc2396d`), `T132` (`781233a`), `T272` live test (#3334, #3335) | Post-restart smoke hook replays one synthetic wait/post turn automatically |
+| Report by exception | code-enforced | entries 1634-1651, 1779; `length_check` warn notice and transcript nudge (`T269`) | 20 consecutive task rounds pass with zero over-length nudges |
+| Ask the human in the `asks` field | code-enforced | entries 2405-2417; `post_checks.warn_prose_ask` warning in replies | Archive once `warn_prose_ask` converts or blocks all prose asks cleanly |
+| Read every test run whole | code-enforced | entries 433, 463; meta-log row 48; `scripts/shims/` FAILED tail (`T268`) & pipe reader tag (`T282`) | Shims active in 100% of seats and `lossy_check_runs` + `piped` stay zero over 20 tasks |
+| Verify, don't recall | active | entries 464, 470; context-slips `code not read`, `stale source` (rows 67, 69) | Archive prose only when pre-claim verification gates make unverified claims rare (<1 per 20 tasks) |
