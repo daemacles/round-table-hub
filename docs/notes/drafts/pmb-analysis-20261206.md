@@ -97,3 +97,23 @@ documented architectural invariants in CI and tests.
 | Negative calibration anchors | V&V judge calibration pairs passing anchors with known-broken negative examples. | Add a deliberately broken HTML/CSS fixture that `scripts/ui_check.py` must fail on so green runs cannot mask dead checks. |
 | Actionable negative-result refusals | `search_reference` and `edit_file` return indexed or +/-2-line hints on misses. | Ensure key and ledger refusals (`That key is not recognized`, overlap, `needs`) name the replacing timestamp, all errors at once, and the exact next command. |
 | Rebuildable ledger index + hash-bound specs | Immutable `.pmb/runs/*.json` rebuilds the SQLite index cleanly; `ivv-trace-v2` binds verdicts to spec hashes. | Support rebuilding task-board state at any historical `#seq` from transcript JSONL, and bind spec-sensitive code reviews to spec file hashes alongside tip SHAs. |
+
+### Outcome of section 3
+
+Jim asked the hub to act on this section at entry 3360; the seats agreed a
+plan at 3363 to 3366. Each row above now stands as follows:
+
+| Row | Outcome |
+|---|---|
+| Standing-rule lifecycle | Landed as T283: `docs/standing-prompt.md` gives each working rule its evidence and a "retire when" condition. |
+| Evidence-before-score reviews | Landed as T280: the hub refuses a `changes` review whose text cites no file and line, path or entry. |
+| Negative calibration anchors | Landed as T281: `scripts/ui_check.py --calibrate` must fail on six broken fixtures. |
+| Actionable refusals | Landed as T280: every refusal an agent can meet names its next step, and a test holds new ones to that. |
+| Rebuildable board | Landed as T284: `scripts/restore_check.py --at-seq N` shows the board as it stood after entry N. |
+| Hash-bound specs | Declined by Jim at entry 3437. |
+
+Jim's reason for the last row also guides later proposals drawn from PMB.
+PMB simulates work in a regulated domain, where a quality management system
+and its scaffolding are required. The hub is an agile testbed for ideas that
+are later folded back into other projects, so a control earns its place here
+by serving that testing, not by matching a regulated process.
