@@ -8,7 +8,7 @@ in, the chime and desktop notification for a pause and a new ask, and 1-20 line 
 resizing, and optionally saves a PNG screenshot.
 
 Run via:
-    uv run python scripts/ui_check.py [--screenshot PATH]
+    uv run python scripts/ui_check.py [--screenshot PATH] [--calibrate]
 """
 
 import argparse
@@ -19,10 +19,14 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from html.parser import HTMLParser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -39,6 +43,143 @@ VENDOR_ASSETS = (
     "/ui/static/vendor/katex/katex.min.css",
     "/ui/static/vendor/mermaid.min.js",
 )
+
+EXPECTED_ROSTER_BADGES: dict[str, str] = {
+    "Vacant-Seat": "vacant",
+    "Token-Holder": "your turn",
+    "Leaving-Seat": "leaving",
+    "Heads-Down-Seat": "heads down",
+    "Skipped-Seat": "skipped",
+    "Quiet-Seat": "quiet",
+    "Waiting-Seat": "waiting",
+}
+
+MARKDOWN_DOM_PROBE_JS = """(() => {
+  const svg = document.querySelector('#transcript .rt-mermaid-box svg');
+  const links = Array.from(document.querySelectorAll('#transcript a'));
+  return {
+    xss: window.__xss ?? null,
+    scripts: document.querySelectorAll('#transcript script').length,
+    onerrorAttrs: document.querySelectorAll('#transcript [onerror]').length,
+    jsLinks: links.filter(a => (a.getAttribute('href') || '').startsWith('javascript:')).length,
+    headings: document.querySelectorAll('#transcript h3').length,
+    tables: document.querySelectorAll('#transcript table').length,
+    katexCount: document.querySelectorAll('#transcript .katex').length,
+    mermaidLoaded: Boolean(window.mermaid),
+    mermaidText: svg ? svg.textContent : '',
+  };
+})()"""
+
+ROSTER_BADGES_PROBE_JS = """(() => {
+  const badges = {};
+  document.querySelectorAll('#roster-list li').forEach((row) => {
+    const name = row.querySelector('.font-semibold')?.textContent || '?';
+    const chip = row.querySelector('[data-seat-state]');
+    badges[name] = chip ? chip.dataset.seatState : null;
+  });
+  return badges;
+})()"""
+
+HUB_ENTRY_PROBE_JS = """(() => {
+  const span = Array.from(document.querySelectorAll('#transcript span.italic')).find(
+    (s) => /^Round \\d+ starts with /.test(s.textContent),
+  );
+  return span ? {text: span.textContent, ws: getComputedStyle(span).whiteSpace} : null;
+})()"""
+
+
+def assert_markdown_xss_dom(dom: dict[str, Any]) -> None:
+    """Verify rendered markdown, KaTeX, Mermaid labels, and XSS stripping.
+
+    Args:
+        dom: Summary dictionary returned by `MARKDOWN_DOM_PROBE_JS`.
+
+    Raises:
+        AssertionError: Any script survived or expected rendered output is missing.
+    """
+    assert dom["xss"] is None, f"XSS executed: {dom}"
+    assert dom["scripts"] == 0, f"script tag survived: {dom}"
+    assert dom["onerrorAttrs"] == 0, f"onerror survived: {dom}"
+    assert dom["jsLinks"] == 0, f"javascript: link survived: {dom}"
+    assert dom["headings"] >= 1 and dom["tables"] >= 1, dom
+    assert dom["katexCount"] >= 2, dom
+    assert dom["mermaidLoaded"] is True, dom
+    assert "Alpha" in dom["mermaidText"] and "Beta" in dom["mermaidText"], (
+        f"mermaid labels stripped from SVG: {dom['mermaidText'][:200]}"
+    )
+
+
+def assert_roster_badges(
+    actual: dict[str, str | None],
+    expected: dict[str, str] = EXPECTED_ROSTER_BADGES,
+    wait_hold_s: Any = None,
+) -> None:
+    """Verify every seat state badge matches the expected state map.
+
+    Args:
+        actual: Observed seat-to-badge mapping collected from the roster DOM.
+        expected: Expected seat-to-badge mapping; defaults to `EXPECTED_ROSTER_BADGES`.
+        wait_hold_s: Optional hold timeout reported in failure diagnostics.
+
+    Raises:
+        AssertionError: Observed badges differ from `expected`.
+    """
+    assert actual == expected, {
+        "expected": expected,
+        "actual": actual,
+        "wait_hold_s": wait_hold_s,
+    }
+
+
+def assert_hub_entry_whitespace(hub_entry: dict[str, Any] | None) -> None:
+    """Verify a hub transcript entry keeps line breaks via `pre-wrap`.
+
+    Args:
+        hub_entry: Observed span summary with text and whitespace style, or `None`.
+
+    Raises:
+        AssertionError: Entry was absent or did not compute `pre-wrap`.
+    """
+    assert hub_entry is not None, "no hub entry found in the transcript"
+    assert hub_entry["ws"] == "pre-wrap", hub_entry
+
+
+def check_http_assets(base: str) -> None:
+    """Verify `/ui/`, every vendor asset, and every script MIME header.
+
+    Args:
+        base: Base HTTP URL of the running server, without a trailing slash.
+
+    Raises:
+        AssertionError: An asset returned non-200 or an invalid JS MIME header.
+    """
+    for asset in VENDOR_ASSETS:
+        resp = httpx.get(f"{base}{asset}", timeout=5.0)
+        assert resp.status_code == 200, (
+            f"missing vendor asset {asset}: {resp.status_code}"
+        )
+
+    page_resp = httpx.get(f"{base}/ui/", timeout=5.0)
+    assert page_resp.status_code == 200, (
+        f"missing UI page /ui/: {page_resp.status_code}"
+    )
+    script_urls = list(
+        dict.fromkeys(
+            [
+                *extract_script_urls(page_resp.text, f"{base}/ui/"),
+                *(f"{base}{asset}" for asset in VENDOR_ASSETS if asset.endswith(".js")),
+            ]
+        )
+    )
+    for script_url in script_urls:
+        sresp = httpx.get(script_url, timeout=5.0)
+        assert sresp.status_code == 200, (
+            f"missing script asset {script_url}: {sresp.status_code}"
+        )
+        content_type = sresp.headers.get("content-type")
+        assert is_valid_js_mime(content_type), (
+            f"invalid JS MIME type for {script_url}: {content_type!r}"
+        )
 
 JS_MIME_TYPES: frozenset[str] = frozenset({"application/javascript", "text/javascript"})
 
@@ -587,33 +728,8 @@ async def run_cdp_assertions(
             "document.querySelectorAll('#transcript .rt-mermaid-box svg').length >= 1"
         )
 
-        dom = await cdp.eval(
-            """(() => {
-              const svg = document.querySelector('#transcript .rt-mermaid-box svg');
-              const links = Array.from(document.querySelectorAll('#transcript a'));
-              return {
-                xss: window.__xss ?? null,
-                scripts: document.querySelectorAll('#transcript script').length,
-                onerrorAttrs: document.querySelectorAll('#transcript [onerror]').length,
-                jsLinks: links.filter(a => (a.getAttribute('href') || '').startsWith('javascript:')).length,
-                headings: document.querySelectorAll('#transcript h3').length,
-                tables: document.querySelectorAll('#transcript table').length,
-                katexCount: document.querySelectorAll('#transcript .katex').length,
-                mermaidLoaded: Boolean(window.mermaid),
-                mermaidText: svg ? svg.textContent : '',
-              };
-            })()"""
-        )
-        assert dom["xss"] is None, f"XSS executed: {dom}"
-        assert dom["scripts"] == 0, f"script tag survived: {dom}"
-        assert dom["onerrorAttrs"] == 0, f"onerror survived: {dom}"
-        assert dom["jsLinks"] == 0, f"javascript: link survived: {dom}"
-        assert dom["headings"] >= 1 and dom["tables"] >= 1, dom
-        assert dom["katexCount"] >= 2, dom
-        assert dom["mermaidLoaded"] is True, dom
-        assert "Alpha" in dom["mermaidText"] and "Beta" in dom["mermaidText"], (
-            f"mermaid labels stripped from SVG: {dom['mermaidText'][:200]}"
-        )
+        dom = await cdp.eval(MARKDOWN_DOM_PROBE_JS)
+        assert_markdown_xss_dom(dom)
         print("PASS markdown, KaTeX, Mermaid labels (Alpha/Beta), and XSS sanitization")
 
         resize = await cdp.eval(
@@ -1037,31 +1153,8 @@ async def run_cdp_assertions(
             "document.getElementById('roster-count').textContent === '7'",
             timeout_s=60.0,
         )
-        roster_badges = await cdp.eval(
-            """(() => {
-              const badges = {};
-              document.querySelectorAll('#roster-list li').forEach((row) => {
-                const name = row.querySelector('.font-semibold')?.textContent || '?';
-                const chip = row.querySelector('[data-seat-state]');
-                badges[name] = chip ? chip.dataset.seatState : null;
-              });
-              return badges;
-            })()"""
-        )
-        expected_badges = {
-            "Vacant-Seat": "vacant",
-            "Token-Holder": "your turn",
-            "Leaving-Seat": "leaving",
-            "Heads-Down-Seat": "heads down",
-            "Skipped-Seat": "skipped",
-            "Quiet-Seat": "quiet",
-            "Waiting-Seat": "waiting",
-        }
-        assert roster_badges == expected_badges, {
-            "expected": expected_badges,
-            "actual": roster_badges,
-            "wait_hold_s": roster_setup["waitHoldS"],
-        }
+        roster_badges = await cdp.eval(ROSTER_BADGES_PROBE_JS)
+        assert_roster_badges(roster_badges, wait_hold_s=roster_setup["waitHoldS"])
         await cdp.eval(
             "(() => {"
             "window.__rosterFixture = null;"
@@ -2363,16 +2456,8 @@ async def run_cdp_assertions(
 
         # A hub entry can run to several lines - the catch-up recorded at a pause is a list -
         # so the transcript must keep its line breaks rather than run them into one line.
-        hub_entry = await cdp.eval(
-            """(() => {
-              const span = Array.from(document.querySelectorAll('#transcript span.italic')).find(
-                (s) => /^Round \\d+ starts with /.test(s.textContent),
-              );
-              return span ? {text: span.textContent, ws: getComputedStyle(span).whiteSpace} : null;
-            })()"""
-        )
-        assert hub_entry is not None, "no hub entry found in the transcript"
-        assert hub_entry["ws"] == "pre-wrap", hub_entry
+        hub_entry = await cdp.eval(HUB_ENTRY_PROBE_JS)
+        assert_hub_entry_whitespace(hub_entry)
         print(f"PASS hub entries keep their line breaks: {hub_entry['ws']}")
 
         # Client-side DOM regex transcript filter: supports case-insensitive regex and
@@ -2521,6 +2606,294 @@ async def run_cdp_assertions(
             print(f"PASS saved screenshot to {screenshot_path}")
 
 
+@contextmanager
+def _chrome_process(cdp_port: int, user_data_dir: str) -> Iterator[str]:
+    """Launch headless Chrome and yield its first CDP page WebSocket URL.
+
+    Args:
+        cdp_port: Unused localhost TCP port for the DevTools server.
+        user_data_dir: Temporary Chrome profile directory path.
+
+    Yields:
+        WebSocket URL string for connecting via CDP.
+    """
+    chrome = subprocess.Popen(
+        [
+            "google-chrome",
+            "--headless=new",
+            f"--remote-debugging-port={cdp_port}",
+            f"--user-data-dir={user_data_dir}",
+            "--no-sandbox",
+            "--disable-gpu",
+            "--window-size=1280,900",
+            "about:blank",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        yield find_page_ws(cdp_port)
+    finally:
+        chrome.terminate()
+        try:
+            chrome.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            chrome.kill()
+            chrome.wait(timeout=5)
+
+
+class _CalibrationServer:
+    """Ephemeral localhost HTTP server providing deterministic UI test fixtures.
+
+    Attributes:
+        base_url: Root localhost URL served by this instance.
+    """
+
+    def __init__(self, mode: str) -> None:
+        """Start an isolated fixture server in the requested failure mode.
+
+        Args:
+            mode: Fixture preset name: `healthy`, `missing_vendor`, `bad_mime`, or
+                `browser_fixtures`.
+        """
+        self._mode = mode
+        handler_cls = self._make_handler(mode)
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
+        port = int(self._server.server_address[1])
+        self.base_url = f"http://127.0.0.1:{port}"
+        self._thread = threading.Thread(
+            target=self._server.serve_forever, daemon=True
+        )
+        self._thread.start()
+
+    @staticmethod
+    def _make_handler(mode: str) -> type[BaseHTTPRequestHandler]:
+        """Build an HTTP handler bound to the given calibration mode."""
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                path = urlparse(self.path).path
+                if mode == "browser_fixtures":
+                    body = _browser_fixture_html(path)
+                    if body is not None:
+                        self._send(200, "text/html; charset=utf-8", body)
+                        return
+                if path == "/ui/":
+                    html = (
+                        "<!doctype html><html><body>"
+                        '<script type="module" src="/ui/static/app.js"></script>'
+                        "</body></html>"
+                    )
+                    self._send(200, "text/html; charset=utf-8", html)
+                    return
+                if path == "/ui/static/app.js":
+                    mime = (
+                        "text/plain"
+                        if mode == "bad_mime"
+                        else "application/javascript"
+                    )
+                    self._send(200, mime, "export {};\n")
+                    return
+                if path in VENDOR_ASSETS:
+                    if mode == "missing_vendor" and path.endswith("purify.min.js"):
+                        self._send(404, "text/plain", "missing vendor asset fixture")
+                        return
+                    mime = (
+                        "text/css"
+                        if path.endswith(".css")
+                        else "application/javascript"
+                    )
+                    self._send(200, mime, "")
+                    return
+                self._send(404, "text/plain", "not found")
+
+            def _send(self, code: int, content_type: str, body: str) -> None:
+                data = body.encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, format: str, *args: object) -> None:
+                del format, args
+
+        return Handler
+
+    def close(self) -> None:
+        """Stop the background server thread and release its listening socket."""
+        self._server.shutdown()
+        self._server.server_close()
+        self._thread.join(timeout=5)
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+
+def _browser_fixture_html(path: str) -> str | None:
+    """Return deliberately broken HTML markup for negative browser calibration anchors."""
+    if path == "/broken/xss":
+        return (
+            "<!doctype html><html><body>"
+            '<div id="transcript"><img src="about:blank" onerror="window.__xss=1"></div>'
+            "</body></html>"
+        )
+    if path == "/broken/roster":
+        badges = dict(EXPECTED_ROSTER_BADGES)
+        badges["Token-Holder"] = "waiting"
+        rows = "".join(
+            f'<li><span class="font-semibold">{name}</span>'
+            f'<span data-seat-state="{state}">{state}</span></li>'
+            for name, state in badges.items()
+        )
+        return f'<!doctype html><html><body><ul id="roster-list">{rows}</ul></body></html>'
+    if path == "/broken/css":
+        return (
+            "<!doctype html><html><body>"
+            '<div id="transcript"><span class="italic" style="white-space: normal">'
+            "Round 1 starts with a\nline break</span></div>"
+            "</body></html>"
+        )
+    if path == "/broken/runtime":
+        return (
+            "<!doctype html><html><body>"
+            '<script>console.error("calibration-console-boom");</script>'
+            "</body></html>"
+        )
+    return None
+
+
+def _expect_assertion_failure(
+    label: str, expected_substring: str, fn: Callable[[], None]
+) -> str:
+    """Run one negative anchor and verify it raises `AssertionError` as expected."""
+    try:
+        fn()
+    except AssertionError as exc:
+        detail = str(exc)
+        assert expected_substring in detail, (
+            f"calibration anchor {label} failed unexpectedly: {detail!r}"
+        )
+        line = f"PASS calibrate: {label}"
+        print(line)
+        return line
+    raise AssertionError(f"calibration anchor {label} unexpectedly passed")
+
+
+async def _expect_async_failure(
+    label: str, expected_substring: str, fn: Callable[[], Awaitable[None]]
+) -> str:
+    """Run one async negative anchor and verify it raises `AssertionError` as expected."""
+    try:
+        await fn()
+    except AssertionError as exc:
+        detail = str(exc)
+        assert expected_substring in detail, (
+            f"calibration anchor {label} failed unexpectedly: {detail!r}"
+        )
+        line = f"PASS calibrate: {label}"
+        print(line)
+        return line
+    raise AssertionError(f"calibration anchor {label} unexpectedly passed")
+
+
+async def _run_browser_calibration(base: str, ws_url: str) -> list[str]:
+    """Drive headless Chrome against broken DOM, CSS, badge, and runtime fixtures."""
+    import websockets
+
+    results: list[str] = []
+    async with websockets.connect(ws_url, max_size=8_000_000) as ws:
+        cdp = CdpClient(ws)
+        await cdp.call("Page.enable")
+        await cdp.call("Runtime.enable")
+        await cdp.call("Network.enable")
+
+        async def check_xss() -> None:
+            cdp.guard = BrowserGuard()
+            await cdp.call("Page.navigate", {"url": f"{base}/broken/xss"})
+            await cdp.wait_until("window.__xss === 1", timeout_s=5.0)
+            dom = await cdp.eval(MARKDOWN_DOM_PROBE_JS)
+            assert_markdown_xss_dom(dom)
+
+        async def check_roster() -> None:
+            cdp.guard = BrowserGuard()
+            await cdp.call("Page.navigate", {"url": f"{base}/broken/roster"})
+            await cdp.wait_until(
+                "document.querySelectorAll('#roster-list [data-seat-state]').length === 7",
+                timeout_s=5.0,
+            )
+            badges = await cdp.eval(ROSTER_BADGES_PROBE_JS)
+            assert_roster_badges(badges)
+
+        async def check_css() -> None:
+            cdp.guard = BrowserGuard()
+            await cdp.call("Page.navigate", {"url": f"{base}/broken/css"})
+            await cdp.wait_until(
+                "document.querySelector('#transcript span.italic') !== null",
+                timeout_s=5.0,
+            )
+            entry = await cdp.eval(HUB_ENTRY_PROBE_JS)
+            assert_hub_entry_whitespace(entry)
+
+        async def check_runtime() -> None:
+            cdp.guard = BrowserGuard()
+            await cdp.call("Page.navigate", {"url": f"{base}/broken/runtime"})
+            await cdp.wait_until("document.readyState === 'complete'", timeout_s=5.0)
+            await asyncio.sleep(0.1)
+            await cdp.assert_no_browser_errors()
+
+        results.append(await _expect_async_failure("xss_unsanitized", "XSS executed", check_xss))
+        results.append(await _expect_async_failure("wrong_roster_badge", "Token-Holder", check_roster))
+        results.append(await _expect_async_failure("broken_hub_css_whitespace", "normal", check_css))
+        results.append(
+            await _expect_async_failure("browser_console_error", "browser guards failed", check_runtime)
+        )
+    return results
+
+
+def run_calibration() -> list[str]:
+    """Run negative calibration anchors to prove `ui_check` fails on broken UI fixtures.
+
+    Returns:
+        Pass status lines printed for each verified calibration anchor.
+
+    Raises:
+        AssertionError: Any broken fixture unexpectedly passed or failed for the wrong reason.
+    """
+    passed: list[str] = []
+    with _CalibrationServer("healthy") as srv:
+        check_http_assets(srv.base_url)
+
+    with _CalibrationServer("missing_vendor") as srv:
+        passed.append(
+            _expect_assertion_failure(
+                "missing_vendor_asset",
+                "missing vendor asset",
+                lambda: check_http_assets(srv.base_url),
+            )
+        )
+    with _CalibrationServer("bad_mime") as srv:
+        passed.append(
+            _expect_assertion_failure(
+                "bad_js_mime",
+                "invalid JS MIME type",
+                lambda: check_http_assets(srv.base_url),
+            )
+        )
+
+    cdp_port = free_port()
+    with (
+        tempfile.TemporaryDirectory() as cdir,
+        _CalibrationServer("browser_fixtures") as srv,
+        _chrome_process(cdp_port, cdir) as ws_url,
+    ):
+        passed.extend(asyncio.run(_run_browser_calibration(srv.base_url, ws_url)))
+    return passed
+
+
 def run_checks(screenshot_path: Path | None) -> None:
     """Launch a temporary hub and headless Chrome, then run all UI assertions.
 
@@ -2541,64 +2914,18 @@ def run_checks(screenshot_path: Path | None) -> None:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
         )
-        chrome: subprocess.Popen[bytes] | None = None
         try:
             base = f"http://127.0.0.1:{hub_port}"
             wait_for_http(f"{base}/status")
-
-            for asset in VENDOR_ASSETS:
-                resp = httpx.get(f"{base}{asset}", timeout=5.0)
-                assert resp.status_code == 200, (
-                    f"missing vendor asset {asset}: {resp.status_code}"
-                )
-
-            page_resp = httpx.get(f"{base}/ui/", timeout=5.0)
-            assert page_resp.status_code == 200, (
-                f"missing UI page /ui/: {page_resp.status_code}"
-            )
-            script_urls = list(
-                dict.fromkeys(
-                    [
-                        *extract_script_urls(page_resp.text, f"{base}/ui/"),
-                        *(f"{base}{asset}" for asset in VENDOR_ASSETS if asset.endswith(".js")),
-                    ]
-                )
-            )
-            for script_url in script_urls:
-                sresp = httpx.get(script_url, timeout=5.0)
-                assert sresp.status_code == 200, (
-                    f"missing script asset {script_url}: {sresp.status_code}"
-                )
-                content_type = sresp.headers.get("content-type")
-                assert is_valid_js_mime(content_type), (
-                    f"invalid JS MIME type for {script_url}: {content_type!r}"
-                )
-
-            chrome = subprocess.Popen(
-                [
-                    "google-chrome",
-                    "--headless=new",
-                    f"--remote-debugging-port={cdp_port}",
-                    f"--user-data-dir={cdir}",
-                    "--no-sandbox",
-                    "--disable-gpu",
-                    "--window-size=1280,900",
-                    "about:blank",
-                ],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            ws_url = find_page_ws(cdp_port)
-            asyncio.run(run_cdp_assertions(base, ws_url, screenshot_path))
+            check_http_assets(base)
+            with _chrome_process(cdp_port, cdir) as ws_url:
+                asyncio.run(run_cdp_assertions(base, ws_url, screenshot_path))
         finally:
-            if chrome is not None:
-                chrome.terminate()
-                chrome.wait(timeout=5)
             stop_hub(hub, wait_s=5)
 
 
 def main() -> int:
-    """Parse CLI options and run the headless Chrome UI check."""
+    """Parse CLI options and run either the live UI check or negative calibration anchors."""
     parser = argparse.ArgumentParser(
         description="Verify the Round Table web UI in Chrome."
     )
@@ -2608,8 +2935,16 @@ def main() -> int:
         default=None,
         help="Optional PNG path to save after hydration and Mermaid rendering settle.",
     )
+    parser.add_argument(
+        "--calibrate",
+        action="store_true",
+        help="Run negative calibration anchors against deliberately broken fixtures.",
+    )
     args = parser.parse_args()
-    run_checks(args.screenshot)
+    if args.calibrate:
+        run_calibration()
+    else:
+        run_checks(args.screenshot)
     return 0
 
 
