@@ -9,11 +9,12 @@ I'll put ideas here as they come to me.
 1. better deterministic filters for frequent console output - data transfer
    object, facade pattern, pipes & filters
    over test / mutation / git output
-2. work redistribution when one participants unexpectedly falls silent
-3. the hub sends participant-specific instructions after a reply. e.g.
+1. work redistribution when one participants unexpectedly falls silent
+1. the hub sends participant-specific instructions after a reply. e.g.
    explicit reminder to qwenflash about the protocol after some number of
    mistakes, mistake counter reset
-4. deterministic post-compaction hook? self-review of previous messages to
+1. What to do with meta-log.md and context-slips.md? compaction, statistics?
+1. deterministic post-compaction hook? self-review of previous messages to
    assess compliance and determine if there is a category of rules &
    procedures that is forgotten most often? deterministic modification to the
    compaction "task" based on project specifics?
