@@ -31,3 +31,7 @@ dev = [
     "ruff>=0.17.6",
     "websockets>=17.4",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = [".*", "build", "dist", "jim"]
