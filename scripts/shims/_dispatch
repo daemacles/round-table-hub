@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Routes a shimmed command through scripts/tool_filters.py without recursing.
+
+set -u
+
+if [ "$#" -lt 1 ]; then
+    printf 'usage: %s <tool-name> [args...]\n' "$0" >&2
+    exit 2
+fi
+
+tool="$1"
+shift
+
+shim_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo_root="$(cd "$shim_dir/../.." && pwd)"
+
+if [ "${ROUNDTABLE_IN_SHIM:-0}" = "1" ] || [ "${ROUNDTABLE_SHIMS_DISABLE:-0}" = "1" ]; then
+    clean_path=""
+    old_ifs="$IFS"
+    IFS=":"
+    for entry in ${PATH:-}; do
+        [ -z "$entry" ] && continue
+        [ "$entry" = "$shim_dir" ] && continue
+        entry_real="$(cd "$entry" 2>/dev/null && pwd)" || entry_real="$entry"
+        [ "$entry_real" = "$shim_dir" ] && continue
+        clean_path="${clean_path:+$clean_path:}$entry"
+    done
+    IFS="$old_ifs"
+    PATH="$clean_path"
+    export PATH
+    exec "$tool" "$@"
+fi
+
+exec python3 "$repo_root/scripts/tool_filters.py" --shim-dir "$shim_dir" "$tool" -- "$@"

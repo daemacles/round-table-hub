@@ -9,10 +9,16 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import subprocess
 import sys
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+import anyio
+from conftest import Agent, start_hub, stop_hub
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = REPO_ROOT / "scripts"
@@ -281,3 +287,185 @@ def test_daily_watch_lifecycle_and_weekly_baseline(tmp_path: Path) -> None:
     assert cli_res.returncode == 0
     assert "Noise telemetry (n=6 total" in cli_res.stdout
     assert "saved=2376B" in cli_res.stdout
+
+
+# PATH shims and join environment reminder tests
+
+
+def test_path_shims_are_executable_valid_bash() -> None:
+    shims = sorted((SCRIPTS_DIR / "shims").iterdir())
+    assert {p.name for p in shims} >= {
+        "_dispatch",
+        "pytest",
+        "ruff",
+        "uv",
+        "gh",
+        "node",
+        "ui_check",
+        "restore_check",
+        "land",
+    }
+    for path in shims:
+        assert os.access(path, os.X_OK), f"{path} must be executable"
+        res = subprocess.run(
+            ["bash", "-n", str(path)], capture_output=True, text=True, check=False
+        )
+        assert res.returncode == 0, res.stderr
+
+
+def test_path_shim_strips_shim_dir_preserves_streams_and_skips_nested_log(
+    tmp_path: Path,
+) -> None:
+    real_bin = tmp_path / "real_bin"
+    real_bin.mkdir()
+    mock_pytest = real_bin / "pytest"
+    mock_pytest.write_text("#!/usr/bin/env bash\necho inner-pytest\n", encoding="utf-8")
+    mock_gh = real_bin / "gh"
+    mock_gh.write_text(
+        "#!/usr/bin/env bash\n"
+        "echo out-line\n"
+        "echo \"path-pytest:$(command -v pytest)\"\n"
+        "echo err-line >&2\n"
+        "pytest --version\n"
+        "exit 4\n",
+        encoding="utf-8",
+    )
+    mock_pytest.chmod(0o755)
+    mock_gh.chmod(0o755)
+
+    log_path = tmp_path / "noise.jsonl"
+    shims_dir = SCRIPTS_DIR / "shims"
+    env = dict(os.environ)
+    env["PATH"] = f"{shims_dir}{os.pathsep}{real_bin}{os.pathsep}{env.get('PATH', '')}"
+    env["ROUNDTABLE_NOISE_LOG"] = str(log_path)
+
+    res = subprocess.run(
+        ["gh", "pr", "list"], env=env, capture_output=True, text=True, check=False
+    )
+    assert res.returncode == 4
+    assert res.stdout == f"out-line\npath-pytest:{mock_pytest}\ninner-pytest\n"
+    assert res.stderr == "err-line\n"
+
+    records = noise_report.load_records(log_path)
+    assert len(records) == 1
+    assert records[0].tool == "gh"
+    assert records[0].filtered is False
+    assert records[0].raw_lines == 4
+
+    # With ROUNDTABLE_IN_SHIM=1 already set, direct invocation logs nothing extra.
+    nested_env = dict(env)
+    nested_env["ROUNDTABLE_IN_SHIM"] = "1"
+    nested = subprocess.run(
+        ["pytest", "--version"],
+        env=nested_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert nested.returncode == 0
+    assert nested.stdout == "inner-pytest\n"
+    assert len(noise_report.load_records(log_path)) == 1
+
+    # Pin run_shim's own PATH stripping even if the shim were not self-bypassing.
+    trap_shims = tmp_path / "trap_shims"
+    trap_shims.mkdir()
+    trap_bin = trap_shims / "toolx"
+    trap_bin.write_text("#!/usr/bin/env bash\necho HIT_TRAP\nexit 9\n", encoding="utf-8")
+    trap_bin.chmod(0o755)
+    real_toolx = real_bin / "toolx"
+    real_toolx.write_text("#!/usr/bin/env bash\necho HIT_REAL\n", encoding="utf-8")
+    real_toolx.chmod(0o755)
+    old_path = os.environ.get("PATH", "")
+    try:
+        os.environ["PATH"] = f"{trap_shims}{os.pathsep}{real_bin}{os.pathsep}{old_path}"
+        report, out_text, _err_text = tool_filters.run_shim(
+            "toolx", [], trap_shims, log_path
+        )
+    finally:
+        os.environ["PATH"] = old_path
+    assert report.code == 0
+    assert out_text == "HIT_REAL\n"
+
+
+def test_path_shim_streams_output_before_process_exits(tmp_path: Path) -> None:
+    real_bin = tmp_path / "real_bin"
+    real_bin.mkdir()
+    go_file = tmp_path / "go"
+    mock_gh = real_bin / "gh"
+    mock_gh.write_text(
+        f"#!{sys.executable}\n"
+        "import sys, time\n"
+        "from pathlib import Path\n"
+        f"go = Path({str(go_file)!r})\n"
+        "print('first', flush=True)\n"
+        "deadline = time.monotonic() + 10.0\n"
+        "while not go.exists() and time.monotonic() < deadline:\n"
+        "    time.sleep(0.02)\n"
+        "print('second', flush=True)\n",
+        encoding="utf-8",
+    )
+    mock_gh.chmod(0o755)
+
+    log_path = tmp_path / "noise.jsonl"
+    shims_dir = SCRIPTS_DIR / "shims"
+    env = dict(os.environ)
+    env["PATH"] = f"{shims_dir}{os.pathsep}{real_bin}{os.pathsep}{env.get('PATH', '')}"
+    env["ROUNDTABLE_NOISE_LOG"] = str(log_path)
+
+    proc = subprocess.Popen(
+        ["gh"],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert proc.stdout is not None
+        lines: queue.Queue[str] = queue.Queue()
+
+        def _read_lines() -> None:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                lines.put(line)
+
+        reader = threading.Thread(target=_read_lines, daemon=True)
+        reader.start()
+
+        # First line must arrive while the child is still blocked on go_file.
+        assert lines.get(timeout=2.0) == "first\n"
+        assert proc.poll() is None
+        go_file.write_text("1", encoding="utf-8")
+        assert lines.get(timeout=2.0) == "second\n"
+        assert proc.wait(timeout=5) == 0
+        reader.join(timeout=2.0)
+    finally:
+        go_file.write_text("1", encoding="utf-8")
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+    deadline = time.monotonic() + 2.0
+    while not log_path.exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    records = noise_report.load_records(log_path)
+    assert len(records) == 1
+    assert records[0].raw_lines == 2
+
+
+def test_join_and_rejoin_carry_environment_setup_reminder(tmp_path: Path) -> None:
+    anyio.run(_check_join_reminder, tmp_path)
+
+
+async def _check_join_reminder(tmp_path: Path) -> None:
+    hub = start_hub(tmp_path, "--wait-hold-s", "2", "--turn-timeout-s", "5")
+    try:
+        async with Agent(hub.url, "a") as agent:
+            first = await agent.join()
+            assert "Environment check:" in first
+            assert "scripts/shims" in first
+            assert "docs/compaction-hooks.md" in first
+
+            rejoined = await agent.join()
+            assert "Environment check:" in rejoined
+    finally:
+        stop_hub(hub)

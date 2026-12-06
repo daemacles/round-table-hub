@@ -491,6 +491,7 @@ class Hub:
             f"{messages.RULES}\n\nTranscript from entry {result.entries[0].seq if result.entries else '-'}:\n\n"
             f"{messages.render_entries(result.entries)}\n\n{messages.render_open_asks(self.engine.asks())}"
             f"{self._lease_note(name)}"
+            f"{messages.env_setup_reminder()}"
             f"Next: {messages.next_after_join(result.more_from, result.skipped)}"
         )
 

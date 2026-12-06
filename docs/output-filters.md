@@ -23,6 +23,24 @@ Override the log file location with `ROUNDTABLE_NOISE_LOG` if needed, or pass
 `--json` to `scripts/tool_filters.py <tool> --json -- <command...>` to read the
 structured `ToolReport` DTO directly.
 
+## PATH shims
+
+Put `scripts/shims/` first on `PATH` so normal tool calls log automatically
+without per-harness hook setup:
+
+```bash
+export PATH="$PWD/scripts/shims:$PATH"
+```
+
+Included shims cover `pytest`, `ruff`, `uv`, `gh`, `node`, `ui_check`,
+`restore_check`, and `land`. Shims strip `scripts/shims/` from child `PATH` and
+set `ROUNDTABLE_IN_SHIM=1`, so nested calls inside another tool bypass shims
+without recursing or logging duplicates. Set `ROUNDTABLE_SHIMS_DISABLE=1` to
+bypass shims temporarily. Core shells and version control (`git`, `python3`,
+`bash`) stay unshimmed so `tool_filters.py` and git helpers run unintercepted.
+To add another command shim, link or copy the four-line launcher calling
+`_dispatch` in `scripts/shims/`.
+
 ## Daily and weekly noise report
 
 Inspect `.tool-noise.jsonl` with:
