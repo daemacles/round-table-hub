@@ -49,6 +49,11 @@ def test_parse_collapsed_sidebar_sections_filters_unknown_names() -> None:
     assert corrupt == []
 
 
+def test_sidebar_sections_puts_roster_first() -> None:
+    sections = _call_panel_helpers("sidebar.SIDEBAR_SECTIONS")
+    assert sections == ["roster", "tasks", "asks", "controls", "alerts", "limits"]
+
+
 def test_seat_badge_covers_all_seven_states_in_precedence_order() -> None:
     now_iso = "2026-12-05T12:00:00Z"
     future_iso = "2026-12-05T12:10:00Z"

@@ -91,8 +91,24 @@
 
     <!-- Unified collapsible sidebar -->
     <aside id="settings-panel" aria-label="Sidebar" class="w-80 lg:w-96 shrink-0 border-l border-slate-800 bg-slate-900/95 overflow-y-auto p-4 space-y-4">
+      <!-- Roster -->
+      <section id="sidebar-section-roster" aria-labelledby="roster-heading" class="space-y-2">
+        <button type="button" data-sidebar-toggle="roster" aria-expanded="true" aria-controls="sidebar-body-roster" class="w-full flex items-center justify-between gap-2 text-left cursor-pointer group">
+          <span class="flex items-center gap-1.5 min-w-0">
+            <span data-sidebar-chevron="roster" aria-hidden="true" class="text-slate-500 group-hover:text-slate-300 text-[11px] font-mono">▾</span>
+            <h2 id="roster-heading" class="text-xs font-semibold uppercase tracking-wider text-slate-400 group-hover:text-slate-200">Roster</h2>
+          </span>
+          <span id="roster-count" class="text-xs font-mono text-slate-500">0</span>
+        </button>
+        <div id="sidebar-body-roster" data-sidebar-body="roster">
+          <ul id="roster-list" class="space-y-2 text-xs">
+            <li class="text-slate-500 italic">No agents have joined.</li>
+          </ul>
+        </div>
+      </section>
+
       <!-- Tasks -->
-      <section id="sidebar-section-tasks" aria-labelledby="tasks-heading" class="space-y-2.5">
+      <section id="sidebar-section-tasks" aria-labelledby="tasks-heading" class="border-t border-slate-800 pt-3.5 space-y-2.5">
         <div class="flex items-center justify-between gap-2">
           <button type="button" data-sidebar-toggle="tasks" aria-expanded="true" aria-controls="sidebar-body-tasks" class="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer group">
             <span data-sidebar-chevron="tasks" aria-hidden="true" class="text-slate-500 group-hover:text-slate-300 text-[11px] font-mono">▾</span>
@@ -136,22 +152,6 @@
             <h3 class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Completed</h3>
             <ul id="asks-closed-list" class="space-y-1.5 text-xs"></ul>
           </section>
-        </div>
-      </section>
-
-      <!-- Roster -->
-      <section id="sidebar-section-roster" aria-labelledby="roster-heading" class="border-t border-slate-800 pt-3.5 space-y-2">
-        <button type="button" data-sidebar-toggle="roster" aria-expanded="true" aria-controls="sidebar-body-roster" class="w-full flex items-center justify-between gap-2 text-left cursor-pointer group">
-          <span class="flex items-center gap-1.5 min-w-0">
-            <span data-sidebar-chevron="roster" aria-hidden="true" class="text-slate-500 group-hover:text-slate-300 text-[11px] font-mono">▾</span>
-            <h2 id="roster-heading" class="text-xs font-semibold uppercase tracking-wider text-slate-400 group-hover:text-slate-200">Roster</h2>
-          </span>
-          <span id="roster-count" class="text-xs font-mono text-slate-500">0</span>
-        </button>
-        <div id="sidebar-body-roster" data-sidebar-body="roster">
-          <ul id="roster-list" class="space-y-2 text-xs">
-            <li class="text-slate-500 italic">No agents have joined.</li>
-          </ul>
         </div>
       </section>
 

@@ -1,7 +1,7 @@
 """Tests for pure tasks and asks drawer helpers in `tasks.js` and `asks.js`.
 
-Exercises `formatLeaseRemaining`, `taskStatusDisplay`, and `asksSignature` under Node ESM without
-requiring browser DOM APIs.
+Exercises `formatLeaseRemaining`, `taskStatusDisplay`, `sortTasksDesc`, `asksSignature`, and
+`sortAsksDesc` under Node ESM without requiring browser DOM APIs.
 """
 
 import json
@@ -67,3 +67,50 @@ def test_asks_signature_joins_id_status_and_text() -> None:
         "])"
     )
     assert sig == "A1:open:first|A2:open:second"
+
+
+def test_sort_tasks_desc_orders_newest_first_without_mutating() -> None:
+    res = _call_drawer_helpers(
+        "(() => {"
+        "const raw = ["
+        "{ id: 'T1', seq: 10 },"
+        "{ id: 'T10', seq: 40 },"
+        "{ id: 'T2', seq: 20 },"
+        "{ id: 'T9', seq: 30 },"
+        "{ id: 'X', seq: 5 },"
+        "{ id: 'Y', seq: 15 }"
+        "];"
+        "const sorted = tasks.sortTasksDesc(raw);"
+        "return {"
+        "sorted: sorted.map((t) => t.id),"
+        "raw: raw.map((t) => t.id)"
+        "};"
+        "})()"
+    )
+    assert res == {
+        "sorted": ["T10", "T9", "T2", "T1", "Y", "X"],
+        "raw": ["T1", "T10", "T2", "T9", "X", "Y"],
+    }
+
+
+def test_sort_asks_desc_orders_newest_first_without_mutating() -> None:
+    res = _call_drawer_helpers(
+        "(() => {"
+        "const raw = ["
+        "{ id: 'A1', seq: 10 },"
+        "{ id: 'A10', seq: 40 },"
+        "{ id: 'A2', seq: 20 },"
+        "{ id: 'X', seq: 5 },"
+        "{ id: 'Y', seq: 15 }"
+        "];"
+        "const sorted = asks.sortAsksDesc(raw);"
+        "return {"
+        "sorted: sorted.map((a) => a.id),"
+        "raw: raw.map((a) => a.id)"
+        "};"
+        "})()"
+    )
+    assert res == {
+        "sorted": ["A10", "A2", "A1", "Y", "X"],
+        "raw": ["A1", "A10", "A2", "X", "Y"],
+    }
