@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "ROUNDTABLE_SEAT=Claude ROUNDTABLE_HUB_URL=http://127.0.0.1:8765 ./hooks/report-compacted.sh"
+          }
+        ]
+      }
+    ]
+  }
+}
