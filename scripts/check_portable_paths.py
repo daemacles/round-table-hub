@@ -15,6 +15,9 @@ UTF-8 text are skipped. So are the files the dexiotites installer owns, which a 
 not edit: the paths in the `files` table of `.dexiotites.json`. Every check script the
 installer ships leaves those files out in the same way.
 
+The script also prints a note when the project has files in a language that its commenting
+guide was not compiled for; see `new_languages`. The note does not change the exit status.
+
 Two ways to accept a path that is correct as written, such as a container's own home folder:
 
     - put `portable-paths: allow` on the same line, in a comment;
@@ -50,6 +53,22 @@ _PLACEHOLDERS = {"user", "username", "users", "name", "you", "me", "example", "s
 ALLOW_MARK = "portable-paths: allow"
 IGNORE_FILE = ".portable-paths-ignore"
 MANIFEST = ".dexiotites.json"
+# Copies of the installer's tables of the same names; a test in dexiotites compares them.
+LANGUAGES: dict[str, tuple[str, ...]] = {
+    "Kotlin": (".kt", ".kts"),
+    "Rust": (".rs",),
+    "Python": (".py",),
+    "Lua": (".lua",),
+    "C++": (".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx", ".ipp", ".h"),
+    "TypeScript": (".ts", ".mts", ".cts", ".tsx"),
+    "JavaScript": (".js", ".mjs", ".cjs", ".jsx"),
+}
+OTHER_SUFFIXES = (
+    ".c", ".go", ".java", ".cs", ".swift", ".m", ".mm", ".rb",
+    ".php", ".pl", ".sh", ".bash", ".zsh", ".fish", ".ps1", ".r", ".jl", ".scala", ".dart",
+    ".ex", ".exs", ".erl", ".hs", ".ml", ".fs", ".zig", ".nim", ".sql", ".vue", ".svelte",
+)
+SKIP_DIRS = {"target", "build", "node_modules", "dist", "venv", "__pycache__"}
 
 
 def check_text(text: str, label: str) -> list[str]:
@@ -107,11 +126,12 @@ def installed_files(root: Path) -> set[str]:
     return set(files) if isinstance(files, dict) else set()
 
 
-def files_to_check(root: Path) -> list[Path]:
+def files_to_check(root: Path, use_ignore_file: bool = True) -> list[Path]:
     """Lists the files to check below a directory, in a stable order.
 
     Args:
         root: The directory to search.
+        use_ignore_file: False to keep the files that `ignore_patterns` would leave out.
 
     Returns:
         Paths relative to `root`: the files git tracks or would add, or every file outside
@@ -131,7 +151,7 @@ def files_to_check(root: Path) -> list[Path]:
     else:
         paths = [p.relative_to(root) for p in root.rglob("*")
                  if not any(part.startswith(".") for part in p.relative_to(root).parts[:-1])]
-    skip, owned = ignore_patterns(root), installed_files(root)
+    skip, owned = (ignore_patterns(root) if use_ignore_file else []), installed_files(root)
 
     def wanted(path: Path) -> bool:
         name = path.as_posix()
@@ -147,6 +167,37 @@ def files_to_check(root: Path) -> list[Path]:
     return sorted(p for p in paths if wanted(p))
 
 
+def new_languages(root: Path) -> list[str]:
+    """Names the languages the project has files in but was given no commenting rules for.
+
+    The installer writes `docs/COMMENTING.md` with rules for the languages it found, and
+    records them in its manifest. A language that appears later has no rules until the
+    installer runs again.
+
+    Args:
+        root: The project's root directory.
+
+    Returns:
+        Names from `LANGUAGES`, and "other languages" for source in a language that table
+        does not list. Empty when there is no manifest, or it records no languages. A
+        language the manifest says was left out by choice is not named.
+    """
+    try:
+        manifest = json.loads((root / MANIFEST).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    have = manifest.get("languages") if isinstance(manifest, dict) else None
+    if not isinstance(have, list):
+        return []
+    settled = {*have, *manifest.get("languages_excluded", [])}
+    suffixes = {path.suffix.lower() for path in files_to_check(root, use_ignore_file=False)
+                if not any(part.startswith(".") or part in SKIP_DIRS for part in path.parts[:-1])}
+    new = [name for name, wanted in LANGUAGES.items() if suffixes.intersection(wanted) and name not in settled]
+    if suffixes.intersection(OTHER_SUFFIXES) and "Other" not in settled:
+        new.append("other languages")
+    return new
+
+
 def main(argv: list[str]) -> int:
     """Checks every tracked text file below the directory named on the command line.
 
@@ -160,6 +211,11 @@ def main(argv: list[str]) -> int:
     if not root.is_dir():
         print(f"check_portable_paths: not a directory: {root}", file=sys.stderr)
         return 2
+    new = new_languages(root)
+    if new:
+        # A note, not a finding: the exit status is unchanged.
+        print(f"note: this project now has files in {', '.join(new)}, and docs/COMMENTING.md holds no "
+              "rules for them. Rerun the dexiotites installer (install.py) to add them.")
     findings: list[str] = []
     checked = 0                     # files read as text; binary and unreadable files do not count
     for rel in files_to_check(root):

@@ -194,6 +194,23 @@ good enough, whether a milestone is met.
 - Neither script checks a file the dexiotites installer owns. Each prints how
   many files it read, or `no files to check` when it read none.
 
+**Bug patterns.** `python3 scripts/check_bug_patterns.py .` must also pass
+before you finish any change.
+
+- It runs one linter per language the project has, for bug patterns only: code
+  that is almost certainly a mistake whatever the project's style. The tools
+  are ruff (Python), clippy (Rust), clang-tidy (C++), detekt (Kotlin) and Biome
+  (TypeScript, JavaScript). The script holds each tool's rule selection, so the
+  project's own linter settings neither change the result nor are changed.
+- Fix the code. A finding that is intended is silenced where it occurs, with the
+  tool's own marker and the reason on the same line. Never widen the script's
+  ignore file, `.bug-lint-ignore`, to hide a finding: it is for code the project
+  did not write.
+- Exit status 2 means a tool is not installed or could not run. That is not a
+  pass: say so in your report, with the script's message.
+- clang-tidy needs the project's compile flags, from `compile_commands.json` or
+  `compile_flags.txt`. Errors about missing headers mean it did not get them.
+
 The other sections have no mechanical gate. The project's own checks enforce
 section 2, and review enforces the rest.
 
@@ -269,16 +286,8 @@ from written specs, or which build the tooling that runs agents:
 - `docs/AGENT-HARNESSES.md`: agent tool design, run telemetry, standing prompt
   rules and benchmark discipline.
 
-## References (for the human reader)
+## Sources
 
-> **Note to AI agents:** this section is for the human maintainer's further
-> reading. You do
-> not need to fetch or read these sources; the rules above are self-contained.
-
-1. Humble, J., & Farley, D. (2010). *Continuous Delivery: Reliable Software
-   Releases through Build, Test, and Deployment Automation*. Addison-Wesley.
-   (Acceptance tests as production code; section 3.)
-2. Chillarege, R., et al. (1992). "Orthogonal Defect Classification: A Concept
-   for In-Process Measurements." *IEEE Transactions on Software Engineering*,
-   18(11), 943–956. (Classifying a defect by where it entered and what missed
-   it; section 7.)
+The sources this guide cites by number, and further reading for the human
+reader, are in its master copy:
+https://github.com/daemacles/dexiotites/blob/main/instructions/SOFTWARE-ENGINEERING.md

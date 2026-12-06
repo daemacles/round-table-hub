@@ -2,14 +2,13 @@
 
 This guide is for AI coding agents and the humans who review their work. It
 applies to all source in the project it is installed in (conventionally at
-`docs/COMMENTING.md`). Language-specific rules for Kotlin, Rust, Python and Lua
-are in section 6; the linters that enforce the mechanical part of this guide are
-in section 8.
+`docs/COMMENTING.md`). Rules for each language the project uses are in section
+6; the linters that enforce the mechanical part of this guide are in section 8.
 
 ## 1. Who the comments are for
 
-The reader is an experienced engineer who can read Kotlin, Rust, Python and Lua
-well enough to follow any line. What they lack is time. **Comments exist so the
+The reader is an experienced engineer who can read the project's languages well
+enough to follow any line. What they lack is time. **Comments exist so the
 reader can understand what a file, type or function is *for*, and how to call
 it, without reading its body.**
 
@@ -32,11 +31,10 @@ At the top of each source file: what the file is for and its place in the
 system: what feeds it, what consumes its output, and the main types it defines.
 A few sentences, not an essay.
 
-- Kotlin: a `/* ... */` block above `package`.
-- Rust: `//!` module docs.
 - Python: a module docstring.
-- Lua: a `--` comment block (or `--[[ ... ]]`) at the top, followed by a blank
-  line. Not `---`, which marks a doc comment for the next declaration.
+- JavaScript: a `/** ... */` block at the top with `@file`.
+- Other languages: a comment block at the top of the file, in the form section
+  6 gives.
 
 ### 2.2 Types (classes, interfaces, objects, enums, data classes, structs, traits)
 Every non-trivial type, **including private ones**, gets a doc comment stating:
@@ -139,25 +137,6 @@ one up.
 
 ## 6. Language specifics
 
-### Kotlin
-- Doc comments are KDoc: `/** ... */` directly above the declaration, Markdown
-  formatting.
-- Use `@property` for visible (`public`, `internal`, `protected`)
-  primary-constructor `val`/`var` properties, `@param` for `private` constructor
-  properties and plain parameters, `@return`, `@throws`. Link symbols with
-  `[Name]` or `[Type.member]`.
-- **Never put `/*` inside a comment** (e.g. a glob like `src/**/*.kt`). Kotlin
-  block comments nest, so this opens a new comment and breaks compilation. Write
-  `src/**` + "`.kt` files" or use a `//` comment.
-
-### Rust
-- `//!` for module/crate docs, `///` for items. Use the standard sections where
-  they apply: `# Errors`, `# Panics`, `# Safety`, `# Examples`.
-- Every `unsafe` block is preceded by `// SAFETY:` explaining why its
-  preconditions hold.
-- **Code blocks in `///` and `//!` are compiled and run as doctests.** Mark
-  anything that is not runnable Rust as ` ```text ` or ` ```ignore `.
-
 ### Python
 - Docstrings (Google style: `Args:`, `Returns:`, `Raises:`, `Attributes:`). Type
   hints don't replace units: write `distance_m: float` or state "meters" in the
@@ -165,56 +144,40 @@ one up.
   `Attributes:` section, `#` comments, or attribute docstrings immediately below
   the field.
 
-### Lua
-- Doc comments are `---` lines directly above the declaration, using LuaLS
-  (LuaCATS) annotations: a description, then `---@param name type description`
-  for each parameter (`name?` when it may be `nil`), and
-  `---@return type name description` for each return value, one line per value.
-  Describe a table's shape with `---@class Name` and one
-  `---@field name type description` per field.
-- Keep plain `--` for file headers and implementation comments; `---` is read as
-  documentation.
-- State the failure convention for every fallible function: whether it raises
-  with `error()` or returns `nil, message`. Callers cannot tell from the
-  signature.
-- **A long comment ends at the first matching bracket.** `--[[ ... ]]` stops at
-  the first `]]` (for example in `t[a[1]]`), and long comments don't nest. If
-  the text contains `]]`, use a level: `--[==[ ... ]==]`.
+### JavaScript
+- Doc comments are JSDoc: `/** ... */` directly above the declaration.
+- Use `@param {type} name description` for each parameter, with `[name]` when
+  it is optional; `@returns {type} description`; and `@throws {type}` for each
+  error a caller should handle. The type belongs in the comment, because the
+  signature has none. Describe an object's shape once with `@typedef` and
+  `@property`, and refer to it by name.
+- State what a returned promise resolves to and when it rejects. Say whether a
+  function changes an argument it was given.
+- **Block comments do not nest.** The first `*/` ends the comment, also inside
+  a path, a pattern such as `src/*/index.js`, or a regular expression. Write
+  such text in a `//` comment, or reword it.
+- A `//` comment is never documentation. Tools read only `/** ... */`.
 
-## 7. Example (Kotlin, from the GneissFind project)
+### Other languages
+These rules are for a language that has no part of its own in this section.
+- Write doc comments in the form the language's standard documentation tool
+  reads, directly above the declaration. If the language has no such tool, use
+  its ordinary comment syntax in the same place.
+- Sections 1 to 5 and section 10 apply unchanged: a file header, a contract for
+  every non-trivial type and function, units, and reasons that come from a
+  source.
+- Name each parameter and the return value with the tags that tool defines. If
+  it defines none, write one line per parameter: its name, then its meaning.
+- Before saving, check that the comment's text does not contain the sequence
+  that ends a comment in that language.
+- No doc linter is installed for these languages, and the `annotate-code`
+  checker reports their files as `SKIP`. Say in your report that their comments
+  were not checked mechanically.
 
-Before: generated code. The doc lists spec numbers, says nothing about
-parameters or return value, and leaves the threading contract out.
+## 7. Example
 
-```kotlin
-/**
- * World-locked multi-frame spatial voter & ARCore/VIO walk-speed gate:
- *  - Maintains a rolling window of `M = 6` sweeps (`windowSize = 6`).
- *  - Associates detections falling within a `40 mm` (`0.040 m`) 3D ground radius.
- */
-class TemporalTargetTracker(
-    private val minVotesToConfirm: Int = DEFAULT_MIN_VOTES,
-```
-
-After: purpose first, constants linked rather than copied, contract stated.
-
-```kotlin
-/**
- * Turns noisy per-sweep detections into confirmed stone targets by requiring each stone to be
- * re-detected at the same place on the ground in several recent sweeps. Also classifies the
- * user's walking speed against the over-speed limit.
- *
- * Votes are counted in sweeps, not seconds, so the window's wall-clock length depends on the
- * sweep rate.
- *
- * Thread safety: [updateSweep] and [reset] are synchronized.
- *
- * @param minVotesToConfirm N in N-of-M voting: hits within the window needed to confirm a track.
- * @param rollingWindowSweeps M: how many of the most recent sweeps count toward votes.
- * @param clusterRadiusMeters Maximum world-space distance (m) at which a detection and a track
- *   are treated as the same stone.
- */
-```
+A worked before-and-after example is installed for the languages that have one.
+So far that is Kotlin.
 
 ## 8. Enforcement with doc linters (Tier 1)
 
@@ -228,19 +191,23 @@ fails on documentation findings only:
 
 | Language | Tool and config | Finish-gate command (must pass) |
 |---|---|---|
-| Kotlin | detekt 2.0, `detekt-comments.yml` | `./gradlew detekt` |
-| Rust | rustc, clippy and rustdoc lints, `rust-cargo-lints.toml` | `cargo clippy --all-targets -- -D missing_docs` and `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps` |
 | Python | ruff (pydocstyle, Google convention), `ruff-docstrings.toml` | `ruff check --select D .` |
-| Lua | lua-language-server (LuaLS), `luarc-docs.json`; `check_lua_docs.py` for the functions LuaLS passes | `lua-language-server --check=. --checklevel=Warning --configpath=.luarc.json` and `python3 scripts/check_lua_docs.py .` |
+| JavaScript | `check_js_docs.py` | `python3 scripts/check_js_docs.py .` |
 
-LuaLS checks only global functions and local functions assigned to a field of
-the module table. `check_lua_docs.py` checks every named function, so a script
-that returns a table of local functions is covered too.
+A language with no row here has no doc linter; review is its only check.
+
+`check_js_docs.py` requires a header comment on every file, and a `/** ... */`
+comment with one `@param` line per plain parameter on every top-level function
+and class, every function assigned to a top-level variable, every exported
+TypeScript type, and every method that is not private. It does not check
+functions declared inside other functions. Code the project did not write is
+listed in `.js-docs-ignore`. In a file with JSX, a quote or `//` in the text
+between tags can hide the rest of that line from the check.
 
 - **New projects:** the gate must pass before you finish any change.
 - **Projects that adopted the linter after code existed:** fix every finding in
   the files you changed; pre-existing findings elsewhere are not part of your
-  change. (Kotlin projects record them in a detekt baseline file instead.)
+  change.
 - Fix findings by writing real documentation. Never satisfy a linter with
   placeholder text, and never suppress a finding unless the user agrees.
 
@@ -404,75 +371,8 @@ per doc comment and prints a score. It judges form only, so its report is
 advisory. Whether the purpose is plain and the caller's contract complete is
 judged by reading, with that report as input.
 
-## Exemplar codebases (for the human reader)
+## Sources
 
-These are well known for comments that teach the reader. They are worth browsing
-for calibration.
-
-| Project | Language | What to look at |
-|---|---|---|
-| SQLite (`src/`) | C | The project states its source is over a third comments: object meanings, invariants, and intent at the top of every function. |
-| Redis | C | Function, design and "teacher" comments. Antirez's essay (below) uses Redis as its worked examples. |
-| `regex-automata` (BurntSushi) | Rust | Long `//!` module docs explaining the design before any code, and the regex internals written up as a library. |
-| Rust `core` / `std` | Rust | Canonical `# Safety` / `# Panics` sections and `// SAFETY:` comments. |
-| `kotlinx.coroutines` | Kotlin | Thorough KDoc on concurrency contracts: cancellation, threading, and exception behavior. |
-| AndroidX (Jetpack) | Kotlin | Follows the AndroidX KDoc guideline that every parameter and property is documented. |
-| PostgreSQL (`src/backend/access/nbtree/README` and neighbors) | C | Per-subsystem design READMEs next to the code: design comments at directory scale. |
-| Neovim (`runtime/lua/vim/`) | Lua | Public functions documented with LuaLS annotations from a fixed template; the help pages are generated from them. |
-
-## References (for the human reader)
-
-> **Note to AI agents:** this section is for the human maintainer's further
-> reading. You do not
-> need to fetch or read these sources; the rules above are self-contained.
-
-1. Ousterhout, J. (2018; 2nd ed. 2021). *A Philosophy of Software Design*.
-   Yaknyam Press. Ch. 12 "Why Write Comments? The Four Excuses", Ch. 13
-   "Comments Should Describe Things that Aren't Obvious from the Code", Ch. 15
-   "Write the Comments First", Ch. 16 "Modifying Existing Code". The source of
-   the interface/implementation comment split used in §2.
-2. Ousterhout, J. CS 190 lecture notes, "Writing Comments", Stanford University.
-   https://web.stanford.edu/~ouster/cgi-bin/cs190-winter18/lecture.php?topic=comments
-3. Sanfilippo, S. ("antirez") (2018). "Writing system software: code comments."
-   http://antirez.com/news/124 — A taxonomy of nine comment types (function,
-   design, why, teacher, checklist, guide, trivial, debt, backup), drawn from
-   Redis.
-4. McConnell, S. (2004). *Code Complete*, 2nd ed., Microsoft Press. Ch. 32
-   "Self-Documenting Code".
-5. Knuth, D. E. (1984). "Literate Programming." *The Computer Journal* 27(2),
-   97–111. The origin of writing programs as explanations for human readers.
-6. Rust API Guidelines, "Documentation" (C-CRATE-DOC, C-EXAMPLE, C-FAILURE,
-   C-LINK). https://rust-lang.github.io/api-guidelines/documentation.html
-7. Rust RFC 1574, "More API Documentation Conventions" (standard section
-   headings).
-   https://rust-lang.github.io/rfcs/1574-more-api-documentation-conventions.html
-8. Microsoft, *Pragmatic Rust Guidelines*, M-CANONICAL-DOCS.
-   https://microsoft.github.io/rust-guidelines/guidelines/docs/
-9. JetBrains, "Document Kotlin code: KDoc."
-   https://kotlinlang.org/docs/kotlin-doc.html
-10. Android Open Source Project, "Kotlin documentation (KDoc) guidelines"
-    (AndroidX).
-    https://android.googlesource.com/platform/frameworks/support/+/HEAD/docs/kdoc_guidelines.md
-11. LuaLS, "Annotations" (the LuaCATS format used in section 6).
-    https://luals.github.io/wiki/annotations/
-12. Neovim, "Lua documentation" developer guidelines (`:help dev-lua-doc`): the
-    template Neovim uses for Lua function docs.
-13. Ierusalimschy, R., de Figueiredo, L. H., Celes, W. *Lua 5.4 Reference
-    Manual*, §3.1 "Lexical Conventions" (comments and long brackets).
-    https://www.lua.org/manual/5.4/manual.html#3.1
-14. detekt, "Comments rule set." https://detekt.dev/docs/rules/comments
-15. Clippy lint list (`missing_errors_doc`, `missing_panics_doc`,
-    `missing_safety_doc`, `undocumented_unsafe_blocks`).
-    https://rust-lang.github.io/rust-clippy/master/
-16. Ruff, pydocstyle rules and the `convention` setting.
-    https://docs.astral.sh/ruff/rules/#pydocstyle-d
-17. LuaLS, "Diagnostics" (`missing-global-doc`, `missing-local-export-doc`,
-    `incomplete-signature-doc`). https://luals.github.io/wiki/diagnostics/
-18. antirez (Salvatore Sanfilippo), "Writing system software: code comments"
-    (the kinds of comment in section 10.6, and comments as a way to lower the
-    reader's load). https://antirez.com/news/124
-19. Cowan, N., "The magical number 4 in short-term memory", Behavioral and Brain
-    Sciences 24 (2001); Chandler, P. and Sweller, J., "The split-attention
-    effect as a factor in the design of instruction", British Journal of
-    Educational Psychology 62 (1992) (the working-memory budget and the no-jump
-    rule in section 10).
+The sources this guide cites by number, and further reading for the human
+reader, are in its master copy:
+https://github.com/daemacles/dexiotites/blob/main/instructions/COMMENTING.md

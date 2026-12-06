@@ -11,7 +11,8 @@ Usage:
     python3 comment_load.py [--fail-over SCORE] FILE [FILE ...]
 
 Doc comments recognized: `/** ... */` (Kotlin), `///` and `//!` runs (Rust), triple-quoted
-docstrings (Python), `---` runs (Lua). Other file types are reported as SKIP.
+docstrings (Python), `---` runs (Lua), `/** ... */`, `/*! ... */`, `///` and `//!` (C++), and
+`/** ... */` (JavaScript, TypeScript). Other file types are reported as SKIP.
 
 Warnings (the number in brackets is the rule in section 10):
     W1 [10.2.1]  first sentence contains a code name, a number or a path
@@ -35,7 +36,7 @@ import re
 import sys
 from pathlib import Path
 
-# Per file suffix: a pattern whose group 1 is one doc comment's raw text.
+# Per file suffix: a pattern whose matching group is one doc comment's raw text.
 DOC_PATTERNS = {
     ".kt": re.compile(r"/\*\*(.*?)\*/", re.S),
     ".kts": re.compile(r"/\*\*(.*?)\*/", re.S),
@@ -43,6 +44,12 @@ DOC_PATTERNS = {
     ".py": re.compile(r'^[ \t]*[rR]?"""(.*?)"""', re.S | re.M),
     ".lua": re.compile(r"((?:^[ \t]*---[^\n]*\n)+)", re.M),
 }
+# C++ has two doc-comment forms, so its pattern has two groups; the one that matched is used.
+_CPP_DOC = re.compile(r"/\*[*!](.*?)\*/|((?:^[ \t]*//[/!][^\n]*\n)+)", re.S | re.M)
+DOC_PATTERNS.update({suffix: _CPP_DOC for suffix in (".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx", ".ipp", ".h")})
+# JSDoc and TSDoc comments have the same form as KDoc.
+DOC_PATTERNS.update({suffix: DOC_PATTERNS[".kt"]
+                     for suffix in (".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx")})
 LINE_PREFIX = re.compile(r"^\s*(?:\*|//[/!]|---)? ?")
 TAG_LINE = re.compile(r"^\s*(?:[@\\]\w+|---@|\w[\w ]*:\s*$|#+ )")
 CODE_NAME = re.compile(r"`[^`\n]+`|\[[A-Za-z_][\w.]*\]")
@@ -143,8 +150,9 @@ def report(path: Path) -> tuple[int, int, list[str]] | None:
     private = set(PRIVATE_DECL.findall(source)) if path.suffix in (".kt", ".kts") else set()
     total, lines = 0, []
     for match in pattern.finditer(source):
-        first_line = source.count("\n", 0, match.start(1)) + 1
-        for index, (offset, text) in enumerate(sentences(prose_lines(match.group(1)))):
+        group = match.lastindex or 1
+        first_line = source.count("\n", 0, match.start(group)) + 1
+        for index, (offset, text) in enumerate(sentences(prose_lines(match.group(group)))):
             total += 1
             for check in check_sentence(text, index == 0, private):
                 excerpt = text if len(text) <= 70 else text[:67] + "..."
