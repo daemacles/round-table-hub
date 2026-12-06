@@ -105,6 +105,7 @@ plan at 3363 to 3366. Each row above now stands as follows:
 
 | Row | Outcome |
 |---|---|
+| Friction telemetry on passing runs | Landed as T282: the shims tag empty, piped, repeated and refused runs, and `scripts/seat_friction_report.py` counts them within its time bounds. |
 | Standing-rule lifecycle | Landed as T283: `docs/standing-prompt.md` gives each working rule its evidence and a "retire when" condition. |
 | Evidence-before-score reviews | Landed as T280: the hub refuses a `changes` review whose text cites no file and line, path or entry. |
 | Negative calibration anchors | Landed as T281: `scripts/ui_check.py --calibrate` must fail on six broken fixtures. |
