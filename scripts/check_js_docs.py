@@ -69,7 +69,8 @@ _TS_TYPE = re.compile(rf"export\s+(?:declare\s+)?(?:interface|type|enum|namespac
 _MEMBER = re.compile(rf"((?:(?:public|private|protected|static|async|override|readonly|abstract|get|set)\s+)*)"
                      rf"\*?\s*(#?{_NAME})\s*(?=[(<])")
 _NOT_MEMBERS = {"if", "for", "while", "switch", "catch", "return", "function", "new", "super", "await", "typeof"}
-_PARAM_TAG = re.compile(rf"@param\s+(?:\{{(?:[^{{}}]|\{{(?:[^{{}}]|\{{[^{{}}]*\}})*\}})*\}}\s*)?\[?({_NAME})")
+_PARAM_TAG = re.compile(r"@param\b")
+_PARAM_NAME = re.compile(rf"\s*\[?({_NAME})")
 
 
 def mask(src: str) -> tuple[str, dict[int, str]]:
@@ -164,6 +165,33 @@ def mask(src: str) -> tuple[str, dict[int, str]]:
             else:
                 i, last = i + 1, ("close" if ch in ")]" else "punct")
     return "".join(out), docs
+
+
+def documented_parameters(doc: str) -> set[str]:
+    """Collects the parameter names a doc comment has `@param` lines for.
+
+    Args:
+        doc: The text of one `/** ... */` comment.
+
+    Returns:
+        The name after each `@param`, read past a `{type}` when there is one. The type may
+        hold braces of its own, as in `{Array<{ id: string }>}`. A name in `[name]` or
+        `[name=default]` counts.
+    """
+    names: set[str] = set()
+    for tag in _PARAM_TAG.finditer(doc):
+        at = tag.end()
+        while at < len(doc) and doc[at] in " \t":
+            at += 1
+        if at < len(doc) and doc[at] == "{":
+            end = _closing(doc, at)
+            if end == -1:
+                continue
+            at = end + 1
+        name = _PARAM_NAME.match(doc, at)
+        if name:
+            names.add(name.group(1))
+    return names
 
 
 def _closing(text: str, start: int) -> int:
@@ -269,7 +297,7 @@ def check_text(src: str, label: str) -> list[str]:
         if doc is None:
             findings.append((line_of(start), f"{what} has no `/** */` doc comment"))
         elif params and not re.search(r"@inheritDoc|@override", doc):
-            named = set(_PARAM_TAG.findall(doc))
+            named = documented_parameters(doc)
             for name in params:
                 if name not in named:
                     findings.append((line_of(start), f"{what} has no `@param {name}` line"))

@@ -61,6 +61,8 @@ it before changing code, tests or specs. Core rules:
   and `python3 scripts/check_markdown_width.py .`, and fix every finding.
   Markdown prose wraps at 80 columns; the second command takes `--fix` (§9,
   §11).
+  Also run `python3 scripts/check_bug_patterns.py .` and fix every finding.
+  Its exit status 2 means a linter is missing, which is not a pass (§9).
 <!-- dexiotites:end -->
 
 ## Round-table hub: working rules every agent keeps

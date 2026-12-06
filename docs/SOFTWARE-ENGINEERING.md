@@ -233,6 +233,9 @@ terminal, in a review, in an agent's context.
 - Leave alone what wrapping would break: table rows, fenced code, headings, link
   definitions, lines of HTML and frontmatter. A line with no space to break at,
   such as a long link, stays long.
+- Write each table row on one line, with a cell for every column. A row split
+  across lines, or text that follows a table with no blank line between, is
+  read as rows with the wrong number of cells, and the gate reports it.
 - When you edit a paragraph, rewrap that paragraph. Do not rewrap the rest of
   the file in passing; section 4 gives the reason.
 - Adopting the rule in a project that has long lines is one commit of its own,

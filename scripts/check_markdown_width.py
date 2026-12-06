@@ -11,6 +11,12 @@ space. These lines are never findings, because wrapping them would change what t
     - a line with no space to break at: a long link or a long piece of inline code. A link
       too long for any line counts as one piece, label included, so it is never split.
 
+A table row is exempt only if it is one. A table is a header line followed by a line of
+dashes and pipes with as many cells. Every line after that, up to the first blank line or
+the start of another block, is a row, as GitHub reads it. A row whose number of cells
+differs from the header's is a finding whatever its length: it is a row split across lines,
+text that runs on from the table, or a row with a cell missing. `--fix` never changes one.
+
 Such a prose line is decided when the file is read, and `--fix` does not change the answer:
 it passes, and the run names it as passed, so no line over the limit goes by without a word.
 
@@ -63,6 +69,9 @@ _MARKER = re.compile(r"^(\s*)((?:>\s?)*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|(?:
 # Lines that are a block of their own and are never wrapped or joined to a neighbour.
 _STANDALONE = re.compile(r"^\s*(#{1,6}\s|\||<|\[[^\]]+\]:\s|(?:[-*_]\s*){3,}$|={3,}\s*$|-{3,}\s*$)")
 # A word that would start a list, a heading or a quotation if it began a line.
+# The line under a table's header: cells of dashes, each with an optional colon at either end.
+_DELIMITER = re.compile(r"^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$")
+_UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
 _RISKY_START = re.compile(r"^([-*+>]|#{1,6}|\d+[.)])$")
 
 
@@ -249,6 +258,54 @@ def _blocks(lines: list[str]) -> list[tuple[int, int, bool]]:
     return blocks
 
 
+def _cells(line: str) -> int:
+    """Count the cells of a table line: the parts between pipes that are not escaped.
+
+    A pipe at the start or the end of the line bounds a cell and adds none.
+    """
+    text = line.strip()
+    inner = len(_UNESCAPED_PIPE.findall(text))
+    if text.startswith("|"):
+        inner -= 1
+    if len(text) > 1 and text.endswith("|") and not text.endswith("\\|"):
+        inner -= 1
+    return inner + 1
+
+
+def _table_rows(lines: list[str]) -> dict[int, tuple[int, int]]:
+    """Finds the body rows of every table in a file.
+
+    Args:
+        lines: The file's lines, without line endings.
+
+    Returns:
+        For the index of each body row, the number of cells it has and the number its
+        table's header has. A table starts where a line holding a pipe is followed by a
+        delimiter line with as many cells. Its rows run to the first blank line, fence,
+        heading, quotation, list item or line of HTML. Lines in frontmatter and fenced code
+        are never part of a table.
+    """
+    code: set[int] = set()
+    for start, end, _prose in _blocks(lines):
+        if _FENCE.match(lines[start]) or (start == 0 and end > 1 and lines[0].strip() == "---"):
+            code.update(range(start, end))
+    rows: dict[int, tuple[int, int]] = {}
+    i = 0
+    while i + 1 < len(lines):
+        header, delimiter = lines[i], lines[i + 1]
+        if (i in code or i + 1 in code or "|" not in header or "|" not in delimiter
+                or not _DELIMITER.match(delimiter) or _cells(header) != _cells(delimiter)):
+            i += 1
+            continue
+        expected, k = _cells(header), i + 2
+        while (k < len(lines) and lines[k].strip() and k not in code and not _FENCE.match(lines[k])
+               and not _MARKER.match(lines[k]) and not lines[k].lstrip().startswith(("#", "<"))):
+            rows[k] = (_cells(lines[k]), expected)
+            k += 1
+        i = k
+    return rows
+
+
 def _wrappable(line: str, width: int) -> bool:
     """Says whether a line is over the limit and has a space it could be broken at."""
     if len(line) <= width:
@@ -271,9 +328,11 @@ def passed_lines(text: str, label: str, width: int = DEFAULT_WIDTH) -> list[str]
         table rows and code, are not listed.
     """
     lines = text.split("\n")
+    rows = _table_rows(lines)
     return [f"{label}:{k + 1}: line is {len(lines[k])} columns; passed, it has no place to break"
             for start, end, prose in _blocks(lines) if prose
-            for k in range(start, end) if len(lines[k]) > width and not _wrappable(lines[k], width)]
+            for k in range(start, end)
+            if k not in rows and len(lines[k]) > width and not _wrappable(lines[k], width)]
 
 
 def check_text(text: str, label: str, width: int = DEFAULT_WIDTH) -> list[str]:
@@ -286,17 +345,21 @@ def check_text(text: str, label: str, width: int = DEFAULT_WIDTH) -> list[str]:
 
     Returns:
         One message per finding, in file order, each starting with `label` and the line number
-        counted from one.
+        counted from one. A finding is a prose line over the limit that could be wrapped,
+        or a table row whose number of cells differs from its header's.
     """
     lines = text.split("\n")
-    found = []
+    rows = _table_rows(lines)
+    found = [(k, (f"table row has {cells} cell{'' if cells == 1 else 's'}; its header has {expected}. "
+                  "Write the row on one line, with a cell for each column"))
+             for k, (cells, expected) in rows.items() if cells != expected]
     for start, end, prose in _blocks(lines):
         if not prose:
             continue
         for k in range(start, end):
-            if _wrappable(lines[k], width):
-                found.append(f"{label}:{k + 1}: line is {len(lines[k])} columns; the limit is {width}")
-    return found
+            if k not in rows and _wrappable(lines[k], width):
+                found.append((k, f"line is {len(lines[k])} columns; the limit is {width}"))
+    return [f"{label}:{k + 1}: {message}" for k, message in sorted(found)]
 
 
 def fix_text(text: str, width: int = DEFAULT_WIDTH) -> str:
@@ -309,13 +372,16 @@ def fix_text(text: str, width: int = DEFAULT_WIDTH) -> str:
     Returns:
         The file's new text. Blocks with no finding are returned unchanged. So is a block
         that cannot be refilled safely: one whose continuation lines are not indented alike,
-        or one that ends a line with a forced break.
+        or one that ends a line with a forced break. A line that is a table row is never
+        joined to others, also when it does not start with a pipe.
     """
     lines = text.split("\n")
+    rows = _table_rows(lines)
     out: list[str] = []
     for start, end, prose in _blocks(lines):
         block = lines[start:end]
-        if not prose or not any(_wrappable(line, width) for line in block):
+        if (not prose or any(k in rows for k in range(start, end))
+                or not any(_wrappable(line, width) for line in block)):
             out += block
             continue
         first, rest = _lead(block[0])
@@ -453,9 +519,14 @@ def main(argv: list[str]) -> int:
         print(f"rewrapped {fixed} file(s)")
     if findings:
         print("\n".join(findings))
-        hint = ("These could not be rewrapped safely; wrap them by hand." if fix
-                else "Run again with --fix to rewrap them.")
-        print(f"{len(findings)} line(s) over {width} columns. {hint}")
+        rows = sum(": table row has " in finding for finding in findings)
+        if len(findings) > rows:
+            hint = ("These could not be rewrapped safely; wrap them by hand." if fix
+                    else "Run again with --fix to rewrap them.")
+            print(f"{len(findings) - rows} line(s) over {width} columns. {hint}")
+        if rows:
+            print(f"{rows} table row(s) with the wrong number of cells. --fix does not change these; "
+                  "repair them by hand.")
         return 1
     if not checked:
         print("markdown width: no files to check")

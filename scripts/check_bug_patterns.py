@@ -14,7 +14,13 @@ and the project's settings are not changed.
     TypeScript, JavaScript   biome           recommended rules of `correctness` and `suspicious`
 
 Each tool gets its settings from a file this script writes to a temporary folder and names
-on the command line. A finding that is intended is silenced where it occurs, with the
+on the command line. One thing is taken from the project, because the rules depend on it:
+the Python version ruff checks against, from `target-version` in `ruff.toml`, `.ruff.toml`
+or `pyproject.toml`, else from `requires-python` in `pyproject.toml`.
+
+A tool is looked for on the `PATH`, then in the project's `node_modules/.bin`, `.venv/bin`
+and `venv/bin`, then in `~/.local/bin` and `~/.cargo/bin`. Biome in the project's
+`node_modules` is preferred to one on the `PATH`. A finding that is intended is silenced where it occurs, with the
 tool's own marker and the reason: `# noqa: B006`, `#[allow(clippy::...)]`, `// NOLINT(...)`,
 `@Suppress("...")`, `// biome-ignore lint/...: reason`.
 
@@ -62,8 +68,9 @@ SKIP_DIRS = {"node_modules", "target", "build"}
 # The most file names handed to one run of a tool, to stay below the command-line limit.
 CHUNK = 200
 
+# `{target}` is a `target-version` line, or nothing. It must stand above `[lint]`.
 RUFF_CONFIG = """\
-[lint]
+{target}[lint]
 select = ["F", "E9", "PLE", "B"]
 # Left out: three rules about how an interface is designed, not about a mistake.
 ignore = ["B008", "B904", "B905"]
@@ -97,20 +104,27 @@ style:
   active: false
 """
 
+# Biome 2.5 named the choice of recommended rules `preset` and reports the older
+# `recommended` key as deprecated; versions before 2.5 know only the older key.
 BIOME_CONFIG = """\
-{
-  "linter": {
+{{
+  "linter": {{
     "enabled": true,
-    "rules": {
-      "preset": "none",
-      "correctness": { "preset": "recommended" },
-      "suspicious": { "preset": "recommended", "noExplicitAny": "off" }
-    }
-  },
-  "formatter": { "enabled": false },
-  "vcs": { "enabled": false }
-}
+    "rules": {{
+      {none},
+      "correctness": {{ {recommended} }},
+      "suspicious": {{ {recommended}, "noExplicitAny": "off" }}
+    }}
+  }},
+  "formatter": {{ "enabled": false }},
+  "vcs": {{ "enabled": false }}
+}}
 """
+BIOME_KEYS_OLD = {"none": '"recommended": false', "recommended": '"recommended": true'}
+BIOME_KEYS_NEW = {"none": '"preset": "none"', "recommended": '"preset": "recommended"'}
+BIOME_PRESET_SINCE = (2, 5)
+TOOL_DIRS_PROJECT = ("node_modules/.bin", ".venv/bin", "venv/bin")
+TOOL_DIRS_HOME = (".local/bin", ".cargo/bin")
 
 PYTHON = (".py",)
 RUST = (".rs",)
@@ -122,7 +136,9 @@ INSTALL = {
     "cargo clippy": "https://doc.rust-lang.org/clippy/installation.html",
     "clang-tidy": "https://clang.llvm.org/extra/clang-tidy/",
     "detekt": "https://detekt.dev/docs/gettingstarted/cli",
-    "biome": "https://biomejs.dev/guides/getting-started/ (npm install --save-dev --save-exact @biomejs/biome, or the standalone release binary from github.com/biomejs/biome/releases when npm is absent)",
+    "biome": "npm install --save-dev --save-exact @biomejs/biome, or without npm the standalone program from "
+             "https://github.com/biomejs/biome/releases, on the PATH as `biome` (the PyPI package named biome "
+             "is something else)",
 }
 
 
@@ -219,8 +235,41 @@ def _in_chunks(command: list[str], files: list[Path], root: Path, tail: tuple[st
     return worst, output
 
 
+def python_target(root: Path) -> str:
+    """Finds the Python version the project's code is written for, as ruff names it.
+
+    Args:
+        root: The project directory.
+
+    Returns:
+        A value for ruff's `target-version`, such as `py314`, or an empty string when the
+        project states none. `target-version` in `ruff.toml`, `.ruff.toml` or
+        `pyproject.toml` wins; otherwise the lowest version `requires-python` in
+        `pyproject.toml` allows.
+
+    Without it ruff assumes an older Python, and reports as undefined a name that newer
+    versions resolve later, such as a class named in its own methods' annotations.
+    """
+    texts = []
+    for name in ("ruff.toml", ".ruff.toml", "pyproject.toml"):
+        try:
+            texts.append((root / name).read_text(encoding="utf-8"))
+        except OSError:
+            continue
+    for text in texts:
+        stated = re.search(r"""^\s*target-version\s*=\s*["'](py3\d+)["']""", text, re.MULTILINE)
+        if stated:
+            return stated.group(1)
+    for text in texts:
+        required = re.search(r"""^\s*requires-python\s*=\s*["']([^"']*)["']""", text, re.MULTILINE)
+        lowest = re.search(r"(?:>=|~=|==)\s*3\.(\d+)", required.group(1)) if required else None
+        if lowest:
+            return f"py3{lowest.group(1)}"
+    return ""
+
+
 def check_python(tool: str, files: list[Path], root: Path, work: Path) -> tuple[int, str]:
-    """Runs ruff with this script's rule selection.
+    """Runs ruff with this script's rule selection, for the project's Python version.
 
     Args:
         tool: Path of the ruff program.
@@ -232,41 +281,12 @@ def check_python(tool: str, files: list[Path], root: Path, work: Path) -> tuple[
         0, 1 for findings or 2 when ruff could not run, and ruff's output.
     """
     config = work / "ruff-bugs.toml"
-    settings = RUFF_CONFIG
-    target = _ruff_target_version(root)
-    if target:
-        settings = f'target-version = "{target}"\n' + settings
-    config.write_text(settings, encoding="utf-8")
+    target = python_target(root)
+    config.write_text(RUFF_CONFIG.format(target=f'target-version = "{target}"\n\n' if target else ""),
+                      encoding="utf-8")
     status, output = _in_chunks([tool, "check", "--no-cache", "--quiet", "--output-format", "concise",
                                  "--config", str(config), "--"], files, root)
     return min(status, 2), output
-
-
-def _ruff_target_version(root: Path) -> str | None:
-    """Returns ruff's target version for the project, from its declared Python floor.
-
-    A settings file written outside the project loses ruff's inference of the target
-    version from `pyproject.toml`, and an old fallback misreads forward references in
-    annotations as undefined names on Python 3.14, where PEP 649 resolves them lazily.
-
-    Args:
-        root: The project directory, which may hold a `pyproject.toml`.
-
-    Returns:
-        A ruff target such as `py314`, or `None` when the project declares no
-        `requires-python` or its floor cannot be parsed.
-    """
-    import re
-    import tomllib
-    try:
-        with (root / "pyproject.toml").open("rb") as handle:
-            requires = tomllib.load(handle).get("project", {}).get("requires-python", "")
-    except (OSError, tomllib.TOMLDecodeError):
-        return None
-    match = re.search(r"(\d+)\.(\d+)", str(requires))
-    if match is None:
-        return None
-    return f"py{match.group(1)}{match.group(2)}"
 
 
 def check_rust(tool: str, files: list[Path], root: Path, work: Path) -> tuple[int, str]:
@@ -337,6 +357,8 @@ def check_kotlin(tool: str, files: list[Path], root: Path, work: Path) -> tuple[
 def check_js(tool: str, files: list[Path], root: Path, work: Path) -> tuple[int, str]:
     """Runs Biome's linter with the recommended rules of two groups.
 
+    The settings name those rules with the key the installed Biome version knows.
+
     Args:
         tool: Path of the biome program.
         files: The JavaScript and TypeScript files to check, relative to `root`.
@@ -347,7 +369,9 @@ def check_js(tool: str, files: list[Path], root: Path, work: Path) -> tuple[int,
         0 or 1 for findings, and Biome's output.
     """
     config = work / "biome-bugs.json"
-    config.write_text(BIOME_CONFIG, encoding="utf-8")
+    version = re.search(r"(\d+)\.(\d+)", _run([tool, "--version"], root)[1])
+    modern = version is None or (int(version.group(1)), int(version.group(2))) >= BIOME_PRESET_SINCE
+    config.write_text(BIOME_CONFIG.format(**(BIOME_KEYS_NEW if modern else BIOME_KEYS_OLD)), encoding="utf-8")
     status, output = _in_chunks([tool, "lint", "--error-on-warnings", f"--config-path={config}"], files, root)
     return (1 if status else 0), (output if status else "")
 
@@ -369,16 +393,21 @@ def find_tool(name: str, program: str, root: Path) -> str | None:
     Args:
         name: The tool's name in `TOOLS`.
         program: The program's file name.
-        root: The project directory. Biome is taken from its `node_modules/.bin` first.
+        root: The project directory.
 
     Returns:
-        The program's path, or None when it is not installed. For clippy, None also when
-        cargo is installed without the clippy component.
+        The program's path, or None when it is not installed. It is looked for on the
+        `PATH`, then in the project's `TOOL_DIRS_PROJECT` folders, then in the home
+        folder's `TOOL_DIRS_HOME`; Biome in the project's `node_modules` comes before the
+        `PATH`. For clippy, None also when cargo is installed without the clippy component.
     """
-    local = root / "node_modules" / ".bin" / program
-    if name == "biome" and local.is_file():
-        return str(local.resolve())
-    found = shutil.which(program)
+    places = [*(root / d for d in TOOL_DIRS_PROJECT), *(Path.home() / d for d in TOOL_DIRS_HOME)]
+    # Absolute, because the tools run with the project as their folder; a link is not
+    # followed, so a program is run under the name it was found by.
+    local = next((str((place / program).absolute()) for place in places if (place / program).is_file()), None)
+    if name == "biome" and local and Path(local).parent == (root / TOOL_DIRS_PROJECT[0]).absolute():
+        return local
+    found = shutil.which(program) or local
     if found and name == "cargo clippy" and _run([found, "clippy", "--version"], root)[0] != 0:
         return None
     return found
@@ -406,8 +435,10 @@ def main(argv: list[str]) -> int:
                 continue
             tool = find_tool(name, program, root)
             if tool is None:
-                unavailable.append(f"bug patterns: {name} is not installed, so {len(mine)} file(s) were not "
-                                   f"checked. Install it: {INSTALL[name]}")
+                unavailable.append(
+                    f"bug patterns: the program `{program}` ({name}) was not found, so {len(mine)} file(s) were "
+                    f"not checked. Looked on the PATH, in this project's {', '.join(TOOL_DIRS_PROJECT)}, and in "
+                    f"~/{' and ~/'.join(TOOL_DIRS_HOME)}. Install it: {INSTALL[name]}")
                 continue
             status, output = check(tool, mine, root, Path(tmp))
             if output.strip():
