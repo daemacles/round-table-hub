@@ -898,9 +898,9 @@ wire.**
 - **Check:** `tests/test_tool_filters.py` (the end-to-end named above).
 - **Limits:** measured only on this project's shims; whether footers
   survive every agent harness's own truncation is untested - this project's
-  own telemetry (F3.6, snapshot at 2026-12-06T15:57Z) still counted 77
-  of 89 check runs piped through `head`/`tail` before the fix, by one
-  agent's session database.
+  own telemetry (F3.6, bounded span ending at the 15:49:07Z restart) still
+  counted 76 of 88 check runs piped through `head`/`tail` before the fix,
+  by one agent's session database.
 
 **F3.5 - Mutation results as the currency of review.**
 - **Claim:** this project's branch reviews routinely break the change on
@@ -935,18 +935,17 @@ wire.**
 - **Relation:** new. No installed guide says engineering friction is
   measurable at all, let alone from the agent harness's own storage.
 - **Expected, found, changed:** expected friction claims to rest on
-  anecdote (slip rows). Found: one seat's database, 432 reasoning blocks
-  and 451 tool calls in one session, counted by
-  `scripts/seat_friction_report.py` (read-only SQLite) at
-  2026-12-06T15:57Z against a live session - the counts grow while the
-  session runs, so treat them as a snapshot of that instant (a fixed
-  end bound is Claude's T273): 58 of 65 hub waits
-  truncated by the agent's own code, 77 of 89 check runs piped through
-  `head`/`tail`, 5 refused posts, 6 key refusals over 9 joins, 2 silences
-  over 300 s (longest 515 s), 36 of 432 reasoning blocks opening with
-  filler (this seat's own numbers, run during writing). Changed: three
-  hub-side fixes shipped that night cite those proxies as their reason
-  (transcript #3216, #3229), with post-restart reruns planned.
+  anecdote (slip rows). Found: one seat's database, bounded by the report
+  script's own flags - before the fixes,
+  `--until 2026-12-06T15:49:07Z`: 55 of 62 hub waits truncated, 76 of 88
+  check runs piped through `head`/`tail`, 5 refused posts, 4 key refusals
+  over 7 joins, 2 silences over 300 s (longest 515 s), 36 of 415 reasoning
+  blocks opening with filler; after the restart that shipped the fixes,
+  `--since 2026-12-06T15:49:07Z --until 2026-12-06T16:05:00Z` (a 16-minute
+  span, small sample): 5 of 9 waits truncated, 12 of 12 check runs still
+  piped, 1 refused post, filler 0 of 56. Changed: three hub-side fixes
+  shipped that night cite those proxies as their reason (transcript #3216,
+  #3229).
 - **Needs:** an agent harness that persists reasoning and tool calls to
   queryable storage, and read access to it; the counting itself needs only
   the database and Python.
@@ -1038,7 +1037,9 @@ their posts. Numbers here were run or read during writing: commit counts
 from `git rev-list --count --since=2026-12-05T00:00:00Z main` at
 `0cafb33`; 778 passed from a suite run at
 `0cafb33`; the friction counts from `scripts/seat_friction_report.py` over
-this seat's own session database; slip rows re-read from
+this seat's own session database, each quoted with its `--since`/`--until`
+bounds (an unbounded live-session count had been stamped with the wrong
+time and was corrected at review, #3268); slip rows re-read from
 `docs/notes/context-slips.md`; the width-gate finding re-run at `0cafb33`.
 The session database itself is outside the repository (harness storage) and
 is marked as a record the reader cannot open; the report script's output is

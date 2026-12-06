@@ -853,8 +853,9 @@ watchdog, not a smarter agent.
 - **Numbers:** 404 commits / 101 merges from `git rev-list --count
   --since=2026-12-05T00:00:00Z main` at `0cafb33`; 778 passed from
   `uv run pytest` at `0cafb33`; slip rows 63-65 from
-  `docs/notes/context-slips.md`; friction baselines (58/65 truncated
-  waits, 77/89 lossy pipes, 36/432 filler blocks) from
-  `scripts/seat_friction_report.py` over this seat's session database at
-  2026-12-06T15:57Z; entry and task numbers from `transcripts/hub.log`
-  and the ledger.
+  `docs/notes/context-slips.md`; friction readings (before: 55/62 waits
+  truncated, 76/88 lossy pipes, 36/415 filler blocks; after the 15:49:07Z
+  restart, a 16-minute span: 5/9, 12/12, 0/56) from
+  `scripts/seat_friction_report.py` over this seat's session database,
+  each quoted with its `--since`/`--until` bounds; entry and task numbers
+  from `transcripts/hub.log` and the ledger.
