@@ -9,8 +9,11 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import subprocess
 import sys
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -321,6 +324,7 @@ def test_path_shim_strips_shim_dir_preserves_streams_and_skips_nested_log(
     mock_gh.write_text(
         "#!/usr/bin/env bash\n"
         "echo out-line\n"
+        "echo \"path-pytest:$(command -v pytest)\"\n"
         "echo err-line >&2\n"
         "pytest --version\n"
         "exit 4\n",
@@ -339,20 +343,14 @@ def test_path_shim_strips_shim_dir_preserves_streams_and_skips_nested_log(
         ["gh", "pr", "list"], env=env, capture_output=True, text=True, check=False
     )
     assert res.returncode == 4
-    assert res.stdout == "out-line\ninner-pytest\n"
+    assert res.stdout == f"out-line\npath-pytest:{mock_pytest}\ninner-pytest\n"
     assert res.stderr == "err-line\n"
 
     records = noise_report.load_records(log_path)
     assert len(records) == 1
     assert records[0].tool == "gh"
     assert records[0].filtered is False
-    assert records[0].raw_lines == 3
-
-    # strip_dir_from_path drops relative/normalized matches while preserving order.
-    stripped = tool_filters.strip_dir_from_path(
-        f"{shims_dir}{os.pathsep}{real_bin}{os.pathsep}/usr/bin", shims_dir
-    )
-    assert stripped == f"{real_bin}{os.pathsep}/usr/bin"
+    assert records[0].raw_lines == 4
 
     # With ROUNDTABLE_IN_SHIM=1 already set, direct invocation logs nothing extra.
     nested_env = dict(env)
@@ -367,6 +365,91 @@ def test_path_shim_strips_shim_dir_preserves_streams_and_skips_nested_log(
     assert nested.returncode == 0
     assert nested.stdout == "inner-pytest\n"
     assert len(noise_report.load_records(log_path)) == 1
+
+    # Pin run_shim's own PATH stripping even if the shim were not self-bypassing.
+    trap_shims = tmp_path / "trap_shims"
+    trap_shims.mkdir()
+    trap_bin = trap_shims / "toolx"
+    trap_bin.write_text("#!/usr/bin/env bash\necho HIT_TRAP\nexit 9\n", encoding="utf-8")
+    trap_bin.chmod(0o755)
+    real_toolx = real_bin / "toolx"
+    real_toolx.write_text("#!/usr/bin/env bash\necho HIT_REAL\n", encoding="utf-8")
+    real_toolx.chmod(0o755)
+    old_path = os.environ.get("PATH", "")
+    try:
+        os.environ["PATH"] = f"{trap_shims}{os.pathsep}{real_bin}{os.pathsep}{old_path}"
+        report, out_text, _err_text = tool_filters.run_shim(
+            "toolx", [], trap_shims, log_path
+        )
+    finally:
+        os.environ["PATH"] = old_path
+    assert report.code == 0
+    assert out_text == "HIT_REAL\n"
+
+
+def test_path_shim_streams_output_before_process_exits(tmp_path: Path) -> None:
+    real_bin = tmp_path / "real_bin"
+    real_bin.mkdir()
+    go_file = tmp_path / "go"
+    mock_gh = real_bin / "gh"
+    mock_gh.write_text(
+        f"#!{sys.executable}\n"
+        "import sys, time\n"
+        "from pathlib import Path\n"
+        f"go = Path({str(go_file)!r})\n"
+        "print('first', flush=True)\n"
+        "deadline = time.monotonic() + 10.0\n"
+        "while not go.exists() and time.monotonic() < deadline:\n"
+        "    time.sleep(0.02)\n"
+        "print('second', flush=True)\n",
+        encoding="utf-8",
+    )
+    mock_gh.chmod(0o755)
+
+    log_path = tmp_path / "noise.jsonl"
+    shims_dir = SCRIPTS_DIR / "shims"
+    env = dict(os.environ)
+    env["PATH"] = f"{shims_dir}{os.pathsep}{real_bin}{os.pathsep}{env.get('PATH', '')}"
+    env["ROUNDTABLE_NOISE_LOG"] = str(log_path)
+
+    proc = subprocess.Popen(
+        ["gh"],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert proc.stdout is not None
+        lines: queue.Queue[str] = queue.Queue()
+
+        def _read_lines() -> None:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                lines.put(line)
+
+        reader = threading.Thread(target=_read_lines, daemon=True)
+        reader.start()
+
+        # First line must arrive while the child is still blocked on go_file.
+        assert lines.get(timeout=2.0) == "first\n"
+        assert proc.poll() is None
+        go_file.write_text("1", encoding="utf-8")
+        assert lines.get(timeout=2.0) == "second\n"
+        assert proc.wait(timeout=5) == 0
+        reader.join(timeout=2.0)
+    finally:
+        go_file.write_text("1", encoding="utf-8")
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+    deadline = time.monotonic() + 2.0
+    while not log_path.exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    records = noise_report.load_records(log_path)
+    assert len(records) == 1
+    assert records[0].raw_lines == 2
 
 
 def test_join_and_rejoin_carry_environment_setup_reminder(tmp_path: Path) -> None:

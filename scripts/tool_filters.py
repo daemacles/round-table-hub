@@ -15,10 +15,12 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import IO
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(_SCRIPTS_DIR) not in sys.path:
@@ -286,6 +288,66 @@ def strip_dir_from_path(path_env: str, drop_dir: Path) -> str:
     return os.pathsep.join(kept)
 
 
+def _pump_stream(
+    pipe: IO[bytes] | None, sink: IO[bytes] | None, chunks: list[bytes]
+) -> None:
+    """Forward raw pipe bytes to an optional stream immediately while recording them."""
+    if pipe is None:
+        return
+    fd = pipe.fileno()
+    while True:
+        chunk = os.read(fd, 4096)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        if sink is not None:
+            sink.write(chunk)
+            sink.flush()
+
+
+def _run_passthrough_streaming(
+    cmd: Sequence[str],
+    *,
+    cwd: Path | None = None,
+    env: Mapping[str, str] | None = None,
+    stream_out: IO[bytes] | None = None,
+    stream_err: IO[bytes] | None = None,
+) -> tuple[str, str, int]:
+    """Run a command with unbuffered live forwarding of stdout and stderr."""
+    try:
+        proc = subprocess.Popen(
+            list(cmd),
+            cwd=str(cwd) if cwd is not None else None,
+            env=dict(env) if env is not None else None,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            bufsize=0,
+        )
+    except OSError as exc:
+        err_text = f"{cmd[0]}: {exc}\n"
+        if stream_err is not None:
+            stream_err.write(err_text.encode("utf-8"))
+            stream_err.flush()
+        return "", err_text, 127
+
+    out_chunks: list[bytes] = []
+    err_chunks: list[bytes] = []
+    t_out = threading.Thread(
+        target=_pump_stream, args=(proc.stdout, stream_out, out_chunks), daemon=True
+    )
+    t_err = threading.Thread(
+        target=_pump_stream, args=(proc.stderr, stream_err, err_chunks), daemon=True
+    )
+    t_out.start()
+    t_err.start()
+    t_out.join()
+    t_err.join()
+    code = proc.wait()
+    out_text = b"".join(out_chunks).decode("utf-8", errors="replace")
+    err_text = b"".join(err_chunks).decode("utf-8", errors="replace")
+    return out_text, err_text, code
+
+
 def run_wrapped(
     tool: str,
     argv: Sequence[str],
@@ -294,6 +356,8 @@ def run_wrapped(
     cwd: Path | None = None,
     now: datetime | None = None,
     env: Mapping[str, str] | None = None,
+    stream_out: IO[bytes] | None = None,
+    stream_err: IO[bytes] | None = None,
 ) -> ToolReport:
     """Execute one command, filter its output, and log noise telemetry.
 
@@ -304,6 +368,8 @@ def run_wrapped(
         cwd: Working directory for the subprocess; defaults to current directory.
         now: Optional UTC timestamp passed through to the log entry.
         env: Optional environment mapping passed to the subprocess.
+        stream_out: Optional binary stream receiving passthrough stdout live.
+        stream_err: Optional binary stream receiving passthrough stderr live.
 
     Returns:
         Completed `ToolReport` reflecting the command outcome and sizes.
@@ -313,21 +379,28 @@ def run_wrapped(
     """
     if not argv:
         raise ValueError("command arguments must not be empty")
-    try:
-        done = subprocess.run(
-            list(argv),
-            cwd=str(cwd) if cwd is not None else None,
-            env=dict(env) if env is not None else None,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            check=False,
+    if tool not in KNOWN_FILTERS and (stream_out is not None or stream_err is not None):
+        out_text, err_text, code = _run_passthrough_streaming(
+            argv, cwd=cwd, env=env, stream_out=stream_out, stream_err=stream_err
         )
-        output = done.stdout or ""
-        code = done.returncode
-    except OSError as exc:
-        output = f"{argv[0]}: {exc}\n"
-        code = 127
+        gap = "\n" if out_text and err_text and not out_text.endswith("\n") else ""
+        output = out_text + gap + err_text
+    else:
+        try:
+            done = subprocess.run(
+                list(argv),
+                cwd=str(cwd) if cwd is not None else None,
+                env=dict(env) if env is not None else None,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                check=False,
+            )
+            output = done.stdout or ""
+            code = done.returncode
+        except OSError as exc:
+            output = f"{argv[0]}: {exc}\n"
+            code = 127
     report = build_report(tool, output, code)
     append_noise_log(log_path, report, now=now)
     return report
@@ -341,6 +414,8 @@ def run_shim(
     *,
     cwd: Path | None = None,
     now: datetime | None = None,
+    stream_out: IO[bytes] | None = None,
+    stream_err: IO[bytes] | None = None,
 ) -> tuple[ToolReport, str, str]:
     """Resolve and run the real executable behind a shim without recursing.
 
@@ -351,9 +426,12 @@ def run_shim(
         log_path: Telemetry JSONL log file to append to.
         cwd: Optional working directory for the child process.
         now: Optional UTC timestamp passed through to the log entry.
+        stream_out: Optional binary stream receiving live stdout before exit.
+        stream_err: Optional binary stream receiving live stderr before exit.
 
     Returns:
-        Tuple of the recorded report, text for stdout, and text for stderr.
+        Tuple of the recorded report, unstreamed stdout text, and unstreamed
+        stderr text.
     """
     clean_env = dict(os.environ)
     clean_path = strip_dir_from_path(clean_env.get("PATH", ""), shim_dir)
@@ -362,31 +440,26 @@ def run_shim(
     real_bin = shutil.which(tool, path=clean_path)
     if real_bin is None:
         err_text = f"{tool}: command not found\n"
+        if stream_err is not None:
+            stream_err.write(err_text.encode("utf-8"))
+            stream_err.flush()
         report = build_report(tool, err_text, 127)
         append_noise_log(log_path, report, now=now)
-        return report, "", err_text
+        return report, "", "" if stream_err is not None else err_text
     cmd = [real_bin, *args]
     if tool in KNOWN_FILTERS:
         report = run_wrapped(tool, cmd, log_path, cwd=cwd, now=now, env=clean_env)
         return report, format_text(report), ""
-    try:
-        done = subprocess.run(
-            cmd,
-            cwd=str(cwd) if cwd is not None else None,
-            env=clean_env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        out_text = done.stdout or ""
-        err_text = done.stderr or ""
-        code = done.returncode
-    except OSError as exc:
-        out_text = ""
-        err_text = f"{real_bin}: {exc}\n"
-        code = 127
-    report = build_report(tool, out_text + err_text, code)
+    out_text, err_text, code = _run_passthrough_streaming(
+        cmd, cwd=cwd, env=clean_env, stream_out=stream_out, stream_err=stream_err
+    )
+    gap = "\n" if out_text and err_text and not out_text.endswith("\n") else ""
+    report = build_report(tool, out_text + gap + err_text, code)
     append_noise_log(log_path, report, now=now)
+    if stream_out is not None or stream_err is not None:
+        return report, "" if stream_out is not None else out_text, (
+            "" if stream_err is not None else err_text
+        )
     return report, out_text, err_text
 
 
@@ -454,7 +527,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     args, cmd = _parse_args(argv)
     log_path = args.log_file or default_log_path()
     if args.shim_dir is not None:
-        report, out_text, err_text = run_shim(args.tool, cmd, args.shim_dir, log_path)
+        stream_out = None if args.json else sys.stdout.buffer
+        stream_err = None if args.json else sys.stderr.buffer
+        report, out_text, err_text = run_shim(
+            args.tool,
+            cmd,
+            args.shim_dir,
+            log_path,
+            stream_out=stream_out,
+            stream_err=stream_err,
+        )
         if args.json:
             sys.stdout.write(json.dumps(dataclasses.asdict(report)) + "\n")
         else:
@@ -466,10 +548,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not cmd:
         sys.stderr.write("tool_filters: missing command after `--`\n")
         return 2
-    report = run_wrapped(args.tool, cmd, log_path)
+    stream_out = None if args.json or args.tool in KNOWN_FILTERS else sys.stdout.buffer
+    stream_err = None if args.json or args.tool in KNOWN_FILTERS else sys.stderr.buffer
+    report = run_wrapped(
+        args.tool,
+        cmd,
+        log_path,
+        stream_out=stream_out,
+        stream_err=stream_err,
+    )
     if args.json:
         sys.stdout.write(json.dumps(dataclasses.asdict(report)) + "\n")
-    else:
+    elif stream_out is None:
         sys.stdout.write(format_text(report))
     return report.code
 
