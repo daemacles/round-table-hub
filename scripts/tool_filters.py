@@ -12,6 +12,7 @@ import argparse
 import dataclasses
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -258,6 +259,58 @@ def default_log_path(repo: Path | None = None) -> Path:
     return root / DEFAULT_LOG_NAME
 
 
+# A pytest result line naming one failed or erroring test, as its short summary
+# prints it: `FAILED tests/test_x.py::test_y - AssertionError`.
+_PYTEST_FAILURE = re.compile(r"^(FAILED|ERROR) (\S+)", re.MULTILINE)
+
+
+def failure_footer(tool: str, output: str, code: int, saved_to: Path | None) -> str:
+    """Builds one closing line that names every failed test of a failed run.
+
+    A caller that keeps only the last line of a test run, such as one piped
+    through `tail -1`, otherwise loses the names of the tests that failed
+    (docs/notes/context-slips.md, row 62). The footer repeats them on one line,
+    with the file holding the whole output, so the last line is enough.
+
+    Args:
+        tool: Command name, shown at the start of the line.
+        output: The run's combined output.
+        code: The run's exit status.
+        saved_to: The file the whole output was saved to, or `None` when it
+            was not saved.
+
+    Returns:
+        The footer line ending in a newline, or empty text when the run passed
+        or its output names no failed test.
+    """
+    if code == 0:
+        return ""
+    names = list(dict.fromkeys(m.group(2) for m in _PYTEST_FAILURE.finditer(output)))
+    if not names:
+        return ""
+    where = f"; full output in {saved_to}" if saved_to is not None else ""
+    return f"{tool} (shim): {len(names)} failed: {', '.join(names)}{where}\n"
+
+
+def save_last_output(log_path: Path, tool: str, output: str) -> Path | None:
+    """Saves a run's whole output beside the noise log, replacing the last one.
+
+    Args:
+        log_path: The noise log; the file is written in the same folder.
+        tool: Command name, which names the file.
+        output: The run's combined output.
+
+    Returns:
+        The file written, or `None` when it could not be written.
+    """
+    path = log_path.parent / f".tool-last-{tool}.log"
+    try:
+        path.write_text(output, encoding="utf-8")
+    except OSError:
+        return None
+    return path
+
+
 def strip_dir_from_path(path_env: str, drop_dir: Path) -> str:
     """Remove entries matching the given directory from a search path string.
 
@@ -432,6 +485,11 @@ def run_shim(
     Returns:
         Tuple of the recorded report, unstreamed stdout text, and unstreamed
         stderr text.
+
+    Side effects:
+        When the run fails and names failed tests, saves its whole output
+        beside `log_path` and ends stdout with a line naming every failed test
+        and that file, so a caller reading only the last line still has them.
     """
     clean_env = dict(os.environ)
     clean_path = strip_dir_from_path(clean_env.get("PATH", ""), shim_dir)
@@ -454,8 +512,21 @@ def run_shim(
         cmd, cwd=cwd, env=clean_env, stream_out=stream_out, stream_err=stream_err
     )
     gap = "\n" if out_text and err_text and not out_text.endswith("\n") else ""
-    report = build_report(tool, out_text + gap + err_text, code)
+    output = out_text + gap + err_text
+    report = build_report(tool, output, code)
     append_noise_log(log_path, report, now=now)
+    # The footer goes to stdout after everything else, so it is the last line
+    # a caller sees whether or not it merged stderr into stdout.
+    footer = ""
+    if code != 0 and _PYTEST_FAILURE.search(output):
+        footer = failure_footer(
+            tool, output, code, save_last_output(log_path, tool, output)
+        )
+    if footer and stream_out is not None:
+        stream_out.write(footer.encode("utf-8"))
+        stream_out.flush()
+    elif footer:
+        out_text += footer
     if stream_out is not None or stream_err is not None:
         return report, "" if stream_out is not None else out_text, (
             "" if stream_err is not None else err_text
