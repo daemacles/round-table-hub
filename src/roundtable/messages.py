@@ -387,6 +387,15 @@ def warn_prose_vote() -> str:
     )
 
 
+def warn_prose_ask(human: str) -> str:
+    """Returns the warning for a post requesting a human decision in prose without asks."""
+    return (
+        f"This post reads as a decision or request for {human} but carried no asks field, "
+        "so it will not appear in the asks drawer. If you only meant to share info, ignore "
+        "this; if you need a decision, open an ask with asks=[...] on your next turn."
+    )
+
+
 @dataclass(frozen=True)
 class ReplyNotes:
     """What the hub adds to a post reply beyond the entry number that leads it.

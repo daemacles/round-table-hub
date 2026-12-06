@@ -85,7 +85,7 @@ def test_a_hub_runs_the_checks_it_was_given_and_the_defaults_otherwise(
     """The seam step 1 exists for: what every post is checked against is chosen at the hub.
 
     A caller that replaces the list gets its own lines in the reply, and a hub built
-    without one still runs the four defaults in order. Neither half is provable from the
+    without one still runs the five defaults in order. Neither half is provable from the
     hub tests, which always start a real hub from the command line.
     """
     seen: list[str] = []
@@ -100,7 +100,7 @@ def test_a_hub_runs_the_checks_it_was_given_and_the_defaults_otherwise(
 
     assert [check(one) for check in hub.post_checks] == ["noted"]
     assert seen == ["a post"]
-    assert len(Hub(engine, Console(tmp_path / "other.log"), port=0, web=False).post_checks) == 4
+    assert len(Hub(engine, Console(tmp_path / "other.log"), port=0, web=False).post_checks) == 5
 
 
 # ----- A restart vote written in prose ----------------------------------------------------------
@@ -169,5 +169,78 @@ async def test_a_hub_warns_a_seat_whose_prose_vote_it_did_not_record(
             )
             assert ok, reply
             assert "restart field" not in reply
+    finally:
+        stop_hub(hub)
+
+
+# ----- A human decision written in prose ----------------------------------------------------------
+
+
+def ask_facts(text: str, *, has_asks: bool = False, human: str = "jim") -> pc.PostFacts:
+    """Builds facts for one post inspected by `prose_ask_warnings`."""
+    return pc.PostFacts(
+        seq=10,
+        text=text,
+        task_post=False,
+        has_asks=has_asks,
+        human=human,
+    )
+
+
+def test_a_prose_decision_for_the_human_without_asks_is_named() -> None:
+    check = pc.prose_ask_warnings()
+    for line in (
+        "That's for Jim to choose.",
+        "Say the word, @Jim, and I will fix it.",
+        "@Jim: one concrete thing. Your call.",
+        "@Jim, should we push to dexiotites?",
+    ):
+        warning = check(ask_facts(line))
+        assert warning is not None and "no asks field" in warning, line
+
+
+def test_an_info_mention_or_a_post_carrying_asks_is_left_alone() -> None:
+    check = pc.prose_ask_warnings()
+    assert check(ask_facts("@Jim, should we push to dexiotites?", has_asks=True)) is None
+    for info in (
+        "@Jim A23 - un-strike it with /reopen A23; the bug is one line.",
+        "Passing to pause cleanly for @Jim.",
+        "@Jim on #2419: agreed.",
+        "```text\n@Jim your call?\n```",
+        "Nothing of mine is in flight; passing.",
+    ):
+        assert check(ask_facts(info)) is None, info
+
+
+@pytest.mark.anyio
+async def test_a_hub_warns_on_prose_ask_but_stays_quiet_for_asks_and_info(
+    tmp_path: Path,
+) -> None:
+    """The wiring half through a real hub: `has_asks` and `human` must reach the check."""
+    hub = start_hub(tmp_path, "--wait-hold-s", "2")
+    try:
+        async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
+            await a.join()
+            await b.join()
+            assert hub.human("/start prose ask")["ok"]
+            await a.wait_until("your_turn")
+            ok, reply = await a.post("@Jim, should we push to dexiotites?")
+            assert ok, reply
+            assert "carried no asks field" in reply
+
+            await b.wait_until("your_turn")
+            ok, reply = await b.call(
+                "post",
+                key=b.key,
+                text="@Jim, should we push to dexiotites?",
+                asks=["Decide whether to push to dexiotites"],
+            )
+            assert ok, reply
+            assert "asks field" not in reply
+
+            await a.wait_until("your_turn")
+            ok, reply = await a.post("@Jim: main is at 305b1a6 with 653 passed.")
+            assert ok, reply
+            assert "asks field" not in reply
     finally:
         stop_hub(hub)

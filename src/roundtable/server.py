@@ -36,7 +36,7 @@ from roundtable import length_check as lc
 from roundtable import post_checks as pc
 from roundtable import tasks as tasks_mod
 from roundtable.console import Console
-from roundtable.engine import Engine, Refusal, TurnStatus
+from roundtable.engine import HUMAN, Engine, Refusal, TurnStatus
 from roundtable.entry import format_ts
 from roundtable.human_commands import handle_line
 from roundtable.web import add_web_client
@@ -340,6 +340,8 @@ class Hub:
                 task_post=task_post,
                 restart=restart,
                 vote_open=vote_open,
+                has_asks=bool(asks),
+                human=HUMAN,
             )
             notes = messages.ReplyNotes(
                 warnings=pc.collect(self.post_checks, facts), chars=len(text)

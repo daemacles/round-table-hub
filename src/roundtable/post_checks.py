@@ -42,6 +42,8 @@ class PostFacts:
         restart: The post's `restart` field as sent, or `None` when it carried none.
         vote_open: Whether a restart proposal was open when the post arrived, read before
             the post was applied, since the post that completes a vote also closes it.
+        has_asks: Whether the post carried any entries in its `asks` field.
+        human: Configured participant name of the human moderator.
     """
 
     seq: int
@@ -49,6 +51,8 @@ class PostFacts:
     task_post: bool
     restart: str | None = None
     vote_open: bool = False
+    has_asks: bool = False
+    human: str = "jim"
 
 
 # One check: the line it would add to the reply, or `None` for nothing to say.
@@ -116,6 +120,57 @@ def restart_vote_warnings() -> PostCheck:
     return check
 
 
+# Strips fenced code blocks so quoted examples never trigger prose-ask warnings.
+_FENCED_CODE = re.compile(r"```.*?```", re.DOTALL)
+# Cues indicating a `@human` paragraph expects a decision or answer rather than sharing info.
+_ASK_CUE = re.compile(
+    r"\b(?:your call|say the word|tell (?:me|us)|let (?:me|us) know|should (?:we|i)|"
+    r"do you want|would you (?:like|prefer|rather)|which (?:one|option|threshold|mistakes)|"
+    r"needs? your (?:call|nod|decision|input|choice)|up to you|pick|choose|decide)\b",
+    re.IGNORECASE,
+)
+
+
+def prose_ask_is_decision(text: str, human: str = "jim") -> bool:
+    """Reports whether prose asks the human to decide or act rather than sharing info.
+
+    Args:
+        text: Post Markdown text to inspect after stripping fenced code blocks.
+        human: Configured participant name for the human moderator.
+
+    Returns:
+        True when a paragraph delegates a choice to the named human or pairs a direct
+        mention with a question or request cue.
+    """
+    who = re.escape(human)
+    mention = re.compile(rf"(?<!\w)@{who}\b", re.IGNORECASE)
+    delegation = re.compile(
+        rf"\b(?:for\s+{who}\s+to\s+(?:choose|decide|call|pick|approve|judge|weigh\s+in)|"
+        rf"{who}'s\s+call|{who}\s+(?:chooses|decides)|leave(?:s|ing)?\s+(?:it|that|this)\s+to\s+{who})\b",
+        re.IGNORECASE,
+    )
+    cleaned = _FENCED_CODE.sub("", text)
+    for paragraph in re.split(r"\n\s*\n", cleaned):
+        if delegation.search(paragraph):
+            return True
+        if mention.search(paragraph) and (_ASK_CUE.search(paragraph) or "?" in paragraph):
+            return True
+    return False
+
+
+def prose_ask_warnings() -> PostCheck:
+    """Returns the check that flags a human decision request written in prose without asks."""
+
+    def check(facts: PostFacts) -> str | None:
+        if facts.has_asks:
+            return None
+        if prose_ask_is_decision(facts.text, facts.human):
+            return messages.warn_prose_ask(facts.human)
+        return None
+
+    return check
+
+
 def length_warnings() -> PostCheck:
     """Returns the check that tells the author how long the post is and what to cut."""
 
@@ -133,14 +188,15 @@ def default_checks(
     The order is the reply's contract, so it lives here rather than at the one call
     site: hashes first, because a hash that is not this repository's is the mistake a
     seat can only correct once it is named; then citations the transcript cannot hold;
-    then a restart vote the hub did not record, which costs a round when missed; then
-    the length advice, which moved to last after occupying the first position and being
-    skimmed.
+    then a restart vote the hub did not record, which costs a round when missed; then a
+    human decision request missing from `asks`; then the length advice, which moved to
+    last after occupying the first position and being skimmed.
     """
     return (
         hash_warnings(read_commit_exists),
         entry_warnings(),
         restart_vote_warnings(),
+        prose_ask_warnings(),
         length_warnings(),
     )
 
