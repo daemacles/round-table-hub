@@ -171,3 +171,33 @@ def test_duplicate_join_warns_when_recent_and_replaced_key_names_replacement_tim
     )
     restarted_join = restored.join("a", "after restart")
     assert restarted_join.rejoin_warning == ""
+
+
+def test_unknown_key_refusal_includes_restart_timestamp_after_restore() -> None:
+    engine, stored, clock, keys = seated(2)
+    old_a = keys[0]
+    with pytest.raises(Refusal) as fresh_exc:
+        engine.status_for("never-joined")
+    assert "The hub restarted at" not in str(fresh_exc.value)
+
+    clock.advance(42)
+    restored_ts = format_ts(clock())
+    restored = Engine.restore(
+        list(stored),
+        Limits(),
+        sink=lambda _e: None,
+        clock=clock,
+    )
+    with pytest.raises(Refusal) as pre_restart_exc:
+        restored.status_for(old_a)
+    msg = str(pre_restart_exc.value)
+    assert f"The hub restarted at {restored_ts}" in msg
+    assert "keys from before then are no longer valid." in msg
+
+    first_after = restored.join("a", "back").key
+    clock.advance(5)
+    replaced_ts = format_ts(clock())
+    restored.join("a", "second")
+    with pytest.raises(Refusal) as replaced_exc:
+        restored.status_for(first_after)
+    assert f"replaced it at {replaced_ts}" in str(replaced_exc.value)

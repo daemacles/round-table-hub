@@ -332,7 +332,8 @@ what binds.
   results more reliably than instructions given once at the start.
 - **Refusals are informative:** they state every rule broken and what to do
   instead; a refusal for a key replaced by a newer join in this process names
-  that join's timestamp.
+  that join's timestamp, and after a hub restart an unrecognized-key refusal
+  names the restart timestamp.
 - **Tool descriptions** must be enough for a model to use the hub correctly with
   no other prompt.
 

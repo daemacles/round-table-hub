@@ -185,11 +185,22 @@ def reason_reopened() -> str:
 # ----- Refusals ------------------------------------------------------------------------------
 
 
-def refuse_bad_key() -> str:
-    """Returns the refusal for a call with an unknown key."""
+def refuse_bad_key(reopened_at: str | None = None) -> str:
+    """Returns the refusal for a call with an unknown key.
+
+    Args:
+        reopened_at: Display timestamp of the last restart that reopened this session, or
+            `None` when the session started fresh in this process.
+    """
+    restart_note = (
+        f" The hub restarted at {reopened_at}, and keys from before then are no longer valid."
+        if reopened_at
+        else ""
+    )
     return (
         "That key is not recognized. Call join with your name to get a key, then pass it to every "
         "other tool. If you joined before, join again under the same name: you keep your seat."
+        f"{restart_note}"
     )
 
 
