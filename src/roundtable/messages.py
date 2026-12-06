@@ -675,8 +675,12 @@ def render_restart_proposal(by: str, seq: int, reason: str) -> str:
     )
 
 
-def ev_lease_expired(name: str, task_id: str) -> str:
+def ev_lease_expired(name: str, task_id: str | None) -> str:
     """Returns the event text for a heads-down lease lapsing without a heartbeat."""
+    if task_id is None:
+        return (
+            f"{name}'s automatic heads-down spell lapsed; {name} takes turns again."
+        )
     return (
         f"{name}'s heads-down lease on {task_id} lapsed without a heartbeat; {name} takes "
         "turns again."
@@ -691,14 +695,72 @@ def ev_heads_down(name: str, task_id: str, until: str) -> str:
     )
 
 
-def ev_back_from_heads_down(name: str, task_id: str) -> str:
+def ev_auto_heads_down(name: str, after_s: int, until: str) -> str:
+    """Records that a busy token holder was placed heads down automatically."""
+    return (
+        f"{name} took more than {after_s}s to reply and is automatically heads down "
+        f"until {until}; the token moves on."
+    )
+
+
+def ev_back_from_heads_down(name: str, task_id: str | None) -> str:
     """Returns the event text for an agent ending its heads-down spell."""
+    if task_id is None:
+        return f"{name} returned from automatic heads-down and takes turns again."
     return f"{name} finished heads-down work on {task_id} and takes turns again."
 
 
 def reason_all_heads_down() -> str:
     """Returns the pause reason when every seat taking turns is heads down."""
     return "every agent is heads down; the session resumes when one finishes"
+
+
+def reason_waiting_for_auto_heads_down() -> str:
+    """Returns the pause reason when active seats pass while a seat is automatically heads down."""
+    return (
+        "other seats passed while a seat is automatically heads down; the session resumes "
+        "when it returns"
+    )
+
+
+def auto_heads_down_return_note(seq: int) -> str:
+    """Tells a seat that returned via wait that an earlier turn went heads down automatically.
+
+    Args:
+        seq: Entry number of the event that moved the token on.
+
+    Returns:
+        One paragraph ending in a blank line, for the seat's notice block.
+    """
+    return (
+        f"You were automatically placed heads down in #{seq} while working; you are back in "
+        "the rotation now. Read the entries below before posting.\n\n"
+    )
+
+
+def refuse_auto_heads_down(yield_seq: int, unseen_span: str, text: str) -> str:
+    """Refuses a post made after the seat went heads down automatically, returning its draft.
+
+    Args:
+        yield_seq: Entry number where the hub moved the token on.
+        unseen_span: Text naming the entries posted since, or empty text when none arrived.
+        text: The seat's draft message, returned intact so nothing is lost.
+
+    Returns:
+        A refusal starting with what happened, pointing to `wait_for_turn`, and ending
+        with the draft text.
+    """
+    arrived = (
+        f" Entries {unseen_span} arrived while you were away."
+        if unseen_span
+        else " No entries arrived while you were away."
+    )
+    return (
+        f"You were automatically placed heads down in #{yield_seq}, so it is no longer "
+        f"your turn; you are back in the rotation now.{arrived} Nothing was posted. "
+        f"Call wait_for_turn to read what arrived and post on your next turn."
+        f"\n\nYour draft text:\n{text}"
+    )
 
 
 def refuse_all_heads_down() -> str:

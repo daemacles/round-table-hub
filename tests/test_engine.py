@@ -6,13 +6,16 @@ rejoining, limit changes and restoring a session from its transcript. Acceptance
 durability across a real crash, is in test_durability.py.
 """
 
+import asyncio
 import random
 
 import pytest
 
+from roundtable.console import Console
 from roundtable.engine import HUMAN, Engine, Refusal, State, TurnStatus
 from roundtable.entry import HUB, Entry, Kind
 from roundtable.limits import Limits
+from roundtable.server import Hub
 
 
 class FakeClock:
@@ -298,7 +301,7 @@ def test_resume_before_turn_end_cancels_pending_pause() -> None:
 
 
 def test_silent_holder_times_out_and_token_moves_on() -> None:
-    engine, stored, clock, (a, b) = seated(2, turn_timeout_s=60)
+    engine, stored, clock, (a, b) = seated(2, turn_timeout_s=60, auto_heads_down_s=0)
     engine.start("goal")
     clock.advance(59)
     engine.tick()
@@ -770,3 +773,168 @@ def test_join_refuses_a_name_differing_only_in_case_from_a_seat() -> None:
     assert [r["name"] for r in engine.status().roster] == ["a", "b"]
     reclaimed = engine.join("a", "agent 0")
     assert reclaimed.seat == 1
+
+
+# ----- Auto heads down -----------------------------------------------------------------------
+
+
+def test_auto_heads_down_yields_token_without_stumbles() -> None:
+    """A slow holder yields at auto_heads_down_s with zero timeout or stumble penalty."""
+    engine, stored, clock, (a, b) = seated(2, turn_timeout_s=600, auto_heads_down_s=30)
+    engine.start("goal")
+    clock.advance(29)
+    engine.tick()
+    assert engine.turn_context(a)["holder"] == "a"
+
+    clock.advance(1)
+    engine.tick()
+
+    assert engine.turn_context(a)["holder"] == "b"
+    assert engine.turn_context(a)["stumbles"] == 0
+    assert not events(stored, "timeout")
+    hd = events(stored, "heads_down")
+    assert len(hd) == 1 and hd[0].event["auto"] is True and hd[0].event["task"] is None
+    assert engine.held_lease("a") is None
+    roster = {r["name"]: r for r in engine.status().roster}
+    assert roster["a"]["heads_down_auto"] is True
+    assert roster["b"]["heads_down_auto"] is False
+    # Other seats posting does not clear the automatic lease.
+    engine.post(b, "still chatting")
+    assert engine.heads_down_until("a") is not None
+
+
+def test_auto_heads_down_skips_when_disabled_or_alone() -> None:
+    """Zero disables auto-yield, and a sole active seat does not auto-yield to no one."""
+    engine_off, stored_off, clock_off, (a_off, _b_off) = seated(2, auto_heads_down_s=0)
+    engine_off.start("goal")
+    clock_off.advance(120)
+    engine_off.tick()
+    assert engine_off.turn_context(a_off)["holder"] == "a"
+    assert not events(stored_off, "heads_down")
+
+    engine, stored, clock, (a, b) = seated(2, auto_heads_down_s=30)
+    engine.start("goal")
+    engine.post(a, "a claims", tasks=[{"title": "work", "owns": ["x/"], "claim": True}])
+    engine.post(b, "b claims", tasks=[{"title": "other", "owns": ["y/"], "claim": True}])
+    engine.heartbeat(b, "T2")
+    # Now only a is active in the rotation, so a holds the token past 30s.
+    clock.advance(40)
+    engine.tick()
+    assert engine.turn_context(a)["holder"] == "a"
+    assert len(events(stored, "heads_down")) == 1  # only b's manual lease
+
+
+def test_auto_heads_down_rearm_prevents_dead_seat_loop() -> None:
+    """After auto-yield + lease lapse without any call, a dead seat hits real timeouts."""
+    engine, stored, clock, (a, b) = seated(
+        2, auto_heads_down_s=30, lease_s=60, turn_timeout_s=100, timeout_pause_after=1
+    )
+    engine.start("goal")
+    clock.advance(30)
+    engine.tick()
+    assert engine.heads_down_until("a") is not None
+
+    # b passes so it stays out of trouble while clock advances to lapse a's lease.
+    engine.post(b, "", kind="pass")
+    assert engine.state is State.PAUSED
+
+    # Lease lapses while a stays silent and makes no hub call, so auto-yield stays disarmed.
+    clock.advance(60)
+    engine.tick()
+    assert engine.state is State.RUNNING
+    assert engine.heads_down_until("a") is None
+    if engine.turn_context(b)["holder"] == "b":
+        engine.post(b, "back to a")
+    assert engine.turn_context(b)["holder"] == "a"
+
+    clock.advance(30)
+    engine.tick()
+    # Did not auto-yield again; still holding token until turn_timeout_s.
+    assert engine.turn_context(b)["holder"] == "a"
+    assert engine.heads_down_until("a") is None
+
+    clock.advance(70)
+    engine.tick()
+    assert [e.event["name"] for e in events(stored, "timeout")] == ["a"]
+    assert [e.event["name"] for e in events(stored, "timeout_skip")] == ["a"]
+
+    # Calling back clears timeout_skip and re-arms auto-yield for future turns.
+    assert engine.status_for(a) in (TurnStatus.WAITING, TurnStatus.YOUR_TURN)
+    if engine.turn_context(b)["holder"] == "b":
+        engine.post(b, "giving a another turn")
+    assert engine.turn_context(b)["holder"] == "a"
+    clock.advance(30)
+    engine.tick()
+    assert engine.heads_down_until("a") is not None
+
+
+def test_status_for_ends_auto_heads_down_and_queues_return_notice() -> None:
+    """Calling status_for (wait_for_turn) ends the auto-lease and surfaces the yield seq."""
+    engine, stored, clock, (a, b) = seated(2, auto_heads_down_s=30)
+    engine.start("goal")
+    clock.advance(30)
+    engine.tick()
+    yield_seq = events(stored, "heads_down")[0].seq
+
+    assert engine.status_for(a) is TurnStatus.WAITING
+    assert engine.heads_down_until("a") is None
+    note = engine.take_auto_return_note("a")
+    assert f"#{yield_seq}" in note
+    assert engine.take_auto_return_note("a") == ""
+    assert engine.turn_context(b)["stumbles"] == 0
+
+
+def test_post_while_auto_heads_down_ends_lease_echoes_draft_without_stumble() -> None:
+    """Posting after auto-yield refuses once, echoes the draft, names unseen seqs, adds 0 stumble."""
+    engine, stored, clock, (a, b) = seated(2, auto_heads_down_s=30)
+    engine.start("goal")
+    clock.advance(30)
+    engine.tick()
+    yield_seq = events(stored, "heads_down")[0].seq
+    # Clear a's cursor past the auto-yield entry to simulate a post while away.
+    engine.post(b, "meanwhile")
+
+    with pytest.raises(Refusal) as exc:
+        engine.post(a, "my important draft")
+    msg = str(exc.value)
+    assert f"#{yield_seq}" in msg
+    assert "Call wait_for_turn" in msg
+    assert "my important draft" in msg
+    assert engine.heads_down_until("a") is None
+    assert engine.turn_context(a)["stumbles"] == 0
+    assert engine.take_auto_return_note("a") == ""
+
+
+def test_passing_while_auto_heads_down_pauses_idle_without_catchup() -> None:
+    """When active seats pass while a seat is auto-heads-down, no catch-up pause fires."""
+    engine, stored, clock, (a, b) = seated(2, auto_heads_down_s=30)
+    engine.start("goal")
+    clock.advance(30)
+    engine.tick()
+    engine.post(b, "real work worth catching up if normal")
+    # Next round would grant b again, then b passes: must pause idle without catchup.
+    assert engine.status_for(b) is TurnStatus.YOUR_TURN
+    assert engine.catchup_due("b") is False
+    engine.post(b, "", kind="pass")
+
+    assert engine.state is State.PAUSED
+    assert not events(stored, "catchup")
+    assert engine.status_for(a) is TurnStatus.YOUR_TURN
+    assert engine.state is State.RUNNING
+
+
+def test_wait_for_turn_delivers_auto_heads_down_notice_in_for_you() -> None:
+    """Hub._wait_for_turn includes the auto-heads-down yield notice in the For you block."""
+    engine, stored, clock, (a, b) = seated(2, auto_heads_down_s=30)
+    engine.start("goal")
+    clock.advance(30)
+    engine.tick()
+    yield_seq = events(stored, "heads_down")[0].seq
+    engine.post(b, "", kind="pass")
+
+    hub = Hub(engine, Console(lambda: False), port=0, web=False, post_checks=[])
+    reply = asyncio.run(hub._wait_for_turn(a))
+
+    assert reply.startswith("status: your_turn")
+    assert "For you:" in reply
+    assert f"You were automatically placed heads down in #{yield_seq}" in reply

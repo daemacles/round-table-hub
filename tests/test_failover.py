@@ -32,8 +32,9 @@ def started(
     clock = FakeClock()
     limit_overrides.setdefault("random_first", False)
     # Long past any grace these tests advance, so a tick that releases a silent seat
-    # does not also fire the current holder's turn timeout.
+    # does not also fire the current holder's turn timeout or automatic heads-down.
     limit_overrides.setdefault("turn_timeout_s", 100_000)
+    limit_overrides.setdefault("auto_heads_down_s", 0)
     engine = Engine(Limits(**limit_overrides), sink=stored.append, clock=clock)
     keys = [engine.join(chr(ord("a") + i), f"agent {i}").key for i in range(n)]
     engine.start("goal")

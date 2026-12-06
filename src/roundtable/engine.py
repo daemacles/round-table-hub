@@ -115,6 +115,10 @@ class Seat:
             and is skipped in the rotation until it calls `status_for` again.
         last_seen: When the agent last made a call with its key, in Unix-epoch seconds; `None`
             since a restart until it calls again.
+        auto_armed: Whether the seat can go heads down automatically on a slow turn; cleared
+            when an auto-yield fires and set again on any authenticated hub call.
+        auto_return_seq: Sequence number of an unacknowledged automatic heads-down event,
+            cleared once delivered or once `post` refuses with that entry number.
     """
 
     name: str
@@ -130,6 +134,8 @@ class Seat:
     slip_review_owed: bool = False
     timed_out: bool = False
     last_seen: float | None = None
+    auto_armed: bool = True
+    auto_return_seq: int | None = None
 
 
 @dataclass(frozen=True)
@@ -296,6 +302,7 @@ class Engine:
         self._round = 0
         self._goal = ""
         self._holder: str | None = None
+        self._turn_started: float | None = None
         self._deadline: float | None = None
         self._pause_pending = False
         # Why a pending pause was requested, when the hub rather than the human requested it.
@@ -414,6 +421,7 @@ class Engine:
             seat.description = description or seat.description
             seat.leaving = False
             seat.timed_out = False
+            seat.auto_armed = True
             self._system(messages.ev_rejoined(name), {"type": "rejoin", "name": name})
             if lost_context:
                 self._record_compaction(name, "rejoin")
@@ -497,13 +505,17 @@ class Engine:
                 messages.ev_timeout_rejoin(seat.name),
                 {"type": "timeout_rejoin", "name": seat.name},
             )
-            if self._state is State.PAUSED and self._idle_pause:
-                try:
-                    self.resume()
-                except Refusal:
-                    # The seat is heads down again or leaving, so it still takes no turn;
-                    # the next ask tries again, as a rejoin after restart does.
-                    pass
+            self._resume_if_idle_paused()
+        lease = self._leases.get(seat.name)
+        if (
+            lease is not None
+            and lease.auto
+            and not seat.leaving
+            and self._state is not State.ENDED
+        ):
+            seat.auto_return_seq = lease.seq
+            self._end_lease(seat.name)
+            self._resume_if_idle_paused()
         if self._state is State.ENDED:
             return TurnStatus.ENDED
         if self._holder == seat.name:
@@ -662,6 +674,30 @@ class Engine:
         if self._state is State.ENDED:
             raise Refusal(messages.refuse_ended())
         if self._holder != seat.name:
+            lease = self._leases.get(seat.name)
+            if lease is not None and lease.auto:
+                yield_seq = lease.seq
+                start = max(seat.cursor, seat.lookahead_cursor)
+                unseen = [
+                    e.seq
+                    for e in self._entries[start:]
+                    if e.visible_to(seat.name)
+                ]
+                unseen_span = (
+                    ""
+                    if not unseen
+                    else (
+                        f"#{unseen[0]}"
+                        if len(unseen) == 1
+                        else f"#{unseen[0]}-#{unseen[-1]}"
+                    )
+                )
+                seat.auto_return_seq = None
+                self._end_lease(seat.name)
+                self._resume_if_idle_paused()
+                raise Refusal(
+                    messages.refuse_auto_heads_down(yield_seq, unseen_span, text)
+                )
             raise Refusal(
                 messages.refuse_not_holder(self._holder, self._state is State.PAUSED)
             )
@@ -1213,6 +1249,7 @@ class Engine:
         self._flush_human_queue()
         self._state = State.ENDED
         self._holder = None
+        self._turn_started = None
         self._deadline = None
         self._pause_pending = False
         why = reason or messages.reason_human_end()
@@ -1229,13 +1266,16 @@ class Engine:
     # ----- Time ------------------------------------------------------------------------------
 
     def next_deadline(self) -> float | None:
-        """Returns when `tick` next has work: a turn timeout, a lease lapsing, or a release.
+        """Returns when `tick` next has work: a timeout, auto-yield, lease lapse, or release.
 
         In Unix-epoch seconds, or `None` when nothing is due.
         """
         due = [lease.until for _name, lease in self._leases.items()]
         if self._deadline is not None:
             due.append(self._deadline)
+        auto_at = self._auto_heads_down_at()
+        if auto_at is not None:
+            due.append(auto_at)
         grace = self.limits.failover_grace_s
         for seat in self._seats:
             # Only a seat holding claimed work can fall due for a release; one that has
@@ -1244,15 +1284,52 @@ class Engine:
                 due.append(seat.last_seen + grace)
         return min(due) if due else None
 
+    def _active_other_seats(self, name: str) -> list[str]:
+        """Returns active seats in the current rotation besides the named seat."""
+        rotation = self._rotation()
+        leaving = {s.name for s in self._seats if s.leaving}
+        away = leaving | set(self._leases) | self._absent() | self._timed_out()
+        return [n for n in rotation if n != name and n not in away]
+
+    def _auto_heads_down_at(self) -> float | None:
+        """Returns when the token holder yields automatically, or `None` when not armed."""
+        if (
+            self._state is not State.RUNNING
+            or self._holder is None
+            or self._turn_started is None
+            or self.limits.auto_heads_down_s <= 0
+            or self._holder in self._leases
+        ):
+            return None
+        seat = self._seat_by_name(self._holder)
+        if seat is None or not seat.auto_armed:
+            return None
+        if not self._active_other_seats(self._holder):
+            return None
+        return self._turn_started + self.limits.auto_heads_down_s
+
+    def _resume_if_idle_paused(self) -> None:
+        """Resumes a session paused only because returning or absent seats left no speaker."""
+        if self._state is not State.PAUSED:
+            return
+        if not (self._idle_pause or self._resume_on_rejoin):
+            return
+        rejoin_pending = self._resume_on_rejoin
+        self._resume_on_rejoin = False
+        try:
+            self.resume()
+        except Refusal:
+            # Every returned seat is still heads down or leaving; a later return tries again.
+            self._resume_on_rejoin = rejoin_pending
+
     def tick(self) -> None:
-        """Applies the turn timeout if its deadline has passed. Safe to call at any time.
+        """Applies turn timeouts, automatic heads-down yields, lease lapses and releases.
 
         Side effects:
-            On a timeout, records the event and moves the token on. Drops a seat that has
-            timed out too many times in a row from the rotation until it asks for its turn
-            again. Records each lapsed heads-down lease and returns its agent to the
-            rotation, resuming a session that paused only because everyone else had
-            nothing to add or was heads down.
+            On a hard timeout, records the event, counts a stumble and moves the token on.
+            When a busy armed seat passes `auto_heads_down_s` while another seat is active,
+            moves the token on without counting a timeout or stumble. Records lapsed leases
+            and returns those seats to rotation, resuming an idle pause when ready.
         """
         now = self._clock()
         lapsed = False
@@ -1266,35 +1343,40 @@ class Engine:
                 )
         # A lapse returns a seat just as finishing does, so it wakes an idle pause the same
         # way; otherwise the table sits paused with nobody due to speak (meta-log row 31).
-        if lapsed and self._state is State.PAUSED and self._idle_pause:
-            try:
-                self.resume()
-            except Refusal:
-                # Every seat is still heads down, absent or dropped; the next lapse or
-                # rejoin tries again.
-                pass
+        if lapsed:
+            self._resume_if_idle_paused()
         self._release_silent_seats(now)
+        now = self._clock()
         if (
-            self._deadline is None
-            or self._clock() < self._deadline
-            or self._holder is None
+            self._deadline is not None
+            and now >= self._deadline
+            and self._holder is not None
         ):
-            return
-        name = self._holder
-        seat = self._seat_by_name(name)
-        assert seat is not None
-        seat.timeouts += 1
-        self._record_stumble(seat)
-        self._system(
-            messages.ev_timeout(name, seat.timeouts), {"type": "timeout", "name": name}
-        )
-        if seat.timeouts >= self.limits.timeout_pause_after and not seat.timed_out:
-            seat.timed_out = True
+            name = self._holder
+            seat = self._seat_by_name(name)
+            assert seat is not None
+            seat.timeouts += 1
+            self._record_stumble(seat)
             self._system(
-                messages.ev_timeout_skip(name, seat.timeouts),
-                {"type": "timeout_skip", "name": name},
+                messages.ev_timeout(name, seat.timeouts),
+                {"type": "timeout", "name": name},
             )
-        self._boundary()
+            if seat.timeouts >= self.limits.timeout_pause_after and not seat.timed_out:
+                seat.timed_out = True
+                self._system(
+                    messages.ev_timeout_skip(name, seat.timeouts),
+                    {"type": "timeout_skip", "name": name},
+                )
+            self._boundary()
+            return
+        auto_at = self._auto_heads_down_at()
+        if auto_at is not None and now >= auto_at and self._holder is not None:
+            name = self._holder
+            seat = self._seat_by_name(name)
+            assert seat is not None
+            seat.auto_armed = False
+            self._start_auto_lease(name)
+            self._boundary()
 
     # ----- Read-only views -------------------------------------------------------------------
 
@@ -1332,9 +1414,12 @@ class Engine:
                     # from one whose agent has simply stopped calling, so the page says which.
                     "timed_out": s.timed_out,
                     "heads_down_until": (
-                        format_ts(self._leases.get(s.name).until)
-                        if s.name in self._leases
+                        format_ts(lease.until)
+                        if (lease := self._leases.get(s.name)) is not None
                         else None
+                    ),
+                    "heads_down_auto": bool(
+                        lease is not None and lease.auto
                     ),
                 }
                 for s in self._seats
@@ -1541,7 +1626,23 @@ class Engine:
             agent holds no lease.
         """
         lease = self._leases.get(name)
-        return (lease.task, lease.until) if lease else None
+        return (lease.task, lease.until) if lease and lease.task is not None else None
+
+    def take_auto_return_note(self, name: str) -> str:
+        """Consumes and formats the pending return notice after an automatic heads-down spell.
+
+        Args:
+            name: The seat whose waiting delivery is being built.
+
+        Returns:
+            A notice paragraph naming the auto-yield entry, or empty text when none is pending.
+        """
+        seat = self._seat_by_name(name)
+        if seat is None or seat.auto_return_seq is None:
+            return ""
+        seq = seat.auto_return_seq
+        seat.auto_return_seq = None
+        return messages.auto_heads_down_return_note(seq)
 
     def _lease_refusal(
         self, name: str, typed: str, task_id: str | None, task: tasks_mod.Task | None
@@ -1738,6 +1839,22 @@ class Engine:
             {"type": "heads_down", "name": name, "task": task_id, "until": until},
         )
 
+    def _start_auto_lease(self, name: str) -> None:
+        """Places a slow token holder heads down automatically and records the entry."""
+        until = self._clock() + self.limits.lease_s
+        self._system(
+            messages.ev_auto_heads_down(
+                name, self.limits.auto_heads_down_s, format_ts(until)
+            ),
+            {
+                "type": "heads_down",
+                "name": name,
+                "task": None,
+                "until": until,
+                "auto": True,
+            },
+        )
+
     def _end_lease(self, name: str) -> None:
         """Returns an agent to the rotation and records it; the record ends the lease."""
         lease = self._leases.get(name)
@@ -1754,9 +1871,12 @@ class Engine:
         survives any number of posts by other seats: the seat fixing review comments on a
         tip it has already sent is the one most likely to be cut off (`docs/notes/meta-log.md`,
         row 46). `tasks_mod.ACTIVE` is the set, so this sweep, `heartbeat` and
-        `_heads_down_requests` agree on one rule.
+        `_heads_down_requests` agree on one rule. Automatic leases hold no task and end only
+        when the seat calls back or the lease expires.
         """
         for name, lease in self._leases.items():
+            if lease.auto or lease.task is None:
+                continue
             task = self._tasks.get(lease.task)
             if (
                 task is None
@@ -1915,11 +2035,18 @@ class Engine:
         proposal = self._vote.proposal
         assert proposal is not None
         self._holder = None
+        self._turn_started = None
         self._deadline = None
         self._remove_leavers()
         expect = [n for n in self._rotation() if n not in self._leases]
         leases = {
-            n: {"task": lease.task, "started": lease.started, "until": lease.until}
+            n: {
+                "task": lease.task,
+                "started": lease.started,
+                "until": lease.until,
+                "auto": lease.auto,
+                "seq": lease.seq,
+            }
             for n, lease in self._leases.items()
         }
         self._enter_pause(messages.reason_restart_agreed())
@@ -1947,7 +2074,13 @@ class Engine:
             if self._seat_by_name(name) is not None and lease["until"] > now:
                 self._leases.load(
                     name,
-                    leases_mod.Lease(lease["task"], lease["started"], lease["until"]),
+                    leases_mod.Lease(
+                        lease["task"],
+                        lease["started"],
+                        lease["until"],
+                        auto=bool(lease.get("auto", False)),
+                        seq=int(lease.get("seq", 0)),
+                    ),
                 )
 
     def catchup_due(self, name: str) -> bool:
@@ -1962,6 +2095,8 @@ class Engine:
             name: The seat to ask about; only the token holder can be due.
         """
         if self._state is not State.RUNNING or self._holder != name:
+            return False
+        if any(lease.auto for _, lease in self._leases.items()):
             return False
         rotation = self._rotation()
         leaving = {s.name for s in self._seats if s.leaving}
@@ -2105,6 +2240,7 @@ class Engine:
             else None
         )
         self._holder = None
+        self._turn_started = None
         self._deadline = None
         self._remove_leavers()
         # 3. At the end of a round, apply the round-end rules in order.
@@ -2119,15 +2255,19 @@ class Engine:
             if finished and finished <= self._tally.done:
                 pause_reason = messages.reason_all_done()
             elif finished and finished <= self._tally.passed:
-                pause_reason = messages.reason_all_passed()
-                # A seat not yet back after a restart, a heads-down seat, and a seat skipped
-                # for repeated timeouts have all had no say, so any one of them returning
-                # resumes the session (transcript of 2026-12-03, entries 486 to 489).
-                idle = (
-                    bool(self._leases)
-                    or bool(self._absent() - leaving)
-                    or bool(self._timed_out())
-                )
+                if any(lease.auto for _, lease in self._leases.items()):
+                    pause_reason = messages.reason_waiting_for_auto_heads_down()
+                    idle = True
+                else:
+                    pause_reason = messages.reason_all_passed()
+                    # A seat not yet back after a restart, a heads-down seat, and a seat skipped
+                    # for repeated timeouts have all had no say, so any one of them returning
+                    # resumes the session (transcript of 2026-12-03, entries 486 to 489).
+                    idle = (
+                        bool(self._leases)
+                        or bool(self._absent() - leaving)
+                        or bool(self._timed_out())
+                    )
             elif (
                 self.limits.checkpoint_rounds
                 and completed % self.limits.checkpoint_rounds == 0
@@ -2194,7 +2334,8 @@ class Engine:
     def _grant(self, name: str) -> None:
         """Gives the token to a seat and starts its turn clock."""
         self._holder = name
-        self._deadline = self._clock() + self.limits.turn_timeout_s
+        self._turn_started = self._clock()
+        self._deadline = self._turn_started + self.limits.turn_timeout_s
         self._log(messages.log_grant(name, self._round))
         self._touch()
 
@@ -2206,6 +2347,7 @@ class Engine:
         self._pending_reason = None
         self._pause_reason = reason
         self._holder = None
+        self._turn_started = None
         self._deadline = None
         self._system(messages.ev_paused(reason), {"type": "pause", "reason": reason})
 
@@ -2502,6 +2644,7 @@ class Engine:
         for seat in self._seats:
             if seat.key and secrets.compare_digest(seat.key, key):
                 seat.last_seen = self._clock()
+                seat.auto_armed = True
                 return seat
         replaced = self._replaced_keys.get(key)
         if replaced is not None:
