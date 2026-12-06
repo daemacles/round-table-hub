@@ -562,9 +562,9 @@ async def run_cdp_assertions(
         assert controls_check["resumeBtnGone"] is True, controls_check
         assert controls_check["drawersGone"] is True, controls_check
         assert controls_check["sidebarSections"] == [
+            "roster",
             "tasks",
             "asks",
-            "roster",
             "controls",
             "alerts",
             "limits",
@@ -1555,11 +1555,15 @@ async def run_cdp_assertions(
                     !document.querySelector('[data-sidebar-body="tasks"]').classList.contains('hidden');
                   const t1 = document.querySelector('#tasks-active-list [data-task-id="T1"]');
                   const t2 = document.querySelector('#tasks-active-list [data-task-id="T2"]');
+                  const activeOrder = Array.from(
+                    document.querySelectorAll('#tasks-active-list [data-task-id]')
+                  ).map((n) => n.dataset.taskId);
                   document.getElementById('tasks-show-finished').click();
                   return {
                     rosterPersistedCollapsed,
                     rosterReopened,
                     drawerVisible,
+                    activeOrder,
                     t1Text: t1 ? t1.textContent : '',
                     t1Badge: t1?.querySelector('[data-task-badge]')?.dataset.taskBadge,
                     t1Lease: Boolean(t1?.querySelector('[data-task-lease="true"]')),
@@ -1572,6 +1576,7 @@ async def run_cdp_assertions(
             assert opened_tasks["rosterPersistedCollapsed"] is True, opened_tasks
             assert opened_tasks["rosterReopened"] is True, opened_tasks
             assert opened_tasks["drawerVisible"] is True, opened_tasks
+            assert opened_tasks["activeOrder"] == ["T2", "T1"], opened_tasks
             assert opened_tasks["t1Badge"] == "claimed", opened_tasks
             assert "agents/demo" in opened_tasks["t1Text"], opened_tasks
             assert opened_tasks["t1Lease"] is True, opened_tasks
@@ -2219,9 +2224,54 @@ async def run_cdp_assertions(
                 f"{json.dumps(finished_b)})",
                 timeout_s=30.0,
             )
+            finished_order = await cdp.eval(
+                "Array.from(document.querySelectorAll('#tasks-finished-list [data-task-id]'))"
+                ".map((n) => n.dataset.taskId)"
+            )
+            assert finished_order == [ids[finished_b], ids[finished_a], "T1"], finished_order
+
+            # Verify open and completed asks sort descending (newest first).
+            ask_first = "Order check ask first"
+            ask_second = "Order check ask second"
+            created_asks = await post_as_drawer_seat(
+                "opening asks to check descending order",
+                asks=[ask_first, ask_second],
+            )
+            assert "Posted as entry" in created_asks, created_asks
+            asks_all = (await client.get(f"{base}/human/asks", params={"all": "1"})).json()
+            ask_ids = {str(a["text"]): str(a["id"]) for a in asks_all["asks"]}
+            assert ask_first in ask_ids and ask_second in ask_ids, ask_ids
+            a1_id, a2_id = ask_ids[ask_first], ask_ids[ask_second]
+            if await cdp.eval(
+                "document.querySelector('[data-sidebar-body=asks]')?.classList.contains('hidden')"
+            ):
+                await cdp.eval("document.querySelector('[data-sidebar-toggle=asks]').click()")
+            await cdp.wait_until(
+                f"Boolean(document.querySelector('#asks-open-list [data-ask-id={json.dumps(a2_id)}]'))",
+                timeout_s=15.0,
+            )
+            open_ask_order = await cdp.eval(
+                "Array.from(document.querySelectorAll('#asks-open-list [data-ask-id]'))"
+                ".map((n) => n.dataset.askId)"
+            )
+            assert open_ask_order == [a2_id, a1_id, "A1"], open_ask_order
+            struck = (
+                await client.post(f"{base}/human/line", json={"line": f"/done {a1_id} {a2_id}"})
+            ).json()
+            assert struck["ok"], struck
+            if not await cdp.eval("document.getElementById('asks-show-closed')?.checked"):
+                await cdp.eval("document.getElementById('asks-show-closed').click()")
+            await cdp.wait_until(
+                f"Boolean(document.querySelector('#asks-closed-list [data-ask-id={json.dumps(a2_id)}]'))",
+                timeout_s=15.0,
+            )
+            closed_ask_order = await cdp.eval(
+                "Array.from(document.querySelectorAll('#asks-closed-list [data-ask-id]'))"
+                ".map((n) => n.dataset.askId)"
+            )
+            assert closed_ask_order == [a2_id, a1_id], closed_ask_order
         print(
-            "PASS reopening the sidebar re-fetches a filtered section: a task finished "
-            "while it was closed appears only once it is open again"
+            "PASS reopening the sidebar re-fetches a filtered section and tasks/asks sort descending"
         )
 
         await cdp.assert_no_browser_errors()

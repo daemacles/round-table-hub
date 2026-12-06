@@ -21,6 +21,21 @@ export function asksSignature(openAsks) {
 }
 
 /**
+ * Returns a copy of asks sorted newest first by numeric ID then sequence number.
+ *
+ * @param {Array<{ id?: string, seq?: number }>} asks Ask entries from status or history.
+ * @returns {Array<object>} Descending-ordered array without mutating `asks`.
+ */
+export function sortAsksDesc(asks) {
+  return [...asks].sort((a, b) => {
+    const aNum = Number.parseInt(String(a.id || "").replace(/\D+/g, ""), 10) || 0;
+    const bNum = Number.parseInt(String(b.id || "").replace(/\D+/g, ""), 10) || 0;
+    if (bNum !== aNum) return bNum - aNum;
+    return (b.seq || 0) - (a.seq || 0);
+  });
+}
+
+/**
  * Creates the asks sidebar drawer controller managing open and completed human requests.
  *
  * Keeps open asks, fetched closed asks, change signature, and closed-visibility state private.
@@ -116,7 +131,7 @@ export function createAsksDrawer({ els, isExpanded, isEnded, sendLine, renderSeq
     if (!asksOpen.length) {
       els.asksOpenList.appendChild(el("li", "text-slate-500 italic", "No open asks."));
     } else {
-      for (const ask of asksOpen) {
+      for (const ask of sortAsksDesc(asksOpen)) {
         els.asksOpenList.appendChild(createAskListItem(ask, false, ended));
       }
     }
@@ -133,7 +148,7 @@ export function createAsksDrawer({ els, isExpanded, isEnded, sendLine, renderSeq
       els.asksClosedList.appendChild(el("li", "text-slate-500 italic", "No completed asks yet."));
       return;
     }
-    for (const ask of closedAsks) {
+    for (const ask of sortAsksDesc(closedAsks)) {
       els.asksClosedList.appendChild(createAskListItem(ask, true, ended));
     }
   }

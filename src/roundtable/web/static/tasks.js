@@ -57,6 +57,21 @@ export function taskStatusDisplay(task) {
 }
 
 /**
+ * Returns a copy of tasks sorted newest first by numeric ID then sequence number.
+ *
+ * @param {Array<{ id?: string, seq?: number }>} tasks Task snapshots from status or history.
+ * @returns {Array<object>} Descending-ordered array without mutating `tasks`.
+ */
+export function sortTasksDesc(tasks) {
+  return [...tasks].sort((a, b) => {
+    const aNum = Number.parseInt(String(a.id || "").replace(/\D+/g, ""), 10) || 0;
+    const bNum = Number.parseInt(String(b.id || "").replace(/\D+/g, ""), 10) || 0;
+    if (bNum !== aNum) return bNum - aNum;
+    return (b.seq || 0) - (a.seq || 0);
+  });
+}
+
+/**
  * Creates the tasks sidebar drawer controller managing active and finished task views.
  *
  * Keeps active tasks, fetched finished tasks, change signature, and filter checkbox state private.
@@ -163,7 +178,7 @@ export function createTasksDrawer({ els, isExpanded }) {
     if (!tasksActive.length) {
       els.tasksActiveList.appendChild(el("li", "text-slate-500 italic", "No active tasks."));
     } else {
-      for (const task of tasksActive) {
+      for (const task of sortTasksDesc(tasksActive)) {
         els.tasksActiveList.appendChild(createTaskListItem(task));
       }
     }
@@ -184,7 +199,7 @@ export function createTasksDrawer({ els, isExpanded }) {
       );
       return;
     }
-    for (const task of finished) {
+    for (const task of sortTasksDesc(finished)) {
       els.tasksFinishedList.appendChild(createTaskListItem(task));
     }
   }
