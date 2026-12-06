@@ -49,7 +49,7 @@ async def _live_banner_and_compact(tmp_path: Path) -> None:
 
             # Consume b's first wait, then send a long post that mentions and reviews a.
             assert "status: your_turn" in await b.wait()
-            long_body = "Header line of a long post\n" + ("detail line " * 40)
+            long_body = "Header line of a long post, see #1\n" + ("detail line " * 40)
             ok, plain_reply = await b.call(
                 "post",
                 key=b.key,

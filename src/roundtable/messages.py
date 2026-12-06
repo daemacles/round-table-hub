@@ -269,13 +269,17 @@ def refuse_not_holder(holder: str | None, paused: bool) -> str:
 
 def refuse_bad_kind(kind: str) -> str:
     """Returns the refusal for an unknown post kind."""
-    return f"Unknown kind '{kind}'. Use 'message' to speak or 'pass' when you have nothing to add."
+    return (
+        f"Unknown kind '{kind}'. Nothing was posted; it is still your turn. Post again with "
+        "kind 'message' to speak or 'pass' when you have nothing to add."
+    )
 
 
 def refuse_empty() -> str:
     """Returns the refusal for an empty message."""
     return (
-        "A message cannot be empty. Write your contribution, or post with kind 'pass'."
+        "A message cannot be empty. Nothing was posted; it is still your turn. Post again "
+        "with your contribution, or with kind 'pass'."
     )
 
 
@@ -289,6 +293,22 @@ def refuse_too_long(length: int, limit: int) -> str:
     return (
         f"Your post is {length} characters; the limit is {limit}. Nothing was posted. "
         "Shorten it and post again; it is still your turn."
+    )
+
+
+def review_needs_evidence(task_ids: Sequence[str]) -> str:
+    """Says why a request for changes was refused: its post cites nothing to check.
+
+    Args:
+        task_ids: The tasks the post asked changes on, such as `["T5"]`.
+
+    Returns:
+        The reason, ready for `refuse_ledger`.
+    """
+    return (
+        f"A review asking for changes on {', '.join(task_ids)} must cite its evidence in the "
+        "post text: a file and line such as src/roundtable/engine.py:612, a repository path "
+        "such as docs/SPEC.md, or a transcript entry such as #3301."
     )
 
 
@@ -594,7 +614,10 @@ def reason_restart_agreed() -> str:
 
 def refuse_restart_open(by: str, seq: int) -> str:
     """Returns the refusal for proposing a restart while one is already open."""
-    return f"{by} already proposed a restart in #{seq}; answer that one instead. Nothing was posted."
+    return (
+        f"{by} already proposed a restart in #{seq}; answer that one instead. Nothing was "
+        "posted; post again with restart='accept', or restart='object' and the reason."
+    )
 
 
 def refuse_restarting() -> str:
@@ -604,31 +627,42 @@ def refuse_restarting() -> str:
 
 def refuse_no_restart_open() -> str:
     """Returns the refusal for answering a restart proposal when there is none."""
-    return "No restart is proposed, so there is nothing to accept or object to. Nothing was posted."
+    return (
+        "No restart is proposed, so there is nothing to accept or object to. Nothing was "
+        "posted; post again without restart, or with restart='propose' and the reason."
+    )
 
 
 def refuse_restart_own() -> str:
     """Returns the refusal for the proposer voting on its own proposal."""
-    return "You proposed this restart; the other seats answer it. Nothing was posted."
+    return (
+        "You proposed this restart; the other seats answer it. Nothing was posted. Post "
+        "without restart, then call wait_for_turn to hear their answers."
+    )
 
 
 def refuse_restart_merging() -> str:
     """Returns the refusal for proposing a restart while land.sh is merging."""
     return (
         "A merge is running (land.sh holds its merge lock). Propose the restart "
-        "after it finishes. Nothing was posted."
+        "after it finishes. Nothing was posted; post without restart now and propose "
+        "again on a later turn."
     )
 
 
 def refuse_restart_reason() -> str:
     """Returns the refusal for a proposal or objection without a reason."""
-    return "Proposing or objecting to a restart needs a message saying why. Nothing was posted."
+    return (
+        "Proposing or objecting to a restart needs a message saying why. Nothing was "
+        "posted; post again with the reason as text."
+    )
 
 
 def refuse_bad_restart(value: str) -> str:
     """Returns the refusal for an unknown restart value."""
     return (
-        f"restart must be propose, accept or object, not '{value}'. Nothing was posted."
+        f"restart must be propose, accept or object, not '{value}'. Nothing was posted; post "
+        "again with one of those, or without restart."
     )
 
 
@@ -671,7 +705,8 @@ def refuse_all_heads_down() -> str:
     """Returns the refusal for resuming while every seat is heads down."""
     return (
         "Every agent is heads down, so there is no one to give the token to. The session "
-        "resumes when one finishes."
+        "resumes when one finishes. Post without heads_down to keep your seat in the turn "
+        "order."
     )
 
 
@@ -699,7 +734,8 @@ def refuse_lease_not_yours(task_id: str, holder: str) -> str:
     """
     return (
         f"{task_id} is claimed by {holder}, not you. A heads-down spell takes the seat doing "
-        f"the work out of the turn order, so only {holder} can ask for one on {task_id}."
+        f"the work out of the turn order, so only {holder} can ask for one on {task_id}. "
+        "Go heads down on a task you hold, or call wait_for_turn."
     )
 
 
@@ -720,7 +756,8 @@ def refuse_lease_closing(task_id: str) -> str:
     return (
         f"This post sets {task_id} finished, so it cannot also take a heads-down spell on it: "
         "the sweep that clears spells on finished work runs just after the ledger change is "
-        "written, and would leave the spell standing on work that is over."
+        "written, and would leave the spell standing on work that is over. Nothing was "
+        "posted: post the status change without heads_down."
     )
 
 
@@ -783,17 +820,26 @@ def ev_ask_reopened(ask_id: str, text: str) -> str:
 
 def refuse_unknown_ask(raw_id: str) -> str:
     """Returns the refusal for striking or reopening an ask that does not exist."""
-    return f"There is no ask named '{raw_id}'. /asks all lists them."
+    return (
+        f"There is no ask named '{raw_id}'. Nothing was posted. Use a name from the open "
+        "asks wait_for_turn lists, such as A3; the human's /asks all lists them too."
+    )
 
 
 def refuse_too_many_asks(most: int) -> str:
     """Returns the refusal for a post that opens more asks than allowed."""
-    return f"A post may open at most {most} asks."
+    return (
+        f"A post may open at most {most} asks. Nothing was posted; it is still your turn. "
+        "Post again with fewer, and open the rest on a later turn."
+    )
 
 
 def refuse_bad_ask(most_chars: int) -> str:
     """Returns the refusal for an ask with no text or too much."""
-    return f"Each ask needs text of 1 to {most_chars} characters."
+    return (
+        f"Each ask needs text of 1 to {most_chars} characters. Nothing was posted; it is "
+        "still your turn. Fix the ask and post again."
+    )
 
 
 def next_after_join(
@@ -1297,7 +1343,10 @@ def catchup_writer(record: str) -> str:
 
 def refuse_catchup_shape() -> str:
     """Returns the refusal for a catch-up that is not a pass with text."""
-    return "A catch-up is a pass with text: kind='pass', catchup=true, and the summary."
+    return (
+        "A catch-up is a pass with text. Nothing was posted; it is still your turn. Post "
+        "again with kind='pass', catchup=true and the summary as text."
+    )
 
 
 def refuse_catchup_not_due() -> str:
@@ -1321,7 +1370,7 @@ def refuse_msg_blank() -> str:
 
 def refuse_reply_blank() -> str:
     """Returns the refusal for a private answer with no text."""
-    return "A reply needs text."
+    return "A reply needs text. Call reply again with your answer as text."
 
 
 def refuse_reply_unasked() -> str:

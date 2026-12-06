@@ -538,10 +538,19 @@ class TaskBook:
             raise TaskError(
                 f"{task.id} is {task.status}{holder}, so it cannot be claimed."
             )
-        waiting = [n for n in task.needs if self._tasks[n].status != MERGED]
+        waiting = [
+            self._tasks[n] for n in task.needs if self._tasks[n].status != MERGED
+        ]
         if waiting:
+            # Each blocker's state and owner tell the claimant whom to wait on or review.
+            states = "; ".join(
+                f"{w.id} is {w.status}{f' by {w.claimed_by}' if w.claimed_by else ''}"
+                for w in waiting
+            )
             raise TaskError(
-                f"{task.id} needs {', '.join(waiting)} merged first, so it cannot be claimed yet."
+                f"{task.id} needs {', '.join(w.id for w in waiting)} merged first, so it "
+                f"cannot be claimed yet: {states}. Claim it after they merge; review any "
+                "that is pushed to speed that up."
             )
         for other in self._tasks.values():
             if other.id == task.id or other.status not in ACTIVE:
@@ -618,7 +627,9 @@ class TaskBook:
                     if paths_overlap(mine, theirs):
                         raise TaskError(
                             f"{task.id} would change {mine}, which overlaps {theirs} in "
-                            f"{other.id}, {other.status} by {other.claimed_by}."
+                            f"{other.id}, {other.status} by {other.claimed_by}. Wait for "
+                            f"{other.id} to be merged, or open a separate task that needs it "
+                            f"for {mine}."
                         )
 
 

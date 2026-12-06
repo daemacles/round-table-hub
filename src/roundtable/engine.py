@@ -21,6 +21,7 @@ measured so far speak an MCP protocol revision with no sessions (docs/notes/harn
 """
 
 import random
+import re
 import secrets
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -39,6 +40,15 @@ from roundtable import tasks as tasks_mod
 from roundtable.entry import HUB, Entry, Kind, format_ts
 from roundtable.limits import LimitError, Limits
 from roundtable.policy import next_seat
+
+# Evidence a request for changes can cite, so the claimant can check it (PMB analysis
+# section 3, transcript entry 3360): a file and line, a repository path with a file
+# extension, or a transcript entry. A bare word such as "evidence" is none of these.
+_REVIEW_EVIDENCE = re.compile(
+    r"[\w./-]+\.\w+:\d+"  # file:line, such as engine.py:612
+    r"|\b[\w.-]+(?:/[\w.-]+)+\.\w+\b"  # a path with a folder, such as docs/SPEC.md
+    r"|#\d+"  # a transcript entry, such as #3301
+)
 
 # The human's fixed participant name (docs/SPEC.md, Participants and identity).
 HUMAN = "jim"
@@ -679,6 +689,14 @@ class Engine:
         except tasks_mod.TaskError as exc:
             self._record_stumble(seat)
             raise Refusal(messages.refuse_ledger(str(exc), text)) from exc
+        # Checked here, not in the task book, so restoring a transcript replays older
+        # requests for changes that predate the rule.
+        unproven = [u["id"] for u in updates if u.get("review") == "changes"]
+        if unproven and not _REVIEW_EVIDENCE.search(text):
+            self._record_stumble(seat)
+            raise Refusal(
+                messages.refuse_ledger(messages.review_needs_evidence(unproven), text)
+            )
         heads_down = self._heads_down_requests(
             seat.name, task_updates or [], updates, new_tasks
         )
