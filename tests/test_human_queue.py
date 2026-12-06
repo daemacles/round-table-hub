@@ -1,14 +1,9 @@
-"""A human message typed during a turn survives a stop, and is recorded exactly once.
+"""A human message arrives immediately during a turn, and legacy queue files recover safely.
 
-Jim's decision (transcript entry 2109) is that the hub keeps a small queue rather than lose
-the message, which turns a crash into a testable case rather than an untestable one: the
-queue file is state, and a restore either finds the message in the transcript or does not.
-
-The tests are arranged around that question, because every ordering rule in the flush exists
-to answer it. A message that was recorded and is replayed is as wrong as one that is lost, so
-both directions are pinned: the crash after the transcript write, and the crash before it. The
-middle case - a stop between recording the first of two messages and the second - is the one
-that shows the entry number stamped in the store is doing work rather than decoration.
+Human messages no longer wait in a hub-side queue during an active turn (transcript
+entry 3299): `human_say` writes straight to the transcript so waiting seats see it at once.
+Any `<session>-human-queue.json` left by an older hub is still adopted once on `Engine.restore`
+and checked against the stored sequence numbers so restarts neither drop nor duplicate lines.
 
 The store is real but small: `hub_ports.MemoryHumanQueue` for the engine's own rules and
 `hub_ports.FileHumanQueue` for the file, with a fake that raises to stand for the process
@@ -97,90 +92,83 @@ def holder(engine: Engine) -> str | None:
     return engine.status().holder
 
 
-# ----- what the store holds, and when ----------------------------------------------------
+# ----- immediate delivery during turns ---------------------------------------------------
 
 
-def test_a_message_typed_during_a_turn_waits_in_the_store_unstamped() -> None:
-    """Nothing has recorded it yet, so nothing may claim a place for it in the transcript."""
+def test_a_message_typed_during_a_turn_records_immediately_without_queueing() -> None:
+    """Nothing waits in the queue store during a turn, and the holder keeps its turn."""
     store = hub_ports.MemoryHumanQueue()
-    engine, _stored, _clock, _keys = make(store)
+    engine, stored, _clock, _keys = make(store)
     assert holder(engine) is not None, "expected a turn in progress"
 
-    assert engine.human_say("change the plan") is True
-    assert store.load() == ({"text": "change the plan", "seq": None},)
-
-
-def test_the_message_is_written_to_the_file_before_the_turn_ends(tmp_path) -> None:
-    """The file is the only copy between the typing and the recording, so it is written now."""
-    path = tmp_path / "session-human-queue.json"
-    engine, _stored, _clock, _keys = make(hub_ports.FileHumanQueue(path, lambda _line: None))
-    engine.human_say("change the plan")
-
-    assert path.is_file(), "a stop now would find no queue at all"
-    assert hub_ports.FileHumanQueue(path, lambda _line: None).load() == (
-        {"text": "change the plan", "seq": None},
-    )
-
-
-def test_the_turn_boundary_records_the_message_and_empties_the_store() -> None:
-    """The queue is a wait, not a second record: at the boundary it becomes the transcript."""
-    store = hub_ports.MemoryHumanQueue()
-    engine, stored, _clock, keys = make(store)
-    engine.human_say("change the plan")
-
-    end_turn(engine, keys)  # the boundary is where a waiting message lands
-
+    assert engine.human_say("change the plan") is False
     assert human_lines(stored) == ["change the plan"]
     assert store.load() == ()
+    assert engine.status().queued == 0
 
 
-def test_the_waiting_count_reaches_the_human_status() -> None:
-    """`status().queued` is how the human learns a message is waiting rather than ignored."""
-    engine, _stored, _clock, _keys = make(hub_ports.MemoryHumanQueue())
+def test_the_message_is_not_written_to_the_queue_file_during_a_turn(tmp_path) -> None:
+    """Live messages go straight to the transcript without touching the legacy queue file."""
+    path = tmp_path / "session-human-queue.json"
+    engine, stored, _clock, _keys = make(
+        hub_ports.FileHumanQueue(path, lambda _line: None)
+    )
+    engine.human_say("change the plan")
+
+    assert human_lines(stored) == ["change the plan"]
+    assert not path.exists()
+
+
+def test_the_waiting_count_stays_zero_after_human_messages() -> None:
+    """`status().queued` stays zero because each human message is recorded at once."""
+    engine, stored, _clock, _keys = make(hub_ports.MemoryHumanQueue())
     engine.human_say("one")
     engine.human_say("two")
-    assert engine.status().queued == 2
+    assert engine.status().queued == 0
+    assert human_lines(stored) == ["one", "two"]
 
 
-# ----- a stop at each point in the flush -------------------------------------------------
+# ----- a stop adopting a legacy queue file ------------------------------------------------
 
 
 def test_a_stop_before_the_recording_loses_nothing() -> None:
-    """Dying just after the stamp: the transcript never got the message, so the restore sends it."""
-    store = CrashingStore(fail_on=2)
-    engine, stored, _clock, keys = make(store)
-    engine.human_say("change the plan")
-    with pytest.raises(DeadProcess):
-        end_turn(engine, keys)
+    """Dying after stamping a legacy queue item: transcript lacked it, so restore records it."""
+    store = hub_ports.MemoryHumanQueue()
+    _engine, stored, _clock, _keys = make(store)
+    stopped_at = stored[-1].seq
+    store.save([{"text": "change the plan", "seq": stopped_at + 1}])
 
-    store.arm(None)
-    reopened = Engine.restore(stored, Limits(), sink=stored.append, clock=FakeClock(), queue=store)
+    reopened = Engine.restore(
+        stored, Limits(), sink=stored.append, clock=FakeClock(), queue=store
+    )
 
     assert human_lines(stored) == ["change the plan"]
+    assert store.load() == ()
     assert reopened.status().queued == 0
 
 
 def test_a_stop_after_the_recording_duplicates_nothing() -> None:
-    """Dying just before the clear: the message is in the transcript, so the restore leaves it."""
-    store = CrashingStore(fail_on=3)
-    engine, stored, _clock, keys = make(store)
+    """Dying just before clearing a legacy queue: transcript already has it, so restore leaves it."""
+    store = hub_ports.MemoryHumanQueue()
+    engine, stored, _clock, _keys = make(store)
     engine.human_say("change the plan")
-    with pytest.raises(DeadProcess):
-        end_turn(engine, keys)  # records the message, then dies clearing the store
+    recorded_seq = stored[-1].seq
+    store.save([{"text": "change the plan", "seq": recorded_seq}])
 
-    store.arm(None)
-    reopened = Engine.restore(stored, Limits(), sink=stored.append, clock=FakeClock(), queue=store)
+    reopened = Engine.restore(
+        stored, Limits(), sink=stored.append, clock=FakeClock(), queue=store
+    )
 
     assert human_lines(stored) == ["change the plan"]
+    assert store.load() == ()
     assert reopened.status().queued == 0
 
 
 def test_a_stop_between_two_messages_records_the_second_once() -> None:
-    """The case the stamped entry number exists for: one landed, the other has to."""
-    store = hub_ports.MemoryHumanQueue()
+    """Crash recovery on a legacy two-item flush skips what landed and records what did not."""
+    store = CrashingStore(fail_on=3)
     engine, stored, _clock, keys = make(store)
-    engine.human_say("first")
-    engine.human_say("second")
+    engine._human_queue = [QueuedMessage("first"), QueuedMessage("second")]
     recorded = engine._record_human
 
     def die_after_first(text: str) -> None:
@@ -193,7 +181,10 @@ def test_a_stop_between_two_messages_records_the_second_once() -> None:
         end_turn(engine, keys)
 
     assert human_lines(stored) == ["first"]
-    reopened = Engine.restore(stored, Limits(), sink=stored.append, clock=FakeClock(), queue=store)
+    store.arm(None)
+    reopened = Engine.restore(
+        stored, Limits(), sink=stored.append, clock=FakeClock(), queue=store
+    )
 
     assert human_lines(stored) == ["first", "second"]
     assert reopened.status().queued == 0
@@ -207,20 +198,23 @@ def test_a_clean_restart_adds_nothing() -> None:
     end_turn(engine, keys)
     assert store.load() == ()
 
-    reopened = Engine.restore(stored, Limits(), sink=stored.append, clock=FakeClock(), queue=store)
+    reopened = Engine.restore(
+        stored, Limits(), sink=stored.append, clock=FakeClock(), queue=store
+    )
 
     assert human_lines(stored) == ["change the plan"]
     assert reopened.status().queued == 0
 
 
 def test_a_recovered_message_precedes_anything_typed_after_the_restart() -> None:
-    """The order Jim's decision is about: the older message was written first, and reads first."""
+    """Legacy queued messages restore ahead of lines typed after the restart."""
     store = hub_ports.MemoryHumanQueue()
-    engine, stored, _clock, _keys = make(store)
-    engine.human_say("typed during the turn")
-    store.save(({"text": "typed during the turn", "seq": None},))
+    _engine, stored, _clock, _keys = make(store)
+    store.save([{"text": "typed during the turn", "seq": None}])
 
-    reopened = Engine.restore(stored, Limits(), sink=stored.append, clock=FakeClock(), queue=store)
+    reopened = Engine.restore(
+        stored, Limits(), sink=stored.append, clock=FakeClock(), queue=store
+    )
     reopened.human_say("typed after the restart")
 
     assert human_lines(stored) == ["typed during the turn", "typed after the restart"]
@@ -274,11 +268,10 @@ def test_a_write_failure_is_reported_and_the_session_carries_on(tmp_path) -> Non
     assert warnings and "could not write" in warnings[0]
 
 
-def test_a_session_with_no_store_still_delivers_at_the_boundary() -> None:
-    """Where there is nowhere to write, a message still waits and still lands: only survival differs."""
-    engine, stored, _clock, keys = make(None)
-    assert engine.human_say("change the plan") is True
-    end_turn(engine, keys)
+def test_a_session_with_no_store_still_delivers_at_once() -> None:
+    """Without a queue store, a human message still lands immediately."""
+    engine, stored, _clock, _keys = make(None)
+    assert engine.human_say("change the plan") is False
     assert human_lines(stored) == ["change the plan"]
 
 
@@ -294,27 +287,31 @@ def test_the_queue_file_belts_alongside_its_transcript(tmp_path) -> None:
     assert cli._queue_path(transcript) == tmp_path / "2026-12-05T15-00-00Z-human-queue.json"
 
 
-def test_a_session_restored_in_the_lobby_still_keeps_its_queue(tmp_path) -> None:
-    """The lobby path returned before the store was wired, so every later message was memory-only."""
+def test_a_session_restored_in_the_lobby_adopts_any_legacy_queue(tmp_path) -> None:
+    """The lobby restore path wires and clears any legacy queue store left on disk."""
     _lobby, _stored, clock, _keys = make(None)
     joined = Engine(Limits(random_first=False), sink=lambda _e: None, clock=clock)
     joined.join("claude", "Claude Code")
     joined.join("gemini", "Antigravity")  # a transcript with no round: the lobby
 
     path = tmp_path / "session-human-queue.json"
+    store = hub_ports.FileHumanQueue(path, lambda _line: None)
+    store.save([{"text": "typed before stop", "seq": None}])
+    recorded: list[Entry] = []
     reopened = Engine.restore(
         list(joined._entries),
         Limits(),
-        sink=lambda _entry: None,
+        sink=recorded.append,
         clock=FakeClock(),
-        queue=hub_ports.FileHumanQueue(path, lambda _line: None),
+        queue=store,
     )
     assert reopened.state.name == "LOBBY", "the transcript has to reopen in the lobby"
+    assert [e.text for e in recorded if e.speaker == "jim"] == ["typed before stop"]
+    assert hub_ports.FileHumanQueue(path, lambda _line: None).load() == ()
 
     reopened.start("goal")
     reopened.human_say("typed during the first turn")
-
-    assert path.is_file(), "a hub restarted before its first round saved nothing, silently"
-    assert hub_ports.FileHumanQueue(path, lambda _line: None).load() == (
-        {"text": "typed during the first turn", "seq": None},
-    )
+    assert [e.text for e in recorded if e.speaker == "jim"] == [
+        "typed before stop",
+        "typed during the first turn",
+    ]

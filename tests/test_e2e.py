@@ -147,18 +147,18 @@ async def test_3_two_agents_alternate_five_rounds(hub: HubProcess) -> None:
     assert hub.status()["state"] == "ended"
 
 
-async def test_4_human_interjection_lands_between_turns(hub: HubProcess) -> None:
+async def test_4_human_interjection_lands_immediately_during_turn(hub: HubProcess) -> None:
     async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
         await a.join()
         await b.join()
         hub.human("/start interjection")
         await a.wait_until("your_turn")
-        assert hub.human("consider option X")["queued"] is True
+        assert hub.human("consider option X")["queued"] is False
         await a.post("a's turn")
         text = await b.wait_until("your_turn")
-        assert text.index("a's turn") < text.index("consider option X")
+        assert text.index("consider option X") < text.index("a's turn")
     speakers = [e["speaker"] for e in hub.lines() if e["kind"] == "message"]
-    assert speakers == ["a", "jim"]
+    assert speakers == ["jim", "a"]
 
 
 async def test_5_pause_after_turn_and_resume_with_next_seat(hub: HubProcess) -> None:

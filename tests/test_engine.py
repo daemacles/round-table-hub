@@ -227,17 +227,21 @@ def test_start_needs_two_agents_and_no_goal() -> None:
 # ----- Acceptance 4: interjection -------------------------------------------------------------
 
 
-def test_human_message_lands_after_holder_post_and_reaches_next_speaker() -> None:
-    engine, stored, _, (a, b) = seated(2)
+def test_human_message_lands_at_once_without_changing_holder_or_deadline() -> None:
+    engine, stored, clock, (a, b) = seated(2)
     engine.start("goal")
     engine.take_new(b)
-    assert engine.human_say("please consider X") is True
-    assert stored[-1].speaker != HUMAN
+    deadline = engine.next_deadline()
+    clock.advance(5)
+    assert engine.human_say("please consider X") is False
+    assert (stored[-1].speaker, stored[-1].text) == (HUMAN, "please consider X")
+    assert engine.status().holder == "a"
+    assert engine.next_deadline() == deadline
     engine.post(a, "a speaks")
     tail = [(e.speaker, e.text) for e in stored[-2:]]
-    assert tail == [("a", "a speaks"), (HUMAN, "please consider X")]
+    assert tail == [(HUMAN, "please consider X"), ("a", "a speaks")]
     assert engine.status_for(b) is TurnStatus.YOUR_TURN
-    assert [e.speaker for e in engine.take_new(b)] == ["a", HUMAN]
+    assert [e.speaker for e in engine.take_new(b)] == [HUMAN, "a"]
 
 
 def test_human_message_in_the_lobby_starts_the_session_once_two_agents_joined() -> None:
@@ -356,10 +360,10 @@ def test_zero_round_cap_means_no_cap() -> None:
     assert engine.state is State.RUNNING
 
 
-def test_human_end_flushes_queued_messages_first() -> None:
+def test_human_end_records_messages_ahead_of_end_event() -> None:
     engine, stored, _, _ = seated(2)
     engine.start("goal")
-    engine.human_say("last words")
+    assert engine.human_say("last words") is False
     engine.end()
     assert [e.speaker for e in stored[-2:]] == [HUMAN, HUB]
 

@@ -761,12 +761,13 @@ class Engine:
     # ----- Human operations -------------------------------------------------------------------
 
     def human_say(self, text: str) -> bool:
-        """Delivers a message from the human, starting or resuming the session if needed.
+        """Delivers a human message at once, starting or resuming the session if needed.
 
         The human's messages drive the session (transcript of 2026-12-03, entry 374): in the
         lobby a message starts it once two agents have joined, and while paused a message
-        resumes it. During a turn the message is queued and recorded right after the token
-        holder posts, before the next turn starts (entries 377 and 383).
+        resumes it. During a turn it is recorded at once with the holder and deadline
+        unchanged, waking lookahead callers immediately (transcript of 2026-12-06,
+        entry 3299).
 
         A human message cancels the passes already made this round, because those seats
         passed without having seen it. Votes that the work is finished are kept.
@@ -775,8 +776,7 @@ class Engine:
             text: The message. Empty text is ignored.
 
         Returns:
-            True when the message is queued behind a turn in progress; false when it was
-            recorded at once.
+            False, because live human messages are recorded at once rather than queued.
 
         Raises:
             Refusal: The session has ended.
@@ -785,11 +785,6 @@ class Engine:
             raise Refusal(messages.refuse_ended())
         if not text.strip():
             return False
-        if self._holder is not None:
-            self._human_queue.append(QueuedMessage(text))
-            self._save_queue()
-            self._touch()
-            return True
         self._record_human(text)
         if self._state is State.LOBBY and len(self._seats) >= 2:
             self.start()
@@ -2263,8 +2258,9 @@ class Engine:
         self._save_queue()
 
     def _record_human(self, text: str) -> None:
-        """Records one human message, which cancels this round's passes when applied."""
-        self._append(HUMAN, Kind.MESSAGE, text)
+        """Records one human message, cancelling this round's passes and logging arrival."""
+        entry = self._append(HUMAN, Kind.MESSAGE, text)
+        self._log(messages.log_post(entry))
 
     def _remove_leavers(self) -> None:
         """Removes every seat marked as leaving and records each removal."""

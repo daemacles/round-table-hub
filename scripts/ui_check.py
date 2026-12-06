@@ -1152,8 +1152,8 @@ async def run_cdp_assertions(
               localStorage.setItem('uiCheckOffline', '1');
             })()"""
         )
-        # A human line typed during a turn waits in the hub's queue, so `last_seq` alone
-        # would not show it arriving; the queue length is read beside it.
+        # A human line reaches the transcript right away once sent, so check both
+        # `last_seq` and `queued` before and after reconnecting.
         hub_offline = (await client.get(f"{base}/status")).json()
         seq_offline = (hub_offline["last_seq"], hub_offline.get("queued"))
         await cdp.eval("window.__uiCheckBeforeReload = true")
@@ -1189,9 +1189,6 @@ async def run_cdp_assertions(
             "document.querySelectorAll('#outbox-list [data-outbox-item]').length === 0",
             timeout_s=30.0,
         )
-        # A line typed during a seat's turn waits for the turn boundary, so force one.
-        forced = (await client.post(f"{base}/human/line", json={"line": "/skip"})).json()
-        assert forced["ok"], forced
         delivered = await cdp.wait_until(
             f"""(() => {{
               const n = [...document.querySelectorAll('#transcript [data-seq]')]
@@ -1343,9 +1340,8 @@ async def run_cdp_assertions(
             "queued"
         )
 
-        # Reconnecting must still deliver it, so the guard is a pause rather than a bin. A
-        # human line waits in the hub's queue until the next turn boundary, so delivery is
-        # first read as the queue count moving, then forced with /skip to check the record.
+        # Reconnecting must still deliver it immediately, so `last_seq` advances and
+        # `queued` stays 0 without needing a turn boundary.
         await cdp.eval("window.__uiOffline = false")
         await cdp.wait_until(
             "document.getElementById('conn-label')?.textContent === 'connected' && "
@@ -1353,12 +1349,10 @@ async def run_cdp_assertions(
             timeout_s=45.0,
         )
         delivered = (await client.get(f"{base}/status")).json()
-        assert delivered.get("queued", 0) > seq_held[1], (
-            f"the outbox emptied without the hub queueing the line: {seq_held} -> "
+        assert delivered["last_seq"] > seq_held[0] and delivered.get("queued", 0) == 0, (
+            f"the outbox emptied without delivering the line: {seq_held} -> "
             f"{(delivered['last_seq'], delivered.get('queued'))}"
         )
-        forced = (await client.post(f"{base}/human/line", json={"line": "/skip"})).json()
-        assert forced["ok"], forced
         retried = await wait_for_record(retry_line)
         assert retried == 1, f"the retried line reached the record {retried} times"
 
@@ -1379,11 +1373,8 @@ async def run_cdp_assertions(
         # past the entry guard and into the loop, which is where this check belongs.
         await cdp.eval("window.__uiOffline = true; window.__lineMode = 'delay'")
         await cdp.eval("document.getElementById('outbox-retry-btn')?.click()")
-        # The held event poll needs an event to return on, and the queued line is not one:
-        # the hub holds it until a turn boundary. So a skip is posted while the first
-        # response is still open, which is what lets the next poll fail inside the delay.
-        woke = (await client.post(f"{base}/human/line", json={"line": "/skip"})).json()
-        assert woke["ok"], woke
+        # The delayed first line records immediately on arrival and wakes the held event
+        # poll, so the next poll hits `__uiOffline = true` inside the 1.5 s delay.
         await asyncio.sleep(2.5)
         assert await queued_count() == 1, (
             "the flush kept sending after the connection dropped mid-queue"
@@ -1400,8 +1391,6 @@ async def run_cdp_assertions(
             "document.querySelectorAll('#outbox-list [data-outbox-item]').length === 0",
             timeout_s=45.0,
         )
-        forced = (await client.post(f"{base}/human/line", json={"line": "/skip"})).json()
-        assert forced["ok"], forced
         for line in (first_line, second_line):
             records = await wait_for_record(line)
             assert records == 1, f"{line!r} reached the record {records} times"

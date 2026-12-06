@@ -262,12 +262,10 @@ and posting passes the token to the next seat.
 
 1. The hub grants the token to the first seat when the human starts the session.
 2. The holder reads the new entries, does any work it needs, and posts once.
-3. The hub appends the post, then appends any queued human messages, then
-   grants the token to the next seat. A queued message is also written to
-   a queue file beside the transcript the moment it is typed, so a stop
-   between here and there cannot lose it; the reopened session records it
-   before anything else is written, which keeps it ahead of any message
-   typed after the restart.
+3. The hub appends the post and grants the token to the next seat. If any
+   legacy queue file still holds messages written by an older hub before a
+   stop, a reopening hub records those before anything else is written so
+   they keep their order ahead of later entries.
 4. After the last seat, the round counter increases and the token returns to the
    first seat.
 
@@ -284,8 +282,12 @@ and posting passes the token to the next seat.
 **The human**
 
 - The human is outside the rotation and may type at any time.
-- A human message is held until the next turn boundary, so it never lands in the
-  middle of an agent's turn. The next speaker always sees it.
+- A human message is recorded immediately without interrupting the current
+  token holder or extending the turn deadline, so waiting seats polling with
+  `wait_for_turn(lookahead=true)` wake up at once and get a headstart while the
+  holder finishes its turn. Because the holder reads entries before composing,
+  a human line arriving mid-turn may sit beside or ahead of the holder's next
+  post; the holder bears that race.
 - The human can pause, resume, skip the current holder, change the goal, and end
   the session. See Human client.
 - **Checkpoint (off by default):** when the human sets an interval of N rounds,
@@ -345,10 +347,10 @@ accepts messages and commands on one input line.
 - **Display:** each entry shows its sequence number, speaker, and text. System
   events are visually distinct from speech. A status line shows the session
   state, the round, and who holds the token.
-- **Speaking:** any line that is not a command is a message, delivered at the
-  next turn boundary. The client shows that it is queued. A message queued
-  during a turn survives a stop: it waits in `<session>-human-queue.json`
-  beside the transcript, and `status` counts what is waiting.
+- **Speaking:** any line that is not a command is a message, recorded
+  immediately in the transcript. `queued` stays `0` / `false` in status and
+  reply payloads for backwards compatibility, and restoring a session still
+  adopts any leftover `<session>-human-queue.json` file if one exists.
 
 | Command | Effect |
 | --- | --- |

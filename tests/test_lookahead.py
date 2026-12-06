@@ -45,12 +45,14 @@ def test_mention_triggers_only_mentioned_seat_and_human_line_triggers_all() -> N
     assert any("question for @c only" in e.text for e in previewed)
     assert not engine.has_lookahead_waiting(keys["c"])
 
-    # A public human line queued and released at b's post wakes a and c.
-    engine.human_say("human guidance")
-    engine.post(keys["b"], "b replies")
+    # A public human line arrives immediately and wakes waiting seats while b holds the token.
+    assert engine.human_say("human guidance") is False
 
+    assert engine.status().holder == "b"
     assert engine.has_lookahead_waiting(keys["a"])
     assert engine.has_lookahead_waiting(keys["c"])
+    assert any("human guidance" in e.text for e in engine.take_new(keys["b"]))
+    engine.post(keys["b"], "b replies")
 
 
 def test_pushed_task_triggers_lookahead_for_others_not_pusher() -> None:
@@ -181,6 +183,27 @@ async def _live_lookahead(tmp_path: Path) -> None:
             ok_hold, hold_text = await c.call("wait_for_turn", key=c.key, lookahead=True)
             assert ok_hold
             assert hold_text.startswith("status: your_turn |")
+
+            # Human line mid-turn wakes waiting lookahead seats at once without changing the
+            # current holder or turn deadline, and records arrival in hub.log.
+            wait_a_human = asyncio.create_task(
+                a.call("wait_for_turn", key=a.key, lookahead=True)
+            )
+            await asyncio.sleep(0.1)
+            before = hub.status()
+            assert before["holder"] == "c"
+            human_reply = hub.human("human headstart")
+            assert human_reply["ok"] and human_reply["queued"] is False
+            ok_a_hum, hum_text = await wait_a_human
+            assert ok_a_hum
+            assert hum_text.startswith("status: lookahead |")
+            assert "human headstart" in hum_text
+            after = hub.status()
+            assert after["holder"] == "c"
+            assert after["deadline"] == before["deadline"]
+            log_text = (hub.transcript_dir / "hub.log").read_text(encoding="utf-8")
+            assert "human: ok: 'human headstart'" in log_text
+            assert "post: jim seq=" in log_text
 
             # Private /msg returns immediately without status: lookahead.
             wait_a_priv = asyncio.create_task(

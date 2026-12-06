@@ -20,7 +20,7 @@ class Reply:
     Attributes:
         ok: False when the line was refused or not understood.
         text: What to show the human.
-        queued: True when a message waits for the current turn to end.
+        queued: Retained as False for live human messages, which are recorded at once.
         restart: True when the hub should stop and start again; the server acts on it.
     """
 
@@ -188,23 +188,12 @@ def handle_line(engine: Engine, line: str) -> Reply:
 
 
 def say(engine: Engine, text: str) -> Reply:
-    """Delivers a human message and says what it did to the session.
-
-    A message during a turn names the holder it will follow, since "the next turn boundary"
-    read as the end of the round (transcript of 2026-12-03, entry 383).
-    """
+    """Delivers a human message at once and says what it did to the session."""
     before = engine.state
-    holder = engine.status().holder
     try:
-        queued = engine.human_say(text)
+        engine.human_say(text)
     except Refusal as exc:
         return Reply(False, str(exc))
-    if queued:
-        return Reply(
-            True,
-            f"Queued: lands right after {holder}'s post, before the next turn.",
-            True,
-        )
     after = engine.state
     if before is State.LOBBY and after is State.RUNNING:
         return Reply(True, "Sent; the session has started.")
