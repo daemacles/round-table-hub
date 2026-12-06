@@ -57,7 +57,7 @@ export function taskStatusDisplay(task) {
 /**
  * Returns a copy of tasks sorted newest first by numeric ID then sequence number.
  *
- * @param {Array<object>} tasks Task snapshots from status or history, keyed by `id` and `seq`.
+ * @param {Array<{ id?: string, seq?: number }>} tasks Task snapshots from status or history.
  * @returns {Array<object>} Descending-ordered array without mutating `tasks`.
  */
 export function sortTasksDesc(tasks) {

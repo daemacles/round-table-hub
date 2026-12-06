@@ -69,7 +69,7 @@ export function compileTranscriptFilter(raw) {
 /**
  * Formats the summary button text for a collapsible transcript section header.
  *
- * @param {object} section Section metadata: a `count` of entries and an optional `prefix` heading.
+ * @param {{ prefix?: string, count: number }} section Section metadata with optional heading text.
  * @param {boolean} collapsed Whether the section body is currently hidden.
  * @returns {string} Rendered button label text including direction arrow, count, and state suffix.
  */

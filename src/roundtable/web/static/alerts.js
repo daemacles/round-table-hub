@@ -63,7 +63,7 @@ export function notificationNoteText(permission, notifyEnabled) {
 /**
  * Formats the desktop notification title and body for newly opened human asks.
  *
- * @param {Array<object>} fresh Newly opened asks from status, each with `id` and `text`.
+ * @param {Array<{ id: string, text: string }>} fresh Newly opened ask records from status.
  * @returns {{ title: string, body: string }} Notification title and newline-joined summary.
  */
 export function formatNewAskAlert(fresh) {

@@ -232,10 +232,41 @@ def check_python(tool: str, files: list[Path], root: Path, work: Path) -> tuple[
         0, 1 for findings or 2 when ruff could not run, and ruff's output.
     """
     config = work / "ruff-bugs.toml"
-    config.write_text(RUFF_CONFIG, encoding="utf-8")
+    settings = RUFF_CONFIG
+    target = _ruff_target_version(root)
+    if target:
+        settings = f'target-version = "{target}"\n' + settings
+    config.write_text(settings, encoding="utf-8")
     status, output = _in_chunks([tool, "check", "--no-cache", "--quiet", "--output-format", "concise",
                                  "--config", str(config), "--"], files, root)
     return min(status, 2), output
+
+
+def _ruff_target_version(root: Path) -> str | None:
+    """Returns ruff's target version for the project, from its declared Python floor.
+
+    A settings file written outside the project loses ruff's inference of the target
+    version from `pyproject.toml`, and an old fallback misreads forward references in
+    annotations as undefined names on Python 3.14, where PEP 649 resolves them lazily.
+
+    Args:
+        root: The project directory, which may hold a `pyproject.toml`.
+
+    Returns:
+        A ruff target such as `py314`, or `None` when the project declares no
+        `requires-python` or its floor cannot be parsed.
+    """
+    import re
+    import tomllib
+    try:
+        with (root / "pyproject.toml").open("rb") as handle:
+            requires = tomllib.load(handle).get("project", {}).get("requires-python", "")
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    match = re.search(r"(\d+)\.(\d+)", str(requires))
+    if match is None:
+        return None
+    return f"py{match.group(1)}{match.group(2)}"
 
 
 def check_rust(tool: str, files: list[Path], root: Path, work: Path) -> tuple[int, str]:
