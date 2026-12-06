@@ -110,14 +110,13 @@ def render(
             "- Turn timeouts: "
             + ", ".join(f"{name} x{count}" for name, count in sorted(timeouts.items()))
         )
-    asked = [a for a in asks if inside(a.seq)]
-    if asked:
-        lines.append("- New asks: " + "; ".join(f"{a.id} {a.text}" for a in asked))
     struck = [a for a in asks if inside(a.closed_seq)]
     if struck:
         lines.append("- Asks struck: " + ", ".join(a.id for a in struck))
-    waiting = [a.id for a in asks if a.closed_seq is None]
-    lines.append("- Asks waiting on you: " + (", ".join(waiting) or "none"))
+    # The human reads the asks themselves in their own list, so the summary only says
+    # whether any wait, without their texts or names (transcript of 2026-12-06, entry 2742).
+    if any(a.closed_seq is None for a in asks):
+        lines.append("- You have open asks")
     said = [e for e in entries if e.speaker == human and e.kind is Kind.MESSAGE]
     for e in said:
         lines.append(f"- You at #{e.seq}: {_quote(e.text)}")
