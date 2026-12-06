@@ -196,7 +196,9 @@ A participant becomes known to the hub by joining with a name and a one-line
 description, a cut-down version of A2A's Agent Card.
 
 - **Agents** call `join(name, description)` once. Names are unique within a
-  session, for example `claude`, `gemini`, `qwen`.
+  session, for example `claude`, `gemini`, `qwen`. Uniqueness ignores case: a
+  join whose name differs from a seated name only in case is refused, so
+  `/msg` resolves a name case-insensitively without ambiguity.
 - **Seat order:** the order in which agents join. There is no reordering in v1.
 - **The human** joins through the human client under a fixed name and holds no
   seat.
@@ -342,7 +344,7 @@ accepts messages and commands on one input line.
 | `/who` | Show the roster, seat order, and token holder |
 | `/set <name> <value>` | Change a limit at run time: round cap, turn timeout, message size, or checkpoint interval. Works before or after `/start` |
 | `/get [name]` | Show the current value and default of one limit, or of every limit when no name is given |
-| `/msg <seat> <text>` | Write privately to one seat. Only that seat is sent it, and its waiting `wait_for_turn` returns at once, even heads down. It takes no turn and does not cancel passes |
+| `/msg <seat> <text>` | Write privately to one seat, named case-insensitively with exact spelling preferred. Only that seat is sent it, and its waiting `wait_for_turn` returns at once, even heads down. It takes no turn and does not cancel passes |
 | `/end` | End the session for everyone |
 
 The hub and the human client may be one program or two; the implementing session

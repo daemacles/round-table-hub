@@ -203,6 +203,15 @@ def refuse_full(max_seats: int) -> str:
     return f"All {max_seats} seats are taken. Ask the human to make room."
 
 
+def refuse_name_case_clash(name: str, seated: str) -> str:
+    """Returns the refusal for a name differing from a seated name only in case."""
+    return (
+        f"A seat is already named '{seated}'; '{name}' differs only in case. "
+        f"Join again as '{seated}' to reclaim it, or choose a different name."
+    )
+
+
+
 def refuse_ended() -> str:
     """Returns the refusal for any change after the session ended."""
     return "The session has ended. Stop: make no further calls."

@@ -756,3 +756,13 @@ def test_a_task_post_over_the_length_mark_counts_as_a_stumble() -> None:
     engine.note_long_post("a", 5, "This post is over the 2,500 mark")
     assert engine.turn_context(a)["stumbles"] == 1
     assert engine.turn_context(_b)["stumbles"] == 0
+
+
+def test_join_refuses_a_name_differing_only_in_case_from_a_seat() -> None:
+    """Case twins cannot both be seated; the exact seated spelling still reclaims."""
+    engine, _stored, _clock, (_a, _b) = seated(2)
+    with pytest.raises(Refusal):
+        engine.join("A", "impostor by case")
+    assert [r["name"] for r in engine.status().roster] == ["a", "b"]
+    reclaimed = engine.join("a", "agent 0")
+    assert reclaimed.seat == 1

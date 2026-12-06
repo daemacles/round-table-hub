@@ -14,7 +14,7 @@ import pytest
 from conftest import Agent, start_hub, stop_hub
 from test_engine import seated
 
-from roundtable.engine import HUMAN, Engine, Refusal, TurnStatus
+from roundtable.engine import HUMAN, Engine, Refusal, Seat, TurnStatus
 from roundtable.entry import Entry
 from roundtable.human_commands import handle_line
 from roundtable.limits import Limits
@@ -153,3 +153,30 @@ async def test_a_line_wakes_a_waiting_seat_at_once(tmp_path: Path) -> None:
             assert "here" not in still
     finally:
         stop_hub(hub)
+
+
+def test_the_recipient_is_resolved_case_insensitively_and_recorded_exact() -> None:
+    engine, _stored, _clock, keys = running()
+    for key in keys.values():
+        engine.take_new(key)
+
+    reply = handle_line(engine, "/msg B wrong-case name still lands")
+
+    assert reply.ok, reply.text
+    assert reply.text.startswith("Sent privately to b "), reply.text
+    assert [e.text for e in engine.take_new(keys["b"])] == ["wrong-case name still lands"]
+    assert engine.take_new(keys["a"]) == []
+
+
+def test_a_legacy_case_twin_resolves_on_the_exact_spelling() -> None:
+    # A transcript from before case-insensitive joins can hold both spellings; a
+    # restored twin arrives through the replayed join event, never through join().
+    engine, _stored, _clock, keys = running()
+    for key in keys.values():
+        engine.take_new(key)
+    engine._seats.append(Seat("B", "legacy twin", "bkey", 1))
+
+    assert handle_line(engine, "/msg b for the lowercase one").ok
+    assert handle_line(engine, "/msg B for the capital one").ok
+
+    assert [e.text for e in engine.take_new(keys["b"])] == ["for the lowercase one"]

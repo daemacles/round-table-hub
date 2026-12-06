@@ -154,7 +154,7 @@ def handle_line(engine: Engine, line: str) -> Reply:
                 if not name or not text.strip():
                     return Reply(False, "Usage: /msg <seat> <text>.")
                 entry = engine.human_msg(name, text.strip())
-                return Reply(True, f"Sent privately to {name} as #{entry.seq}.")
+                return Reply(True, f"Sent privately to {entry.to} as #{entry.seq}.")
             case "/reopen":
                 if not rest:
                     return Reply(False, "Usage: /reopen <id>. /asks all lists them.")

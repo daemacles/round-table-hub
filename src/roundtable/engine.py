@@ -340,8 +340,9 @@ class Engine:
             The new key, the seat number, the roster, the goal and one page of transcript.
 
         Raises:
-            Refusal: The name is reserved or empty, the session has ended, every seat is
-                taken, or the hub is about to restart because the agents agreed.
+            Refusal: The name is reserved or empty, differs from a seated name only in
+                case, the session has ended, every seat is taken, or the hub is about to
+                restart because the agents agreed.
         """
         name = name.strip()
         if not name or name.lower() in (HUMAN, HUB):
@@ -354,6 +355,11 @@ class Engine:
             raise Refusal(messages.refuse_restarting())
         key = f"{name}-{secrets.token_hex(3)}"
         seat = self._seat_by_name(name)
+        if seat is None:
+            fold = name.casefold()
+            twins = [s.name for s in self._seats if s.name.casefold() == fold]
+            if twins:
+                raise Refusal(messages.refuse_name_case_clash(name, twins[0]))
         rejoined = seat is not None
         if seat is not None:
             seat.key = key
@@ -703,7 +709,11 @@ class Engine:
         2026-12-06, entries 2482 and 2484).
 
         Args:
-            name: The seat to write to, as it joined.
+            name: The seat to write to. An exact seated name wins; otherwise one seat
+                whose name differs only in case matches, and the entry records that
+                seat's own spelling so delivery compares equal. Twins differing only in
+                case cannot be created (join refuses them); in a legacy transcript that
+                already holds both, the exact spelling resolves.
             text: The line. Must not be blank.
 
         Returns:
@@ -714,11 +724,16 @@ class Engine:
         """
         if self._state is State.ENDED:
             raise Refusal(messages.refuse_ended())
-        if self._seat_by_name(name) is None:
+        seat = self._seat_by_name(name)
+        if seat is None:
+            fold = name.casefold()
+            matches = [s for s in self._seats if s.name.casefold() == fold]
+            seat = matches[0] if matches else None
+        if seat is None:
             raise Refusal(messages.refuse_msg_no_seat(name))
         if not text.strip():
             raise Refusal(messages.refuse_msg_blank())
-        return self._append(HUMAN, Kind.MESSAGE, text, to=name)
+        return self._append(HUMAN, Kind.MESSAGE, text, to=seat.name)
 
     def reply(self, key: str, text: str) -> Entry:
         """Records a seat's private answer to the human's latest private line.
