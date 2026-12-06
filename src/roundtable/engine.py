@@ -331,6 +331,8 @@ class Engine:
         self._resume_on_rejoin = False
         # Previous keys replaced by a subsequent join in this process: key -> (seat name, ts).
         self._replaced_keys: dict[str, tuple[str, float]] = {}
+        # Unix-epoch timestamp when `restore` reopened this session, or `None` if fresh.
+        self._reopened_at: float | None = None
         # Incremented on every change, so the server can tell waiters something happened.
         self.version = 0
         if not _restoring:
@@ -1463,6 +1465,7 @@ class Engine:
         if ended:
             engine._state = State.ENDED
             return engine
+        engine._reopened_at = clock()
         if engine._state is State.LOBBY:
             engine._system(messages.ev_reopened(), {"type": "reopen"})
             return engine
@@ -2479,8 +2482,8 @@ class Engine:
             Records the time as the seat's `last_seen`, since every agent call passes here.
 
         Raises:
-            Refusal: No seat has this key; if a newer join replaced it in this process,
-                names that join timestamp.
+            Refusal: No seat has this key; names a replacing join timestamp from this
+                process or the hub restart timestamp when applicable.
         """
         for seat in self._seats:
             if seat.key and secrets.compare_digest(seat.key, key):
@@ -2490,4 +2493,5 @@ class Engine:
         if replaced is not None:
             name, ts = replaced
             raise Refusal(messages.refuse_replaced_key(name, format_ts(ts)))
-        raise Refusal(messages.refuse_bad_key())
+        reopened = format_ts(self._reopened_at) if self._reopened_at is not None else None
+        raise Refusal(messages.refuse_bad_key(reopened))
