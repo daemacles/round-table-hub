@@ -6,6 +6,7 @@ A list of ideas for round-table-hub.
 
 I'll put ideas here as they come to me.
 
+1. architecture and protocol diagrams: tasks, round table.
 1. better deterministic filters for frequent console output - data transfer
    object, facade pattern, pipes & filters
    over test / mutation / git output
