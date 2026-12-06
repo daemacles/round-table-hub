@@ -11,6 +11,9 @@ import { formatTime } from "./time.js";
 
 export const OUTBOX_LOCK_TTL_MS = 15000;
 
+/** Storage key for lines queued before the page knows which session it belongs to. */
+const DEFAULT_OUTBOX_KEY = "rt:outbox:default";
+
 /**
  * Parses a raw JSON outbox payload from storage, keeping valid trimmed message entries.
  *
@@ -99,7 +102,7 @@ export function createOutboxController({
   let outboxRetryAfter = 0;
 
   function outboxKey() {
-    return `rt:outbox:${getSessionKey() || "default"}`;
+    return getSessionKey() ? `rt:outbox:${getSessionKey()}` : DEFAULT_OUTBOX_KEY;
   }
 
   function outboxLockKey() {
@@ -314,12 +317,33 @@ export function createOutboxController({
       renderOutbox();
     },
     onSessionKeyChanged: (prevKey, nextKey) => {
-      if (prevKey === "default" && nextKey !== "default" && outbox.length) {
-        storageRemove("rt:outbox:default");
-        saveOutbox();
-      } else {
-        loadOutbox();
+      // Lines queued before the page knew its session sit under the default key. They move
+      // to the real session whenever any are stored there, not only when the previous key
+      // was the default: the follow loop clears the key to null when the first status after
+      // an offline boot arrives, and a migration gated on the previous key dropped the line
+      // (docs/notes/coverage-audit.md, "A message typed before the page has a session is
+      // lost"). The default key is emptied once moved, so a later session cannot send the
+      // same line again.
+      if (nextKey && nextKey !== "default") {
+        const pending = readOutboxFromStorage(DEFAULT_OUTBOX_KEY);
+        if (prevKey === "default") pending.push(...outbox);
+        if (pending.length) {
+          const stored = readOutboxFromStorage(outboxKey());
+          const ids = new Set(stored.map((queued) => queued.id));
+          for (const queued of pending) {
+            if (!ids.has(queued.id)) {
+              ids.add(queued.id);
+              stored.push(queued);
+            }
+          }
+          outbox = stored;
+          storageRemove(DEFAULT_OUTBOX_KEY);
+          saveOutbox();
+          renderOutbox();
+          return;
+        }
       }
+      loadOutbox();
       renderOutbox();
     },
     handleStorageEvent: (e) => {

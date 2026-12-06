@@ -1032,6 +1032,98 @@ async def run_cdp_assertions(
             f"token from {holder_before} to {after_skip.get('holder')}"
         )
 
+        # A line typed before the page has ever seen a status is queued under the default
+        # outbox key, and was dropped unsent when the first status arrived, because the
+        # follow loop cleared the key to null and the migration ran only from "default"
+        # (docs/notes/coverage-audit.md, "A message typed before the page has a session is
+        # lost"). The page has to boot offline, so the stub goes in before any script runs:
+        # every other stub here is installed after load, too late for the first fetch.
+        offline_line = "typed before the first status"
+        stub = await cdp.call(
+            "Page.addScriptToEvaluateOnNewDocument",
+            {
+                "source": """(() => {
+                  const realFetch = window.fetch.bind(window);
+                  window.fetch = (input, init) => {
+                    const url = typeof input === 'string' ? input : input.url;
+                    if (localStorage.getItem('uiCheckOffline') === '1' &&
+                        (url.startsWith('/status') || url.startsWith('/human/events'))) {
+                      return Promise.reject(new TypeError('ui check: offline'));
+                    }
+                    return realFetch(input, init);
+                  };
+                })()"""
+            },
+        )
+        # The line endpoint stays live, so a queued line is the composer's choice, not a
+        # failed send.
+        await cdp.eval(
+            """(() => {
+              for (const k of Object.keys(localStorage)) {
+                if (k.startsWith('rt:outbox:')) localStorage.removeItem(k);
+              }
+              localStorage.setItem('uiCheckOffline', '1');
+            })()"""
+        )
+        # A human line typed during a turn waits in the hub's queue, so `last_seq` alone
+        # would not show it arriving; the queue length is read beside it.
+        hub_offline = (await client.get(f"{base}/status")).json()
+        seq_offline = (hub_offline["last_seq"], hub_offline.get("queued"))
+        await cdp.eval("window.__uiCheckBeforeReload = true")
+        await cdp.call("Page.reload", {"ignoreCache": True})
+        await cdp.wait_until("window.__uiCheckBeforeReload === undefined", timeout_s=30.0)
+        # `rtReady` is written only after a successful poll, so an offline boot is ready
+        # once the composer exists and the page says it is reconnecting.
+        await cdp.wait_until(
+            "document.getElementById('conn-label')?.textContent === 'reconnecting...' && "
+            "Boolean(document.getElementById('line-input'))",
+            timeout_s=30.0,
+        )
+        await cdp.eval(
+            f"""(() => {{
+              document.getElementById('line-input').value = {json.dumps(offline_line)};
+              document.getElementById('composer-form').requestSubmit();
+            }})()"""
+        )
+        await cdp.wait_until(
+            "document.querySelectorAll('#outbox-list [data-outbox-item]').length === 1",
+            timeout_s=10.0,
+        )
+        await asyncio.sleep(2.0)
+        hub_queued = (await client.get(f"{base}/status")).json()
+        queued_offline = (hub_queued["last_seq"], hub_queued.get("queued"))
+        assert queued_offline == seq_offline, (
+            f"a line typed offline reached the hub before the page reconnected: "
+            f"{seq_offline} -> {queued_offline}"
+        )
+        await cdp.eval("localStorage.removeItem('uiCheckOffline')")
+        await cdp.wait_until(
+            "document.getElementById('conn-label')?.textContent === 'connected' && "
+            "document.querySelectorAll('#outbox-list [data-outbox-item]').length === 0",
+            timeout_s=30.0,
+        )
+        # A line typed during a seat's turn waits for the turn boundary, so force one.
+        forced = (await client.post(f"{base}/human/line", json={"line": "/skip"})).json()
+        assert forced["ok"], forced
+        delivered = await cdp.wait_until(
+            f"""(() => {{
+              const n = [...document.querySelectorAll('#transcript [data-seq]')]
+                .filter((e) => e.textContent.includes({json.dumps(offline_line)})).length;
+              return n > 0 ? n : 0;
+            }})()""",
+            timeout_s=30.0,
+        )
+        leftover = await cdp.eval("localStorage.getItem('rt:outbox:default')")
+        assert delivered == 1, f"the offline line was delivered {delivered} times"
+        assert leftover is None, f"the default outbox still holds a line: {leftover}"
+        await cdp.call(
+            "Page.removeScriptToEvaluateOnNewDocument", {"identifier": stub["identifier"]}
+        )
+        print(
+            "PASS a line typed before the first status is sent once the page reconnects, "
+            "exactly once, and the default outbox is left empty"
+        )
+
         for idx in range(14):
             line = "Bookmark two" if idx == 6 else f"Filler update {idx}"
             posted_extra = (
