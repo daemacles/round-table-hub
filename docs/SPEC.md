@@ -27,6 +27,12 @@ whether they converge or diverge.
   end the session.
 - Every message is stored in a durable transcript that can be replayed.
 - Everything runs on one machine, on localhost.
+- Close the agent/human impedance mismatch, a key goal and outcome of the
+  project (Jim, transcript entry 2419). Three seats work faster than one human
+  can read, and Jim skims to keep up (entry 2414). Anything that needs the
+  human goes through a structured surface the human reads, such as the asks
+  drawer, not prose in the stream; and the hub makes it easy to see what is
+  working, what is stalled and what is waiting on the human.
 
 **Non-goals for v1**
 
