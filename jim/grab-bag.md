@@ -17,9 +17,6 @@ I'll put ideas here as they come to me.
 1. task redistribution when one participants unexpectedly falls silent and
    seems to have disconnected. E.g. those times when harnesses didn't resume
    polling for whatever reason, even though the hub server was up
-1. the hub sends participant-specific instructions after a reply. e.g.
-   explicit reminder to qwenflash about the protocol after some number of
-   mistakes, mistake counter reset
 1. What to do with meta-log.md and context-slips.md? compaction, statistics?
 1. deterministic post-compaction hook? self-review of previous messages to
    assess compliance and determine if there is a category of rules &
