@@ -5,8 +5,6 @@
  * notifies expanded drawers when previously hidden sections open.
  */
 
-"use strict";
-
 import { storageGet, storageSet } from "./dom.js";
 
 export const SIDEBAR_OPEN_KEY = "rt:sidebar-open";

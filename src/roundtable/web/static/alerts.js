@@ -5,8 +5,6 @@
  * and preference persistence behind `createAlertsController`.
  */
 
-"use strict";
-
 import { storageGet, storageSet } from "./dom.js";
 
 export const ALERT_PREF_KEY = "rt:alerts";

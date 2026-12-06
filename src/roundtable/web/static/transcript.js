@@ -5,8 +5,6 @@
  * behind `createTranscriptView` and pure Node-testable helpers.
  */
 
-"use strict";
-
 import { el, storageGet, storageSet } from "./dom.js";
 import { formatTime } from "./time.js";
 

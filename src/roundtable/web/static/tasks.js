@@ -5,8 +5,6 @@
  * and badge helpers for unit tests and roster lease display.
  */
 
-"use strict";
-
 import { el } from "./dom.js";
 import { formatTime } from "./time.js";
 

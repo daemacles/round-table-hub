@@ -69,7 +69,7 @@ _TS_TYPE = re.compile(rf"export\s+(?:declare\s+)?(?:interface|type|enum|namespac
 _MEMBER = re.compile(rf"((?:(?:public|private|protected|static|async|override|readonly|abstract|get|set)\s+)*)"
                      rf"\*?\s*(#?{_NAME})\s*(?=[(<])")
 _NOT_MEMBERS = {"if", "for", "while", "switch", "catch", "return", "function", "new", "super", "await", "typeof"}
-_PARAM_TAG = re.compile(rf"@param\s+(?:\{{[^}}]*\}}\s*)?\[?({_NAME})")
+_PARAM_TAG = re.compile(rf"@param\s+(?:\{{(?:[^{{}}]|\{{(?:[^{{}}]|\{{[^{{}}]*\}})*\}})*\}}\s*)?\[?({_NAME})")
 
 
 def mask(src: str) -> tuple[str, dict[int, str]]:

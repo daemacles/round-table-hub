@@ -5,8 +5,6 @@
  * display to `tasks.js`.
  */
 
-"use strict";
-
 import { el } from "./dom.js";
 import { formatLeaseRemaining } from "./tasks.js";
 import { formatTime } from "./time.js";

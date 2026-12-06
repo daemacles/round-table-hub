@@ -4,8 +4,6 @@
  * Persists unsent messages in local storage per session and drains them in order upon reconnect.
  */
 
-"use strict";
-
 import { el, storageGet, storageSet, storageRemove } from "./dom.js";
 import { formatTime } from "./time.js";
 

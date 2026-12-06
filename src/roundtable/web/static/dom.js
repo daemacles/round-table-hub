@@ -4,8 +4,6 @@
  * Centralizes lightweight element creation and exception-guarded storage access across modules.
  */
 
-"use strict";
-
 /**
  * Creates a DOM element with optional CSS classes and text content.
  *

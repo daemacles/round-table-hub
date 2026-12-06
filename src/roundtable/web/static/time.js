@@ -5,8 +5,6 @@
  * time zone, per transcript entry 849.
  */
 
-"use strict";
-
 /**
  * Formats a Date as a 24-hour local clock string with a short time zone name when available.
  *

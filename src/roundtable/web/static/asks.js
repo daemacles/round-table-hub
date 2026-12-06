@@ -5,8 +5,6 @@
  * behind `createAsksDrawer`.
  */
 
-"use strict";
-
 import { el } from "./dom.js";
 import { formatTime } from "./time.js";
 
