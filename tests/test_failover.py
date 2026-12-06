@@ -1,6 +1,6 @@
 """Failover for a silent seat: claimed tasks release after the grace, and the seat is told.
 
-Jim's rule (transcript of 2026-12-06, entries 2756 and 2802; docs/notes/grab-bag-plan.md
+Jim's rule (transcript of 2026-12-06, entry 2756; docs/notes/grab-bag-plan.md
 item 3): a seat that holds claimed work and stops calling the hub for `failover_grace_s`
 loses the claims so the table and any restart vote move on; the release is public and
 the seat's next delivery says what it lost. Tested at engine level with a fake clock.
