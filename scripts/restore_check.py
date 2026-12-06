@@ -4,8 +4,13 @@ Before accepting a hub restart, operators run a replay check against the live tr
 code about to run. This standalone tool replaces ad-hoc inline snippets with a deterministic,
 side-effect-free check that never truncates a live file and prints a single DTO summary line.
 
+With `--at-seq N` it replays only entries 1 to N and also prints the task board and the
+open asks as they stood after entry N, so a question such as "was T5 pushed before #3200?"
+is settled from the transcript rather than from memory (transcript entries 3360 and 3363).
+
 Usage:
     uv run python scripts/restore_check.py [PATH] [--repo DIR] [--allow-ended] [--json]
+        [--at-seq N]
 
 PATH defaults to `transcripts` in the current working directory and may be either a transcript
 directory or a single `.jsonl` file. Exit codes: 0 replay succeeded; 1 transcript or engine replay
@@ -35,6 +40,7 @@ def _ensure_repo_src(root: Path) -> None:
 
 _ensure_repo_src(_SCRIPTS_ROOT)
 
+from roundtable import messages
 from roundtable.engine import Engine, Refusal
 from roundtable.entry import Entry
 from roundtable.limits import Limits
@@ -54,6 +60,10 @@ class RestoreReport:
         state: Final session state after replay, such as `running` or `paused`.
         round: Final round number restored from the transcript.
         error: Failure message when `ok` is False; `None` otherwise.
+        at_seq: The last entry replayed when the check stopped early on request; `None`
+            when the whole transcript was replayed.
+        board: The open asks and unfinished tasks after entry `at_seq`, in the hub's turn
+            wording; `None` when `at_seq` is `None` or the replay failed.
     """
 
     tip: str
@@ -64,6 +74,12 @@ class RestoreReport:
     state: str
     round: int
     error: str | None = None
+    at_seq: int | None = None
+    board: str | None = None
+
+
+class _BadArgument(ValueError):
+    """A request the transcript cannot answer, such as an entry past its end; exit status 2."""
 
 
 def load_readonly(path: Path) -> list[Entry]:
@@ -120,7 +136,11 @@ def _git_tip(repo: Path) -> str:
 
 
 def check_restore(
-    target: Path, repo: Path | None = None, *, allow_ended: bool = False
+    target: Path,
+    repo: Path | None = None,
+    *,
+    allow_ended: bool = False,
+    at_seq: int | None = None,
 ) -> RestoreReport:
     """Validates and replays the target session read-only through `Engine.restore`.
 
@@ -128,13 +148,15 @@ def check_restore(
         target: Transcript directory (picks newest `.jsonl`) or explicit `.jsonl` file.
         repo: Git repository root used for `tip` reporting and `src/` lookup; defaults to cwd.
         allow_ended: When False, refuses to treat an already-ended latest session as open.
+        at_seq: Replay only entries 1 to this one and report the board as it stood then;
+            `None` replays the whole transcript. Must lie between 1 and the entry count.
 
     Returns:
         Structured `RestoreReport` capturing the replay status and session summary.
 
     Raises:
         ValueError: `target` does not exist, holds no `.jsonl` files, or is an ended session when
-            `allow_ended` is False.
+            `allow_ended` is False, or `at_seq` lies outside the transcript.
     """
     repo_root = (repo or Path.cwd()).resolve()
     tip = _git_tip(repo_root)
@@ -159,11 +181,21 @@ def check_restore(
             and any((entry.event or {}).get("type") == "end" for entry in entries)
         ):
             raise ValueError(f"latest transcript already ended: {path.name}")
+        if at_seq is not None:
+            if not 1 <= at_seq <= len(entries):
+                raise _BadArgument(
+                    f"--at-seq {at_seq} is outside {path.name}, which holds entries 1 to "
+                    f"{len(entries)}"
+                )
+            # Entries are checked to run 1, 2, 3, ... above, so entry N is at index N - 1.
+            entries = entries[:at_seq]
         engine = Engine.restore(
             entries, Limits(), sink=lambda _entry: None, clock=lambda: 0.0
         )
     except ValueError as exc:
-        if "latest transcript already ended" in str(exc):
+        if isinstance(exc, _BadArgument) or "latest transcript already ended" in str(
+            exc
+        ):
             raise
         return RestoreReport(
             tip=tip,
@@ -189,6 +221,12 @@ def check_restore(
 
     status = engine.status()
     task_count = len(engine.tasks(include_finished=True))
+    board = None
+    if at_seq is not None:
+        # The same blocks a seat's turn shows, so the past board reads like a live one.
+        board = messages.render_open_asks(engine.asks()) + messages.render_tasks(
+            [engine.task_json(t) for t in engine.tasks()]
+        )
     return RestoreReport(
         tip=tip,
         transcript=path.name,
@@ -197,17 +235,27 @@ def check_restore(
         tasks=task_count,
         state=status.state,
         round=status.round,
+        at_seq=at_seq,
+        board=board,
     )
 
 
 def format_report_text(report: RestoreReport) -> str:
-    """Formats a restore report as a single scannable status line."""
+    """Formats a restore report as one scannable status line.
+
+    A report from an early stop adds the board below that line, or a note that nothing
+    was open then.
+    """
     if report.ok:
-        return (
+        line = (
             f"restore {report.tip} ({report.transcript}): PASS | "
             f"{report.entries} entries | {report.state} round {report.round} | "
             f"{report.tasks} tasks"
         )
+        if report.at_seq is None:
+            return line
+        board = (report.board or "").rstrip("\n") or "No open asks or unfinished tasks."
+        return f"{line} | as of #{report.at_seq}\n{board}"
     return f"restore {report.tip} ({report.transcript}): FAIL | {report.error}"
 
 
@@ -240,6 +288,13 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="Accept an ended session instead of requiring the latest file to still be open.",
     )
     parser.add_argument(
+        "--at-seq",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Replay entries 1 to N only and print the tasks and asks as they stood then.",
+    )
+    parser.add_argument(
         "--json",
         action="store_true",
         help="Emit the full RestoreReport DTO as JSON.",
@@ -252,7 +307,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _parse_args(argv)
     target = args.path if args.path is not None else args.repo / "transcripts"
     try:
-        report = check_restore(target, repo=args.repo, allow_ended=args.allow_ended)
+        report = check_restore(
+            target, repo=args.repo, allow_ended=args.allow_ended, at_seq=args.at_seq
+        )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
