@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -35,6 +36,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 DEFAULT_DB = Path("~/.local/share/opencode/opencode.db")
+
+# Where the shims append telemetry when ROUNDTABLE_NOISE_LOG is unset; they resolve
+# the same name against the hub store's root, so pass --noise from another checkout.
+DEFAULT_NOISE = Path(__file__).resolve().parents[1] / ".tool-noise.jsonl"
 
 # Seconds without any tool call that count as the seat having dropped out of polling.
 SILENCE_S = 300
@@ -274,6 +279,75 @@ def format_text(results: Sequence[SessionFriction], span: str = "") -> str:
     return "\n".join(lines) + "\n"
 
 
+def read_noise_counts(log_path: Path, since: str = "", until: str = "") -> dict:
+    """Counts outcome tags in the shim telemetry log within a time span.
+
+    Args:
+        log_path: The `.tool-noise.jsonl` file `scripts/tool_filters.py` appends.
+        since: Only records at or after this ISO time; empty for no lower bound.
+        until: Only records before this ISO time; empty for no end bound.
+
+    Returns:
+        A dict of `runs` plus per-tag counts (`empty`, `piped`, `retried`,
+        `refused`, `failed`) and `piped_by`, a per-reader tally naming which
+        filters the piped runs ran through. Unparsable lines and records
+        written before the tags existed count as runs only, so older
+        telemetry cannot fake a tag.
+    """
+    counts = {
+        "runs": 0, "empty": 0, "piped": 0, "retried": 0, "refused": 0,
+        "failed": 0, "piped_by": {},
+    }
+    try:
+        lines = log_path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return counts
+    for line in lines:
+        try:
+            record = json.loads(line)
+            ts = datetime.strptime(record["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(
+                tzinfo=UTC
+            )
+        except (ValueError, TypeError, KeyError):
+            continue
+        ms = int(ts.timestamp() * 1000)
+        if since and ms < _epoch_ms(since):
+            continue
+        if until and ms >= _epoch_ms(until):
+            continue
+        counts["runs"] += 1
+        for tag, key in (
+            ("empty", "empty"),
+            ("retry", "retried"),
+            ("refused", "refused"),
+        ):
+            if record.get(tag):
+                counts[key] += 1
+        if record.get("piped"):
+            counts["piped"] += 1
+            reader = str(record.get("stdout_reader") or "unknown")
+            counts["piped_by"][reader] = counts["piped_by"].get(reader, 0) + 1
+        if not record.get("ok", True):
+            counts["failed"] += 1
+    return counts
+
+
+def format_noise(counts: dict, log_path: Path, span: str) -> str:
+    """Renders the telemetry block of the report; one line, quoted with its span."""
+    head = f"tool telemetry {span}  ({log_path})" if counts["runs"] else (
+        f"tool telemetry: no records ({log_path})"
+    )
+    body = "  " + "  ".join(
+        f"{key} {counts[key]}"
+        for key in ("runs", "empty", "piped", "retried", "refused", "failed")
+    )
+    readers = counts.get("piped_by") or {}
+    if readers:
+        seen = ", ".join(f"{name} {n}" for name, n in sorted(readers.items()))
+        body += f"\n  piped by reader: {seen}"
+    return head + "\n" + body + "\n"
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Parses arguments, prints the report, and returns the exit code."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -284,6 +358,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--until", default="", help="ISO time; parts before it only")
     parser.add_argument("--human-repo", default="", help="the human's repository path")
+    parser.add_argument(
+        "--noise",
+        type=Path,
+        default=Path(os.environ.get("ROUNDTABLE_NOISE_LOG") or DEFAULT_NOISE),
+        help="the shim telemetry JSONL; the shims log at the hub store's root",
+    )
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     try:
@@ -303,11 +383,24 @@ def main(argv: Sequence[str] | None = None) -> int:
             for r in results
         ]
         print(
-            json.dumps({"since": since, "until": until, "sessions": sessions}, indent=2)
+            json.dumps(
+                {
+                    "since": since,
+                    "until": until,
+                    "sessions": sessions,
+                    "noise": read_noise_counts(args.noise, args.since, args.until),
+                },
+                indent=2,
+            )
         )
     else:
         span = f"span {since} to {until}" if rows else ""
         sys.stdout.write(format_text(results, span))
+        noise_span = f"{args.since or 'the first record'} to {args.until or 'now'}"
+        sys.stdout.write(
+            format_noise(read_noise_counts(args.noise, args.since, args.until),
+                         args.noise, noise_span)
+        )
     return 0
 
 

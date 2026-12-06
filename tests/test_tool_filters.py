@@ -18,6 +18,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import anyio
+import pytest
 from conftest import Agent, start_hub, stop_hub
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -558,3 +559,86 @@ def test_last_line_of_a_failed_shimmed_run_names_its_failures(tmp_path: Path) ->
         check=False,
     )
     assert done.stdout == "9 passed in 0.10s\n"
+
+
+def _read_noise(log_path: Path) -> list[dict]:
+    """Returns the JSONL records of a noise log, in write order."""
+    return [
+        json.loads(line)
+        for line in log_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+
+
+def test_passing_runs_are_tagged_with_their_outcome(tmp_path: Path) -> None:
+    """A passing run with output logs its command line and honest outcome tags."""
+    log = tmp_path / ".tool-noise.jsonl"
+    report = tool_filters.run_wrapped(
+        "echo", ["/bin/echo", "hello"], log,
+        now=datetime(2026, 12, 6, 21, 0, 0, tzinfo=UTC),
+    )
+    record, = _read_noise(log)
+    assert report.ok and record["ok"]
+    assert record["argv"] == "/bin/echo hello"
+    assert record["empty"] is False and record["refused"] is False
+    # pytest redirects file descriptors to a capture file, which is not a pipe.
+    assert record["piped"] is False
+    assert record["stdout_reader"] in ("file", "tty", None)
+    assert record["retry"] is False
+
+
+def test_a_visible_pipe_reader_is_named(tmp_path: Path) -> None:
+    """`cmd | cat` puts `cat` on the pipe's read end; the helper names it."""
+    probe = tmp_path / "probe.py"
+    probe.write_text(
+        "import sys\n"
+        f"sys.path.insert(0, {str(SCRIPTS_DIR)!r})\n"
+        "import tool_filters\n"
+        "print(tool_filters._stdout_reader())\n",
+        encoding="utf-8",
+    )
+    done = subprocess.run(
+        ["bash", "-c", f"python3 {probe} | cat"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.stdout.strip() == "cat"
+
+
+def test_piped_tag_follows_the_visible_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tag reads what `_stdout_reader` saw, never a terminal guess."""
+    log = tmp_path / ".tool-noise.jsonl"
+    monkeypatch.setattr(tool_filters, "_stdout_reader", lambda: "tail")
+    tool_filters.run_wrapped(
+        "echo", ["/bin/echo", "hi"], log,
+        now=datetime(2026, 12, 6, 21, 30, 0, tzinfo=UTC),
+    )
+    record, = _read_noise(log)
+    assert record["piped"] is True and record["stdout_reader"] == "tail"
+
+
+def test_quiet_and_repeated_and_missing_runs_carry_their_tags(
+    tmp_path: Path,
+) -> None:
+    """Empty output, a repeat inside the window, and a missing command are tagged.
+
+    The repeat outside the window must not count as a retry, and a run whose
+    command never started must be `refused`, so passing-run friction and refused
+    runs both stay countable (transcript entry 3363, item 4).
+    """
+    log = tmp_path / ".tool-noise.jsonl"
+    base = datetime(2026, 12, 6, 21, 0, 0, tzinfo=UTC)
+    quiet = ["/usr/bin/env", "true"]
+    tool_filters.run_wrapped("true", quiet, log, now=base)
+    tool_filters.run_wrapped("true", quiet, log, now=base + timedelta(seconds=30))
+    tool_filters.run_wrapped("true", quiet, log, now=base + timedelta(hours=1))
+    tool_filters.run_wrapped(
+        "nope", [str(tmp_path / "definitely-missing")], log, now=base
+    )
+    records = _read_noise(log)
+    assert [r["retry"] for r in records[:3]] == [False, True, False]
+    assert records[0]["empty"] is True
+    assert records[3]["refused"] is True

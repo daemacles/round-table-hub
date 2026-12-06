@@ -220,3 +220,23 @@ def test_a_bounded_reading_names_its_span_and_reproduces(
     assert capsys.readouterr().out.startswith(
         "span 1970-01-01T00:00:01Z to 1970-01-01T00:00:05Z\n"
     )
+
+
+def test_noise_counts_are_bounded_and_honest(tmp_path: Path) -> None:
+    """Tag counts include only parseable records inside the quoted span."""
+    log = tmp_path / ".tool-noise.jsonl"
+    rows = [
+        {"ts": "2026-12-06T10:00:00Z", "ok": True, "empty": True, "piped": True,
+         "stdout_reader": "tail"},
+        {"ts": "2026-12-06T11:00:00Z", "ok": False, "retry": True, "refused": True},
+        {"ts": "2026-12-07T11:00:00Z", "ok": True},
+        {"ts": "garbage"},
+    ]
+    log.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    counts = sfr.read_noise_counts(
+        log, "2026-12-06T00:00:00Z", "2026-12-07T00:00:00Z"
+    )
+    assert counts == {
+        "runs": 2, "empty": 1, "piped": 1, "retried": 1, "refused": 1,
+        "failed": 1, "piped_by": {"tail": 1},
+    }
