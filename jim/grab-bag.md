@@ -6,13 +6,12 @@ A list of ideas for round-table-hub.
 
 I'll put ideas here as they come to me.
 
-1. Can messages be sent to seats before their turn so thinking happens in the
-   background? E.g. seat T has the token, T+1 is thinking about T-1 post and
-   starting background work, but waits for T to finish posting before
-   finalizing it's response and becoming the new T.
+1. Can messages be sent to seats before they get the token so thinking can
+   start happening in the background? E.g. seat T has the token, T+1 is
+   thinking about T-1 post and starting background work, but waits for T to
+   finish posting before finalizing it's response and becoming the new T.
 1. better deterministic filters for frequent console output - data transfer
-   object, facade pattern, pipes & filters
-   over test / mutation / git output
+   object, facade pattern, pipes & filters over test / mutation / git output
 1. work redistribution when one participants unexpectedly falls silent and
    seems to have disconnected
 1. the hub sends participant-specific instructions after a reply. e.g.
