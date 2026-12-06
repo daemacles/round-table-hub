@@ -26,8 +26,9 @@ QwenFlash-isms:
 
 Features that have been implemented and tested go here, a subsection for each
 that says whether it was kept (successful) or not, and a blurb about why or
-why not. Don't record which number it came from since those are fluid. Append
-only log.
+why not. Don't change the Open section. Do report which items should be
+considered for removal from Open. Don't record which number it came from since
+those are fluid. Append only log.
 
 ### Keep jims-grab-bag.md tracked without interrupting flow 
 
