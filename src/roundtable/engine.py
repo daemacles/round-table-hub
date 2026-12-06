@@ -57,6 +57,7 @@ class TurnStatus(StrEnum):
     """What a waiting agent should do next."""
 
     YOUR_TURN = "your_turn"
+    LOOKAHEAD = "lookahead"
     WAITING = "waiting"
     PAUSED = "paused"
     ENDED = "ended"
@@ -82,6 +83,9 @@ class Seat:
             session waits for the next round.
         leaving: True once the agent asked to leave; the seat is removed at the next boundary.
         cursor: Highest sequence number already delivered to this agent.
+        lookahead_cursor: Highest sequence number previewed during lookahead while another
+            seat held the token. Reset to `cursor` on rejoin so a reconnecting agent does
+            not miss entries it only previewed.
         timeouts: Consecutive turn timeouts; reset when the agent posts.
         stumbles: Stumbles counted against this seat since its last reset - turn timeouts,
             ledger refusals, and task posts over the length mark. These are the only stumbles
@@ -107,6 +111,7 @@ class Seat:
     enters_round: int
     leaving: bool = False
     cursor: int = 0
+    lookahead_cursor: int = 0
     timeouts: int = 0
     stumbles: int = 0
     clean_posts: int = 0
@@ -433,6 +438,7 @@ class Engine:
         # The agent catches up on anything skipped through read_transcript, so later waits
         # deliver only what happens after this join.
         seat.cursor = self._last_seq()
+        seat.lookahead_cursor = seat.cursor
         return JoinResult(
             key=key,
             seat=self._seats.index(seat) + 1,
@@ -482,6 +488,9 @@ class Engine:
     def take_new(self, key: str) -> list[Entry]:
         """Returns the entries an agent has not yet received and marks them delivered.
 
+        Merges `cursor` and `lookahead_cursor` so a seat does not reread entries it
+        already previewed during lookahead, while a rejoin still restores `cursor`.
+
         Args:
             key: The agent's key from `join`.
 
@@ -489,9 +498,64 @@ class Engine:
             Refusal: The key is unknown.
         """
         seat = self._seat_by_key(key)
-        new = [e for e in self._entries[seat.cursor :] if e.visible_to(seat.name)]
-        seat.cursor = self._last_seq()
+        start = max(seat.cursor, seat.lookahead_cursor)
+        new = [e for e in self._entries[start:] if e.visible_to(seat.name)]
+        last = self._last_seq()
+        seat.cursor = last
+        seat.lookahead_cursor = last
         return new
+
+    def has_lookahead_waiting(self, key: str) -> bool:
+        """Reports whether an unpreviewed entry worth preparing for arrived.
+
+        Only a newly pushed task, a mention naming this seat, or a public message from
+        the human wakes lookahead.
+
+        Args:
+            key: The agent's key from `join`.
+
+        Returns:
+            True when at least one unpreviewed entry matches the lookahead triggers.
+
+        Raises:
+            Refusal: The key is unknown.
+        """
+        seat = self._seat_by_key(key)
+        start = max(seat.cursor, seat.lookahead_cursor)
+        return any(
+            self._is_lookahead_entry(e, seat.name) for e in self._entries[start:]
+        )
+
+    def take_lookahead(self, key: str) -> list[Entry]:
+        """Returns unpreviewed entries for lookahead without advancing the main cursor.
+
+        Args:
+            key: The agent's key from `join`.
+
+        Returns:
+            Visible entries after both cursors, ending at the latest entry.
+
+        Raises:
+            Refusal: The key is unknown.
+        """
+        seat = self._seat_by_key(key)
+        start = max(seat.cursor, seat.lookahead_cursor)
+        new = [e for e in self._entries[start:] if e.visible_to(seat.name)]
+        seat.lookahead_cursor = self._last_seq()
+        return new
+
+    @staticmethod
+    def _is_lookahead_entry(entry: Entry, seat_name: str) -> bool:
+        """Checks whether one entry warrants waking a waiting seat for lookahead."""
+        if not entry.visible_to(seat_name) or entry.speaker == seat_name or entry.to:
+            return False
+        if entry.speaker == HUMAN and entry.kind is Kind.MESSAGE:
+            return True
+        if any(m.get("name") == seat_name for m in entry.mentions):
+            return True
+        return any(u.get("status") == "pushed" for u in entry.task_updates) or any(
+            t.get("branch") for t in entry.tasks
+        )
 
     def has_private_waiting(self, key: str) -> bool:
         """Says whether the human has written to this seat privately since its last delivery.

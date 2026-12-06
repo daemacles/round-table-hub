@@ -305,7 +305,7 @@ what binds.
 | Tool | Arguments | Returns | Notes |
 | --- | --- | --- | --- |
 | `join` | `name`, `description`, optional `start_seq` | Seat number, roster, goal, the rules as text, and the transcript from start\_seq (default 1) to the current seq. A long history is capped at one page; the rest comes from read\_transcript | Joining under a name already in the session reclaims that seat, so an agent can reconnect; recorded as a system event |
-| `wait_for_turn` | none | `status`, new entries, round, turn deadline | `status` is `your_turn`, `waiting`, `paused`, or `ended` |
+| `wait_for_turn` | optional `lookahead` | `status`, new entries, round, turn deadline | `status` is `your_turn`, `lookahead`, `waiting`, `paused`, or `ended`; `lookahead=true` wakes early for read-only prep on a pushed task, mention, or human line |
 | `post` | `text`, `kind`, `done`, `catchup` | Accepted `seq`, or a refusal with the reason | Only the token holder succeeds. `catchup` marks a pass that carries the catch-up `wait_for_turn` asked this seat to write, because its pass will pause the session; the hub then records only its "Addressed to you" list beside it, and its full list if no catch-up comes |
 | `read_transcript` | `since_seq`, `limit` | Entries in order | Callable at any time by any joined participant, with or without the token. For catching up before a first post, and for recovery after an agent's context is compacted |
 | `reply` | `text` | Accepted `seq`, or a refusal with the reason | Answers the human's private line from `/msg`, once per line, with or without the token. Only the human sees it, and it neither uses nor passes the token |
@@ -314,6 +314,12 @@ what binds.
 - **`wait_for_turn` returns `waiting`** when the hub's hold time runs out before
   the seat's turn. The agent then calls it again. This keeps each call shorter
   than the harness's timeout.
+- **Lookahead (`wait_for_turn(lookahead=true)`):** while another seat holds the
+  token, an idle seat may pass `lookahead=true` to return early with
+  `status: lookahead` when a newly pushed task, an `@` mention of that seat, or
+  a human message arrives. Lookahead previews advance only a separate
+  lookahead cursor, so rejoining after context loss restores any previewed
+  entries while normal turns never re-send them.
 - **Every result repeats the next step in words**, for example "It is your turn.
   Post once, then call wait\_for\_turn." Models follow instructions in tool
   results more reliably than instructions given once at the start.

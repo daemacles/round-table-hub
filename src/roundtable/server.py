@@ -65,8 +65,10 @@ TOOL_JOIN = (
 TOOL_WAIT = (
     "Wait for your turn. Call this after joining and after every post, and call it again "
     "whenever it returns without saying it is your turn. It may hold for a while before "
-    "returning; that is normal. Returns the status (your_turn, waiting, paused or ended), every "
-    "entry you have not yet seen, and what to do next."
+    "returning; that is normal. Pass lookahead=true to return early with status 'lookahead' "
+    "for read-only preparation when a pushed task, mention, or human line arrives while "
+    "another seat holds the token. Returns the status (your_turn, lookahead, waiting, "
+    "paused or ended), every entry you have not yet seen, and what to do next."
 )
 TOOL_POST = (
     "Post your contribution. Only allowed when wait_for_turn has said it is your turn, and only "
@@ -301,10 +303,12 @@ class Hub:
             return self._render_join(result)
 
         @mcp.tool(description=TOOL_WAIT)
-        async def wait_for_turn(key: str, ctx: Context) -> str:
+        async def wait_for_turn(
+            key: str, ctx: Context, lookahead: bool = False
+        ) -> str:
             self._open_waits += 1
             try:
-                return await self._wait_for_turn(key, ctx)
+                return await self._wait_for_turn(key, ctx, lookahead=lookahead)
             finally:
                 self._open_waits -= 1
 
@@ -387,13 +391,17 @@ class Hub:
             self._call(self.engine.leave, key)
             return "You have left the session. Make no further roundtable calls."
 
-    async def _wait_for_turn(self, key: str, ctx: Context | None = None) -> str:
-        """Holds a waiting call until the caller's turn, the end, a stop, or the hold limit.
+    async def _wait_for_turn(
+        self, key: str, ctx: Context | None = None, *, lookahead: bool = False
+    ) -> str:
+        """Holds a waiting call until the caller's turn, lookahead wake, end, stop, or hold limit.
 
         Args:
             key: The agent's key from joining.
             ctx: The tool call's context, used to send progress while holding; `None` sends
                 none.
+            lookahead: When True, return early with `TurnStatus.LOOKAHEAD` if a pushed task,
+                mention, or human line arrives while waiting on another seat.
 
         Returns:
             The status, the entries the caller has not seen, and the next step, as text.
@@ -418,6 +426,11 @@ class Hub:
             status not in (TurnStatus.YOUR_TURN, TurnStatus.ENDED)
             and not self._stopping
             and not self.engine.has_private_waiting(key)
+            and not (
+                lookahead
+                and status is TurnStatus.WAITING
+                and self.engine.has_lookahead_waiting(key)
+            )
         ):
             elapsed = time.monotonic() - started
             remaining = hold - elapsed
@@ -433,7 +446,17 @@ class Hub:
                 raise ToolError(str(exc)) from None
             if self.engine.version != before:
                 self.notify()
-        entries = self.engine.take_new(key)
+        if (
+            lookahead
+            and status is TurnStatus.WAITING
+            and not self._stopping
+            and not self.engine.has_private_waiting(key)
+            and self.engine.has_lookahead_waiting(key)
+        ):
+            status = TurnStatus.LOOKAHEAD
+            entries = self.engine.take_lookahead(key)
+        else:
+            entries = self.engine.take_new(key)
         ctx = self.engine.turn_context(key)
         self.console.detail(
             f"wait end {ctx['name']} status={status} entries={len(entries)}"
@@ -495,6 +518,9 @@ class Hub:
                 f"status: paused | round {ctx['round']}",
                 messages.next_paused(ctx["pause_reason"]),
             )
+        elif status is TurnStatus.LOOKAHEAD:
+            head = f"status: lookahead | round {ctx['round']} | token: {ctx['holder'] or 'no one'}"
+            nxt = messages.next_lookahead(ctx["holder"])
         else:
             head = f"status: waiting | round {ctx['round']} | token: {ctx['holder'] or 'no one'}"
             nxt = (
@@ -513,7 +539,10 @@ class Hub:
         hint += self.engine.failover_note(ctx["name"])
         # A leased seat never gets a turn, so these replies are the only place it can learn
         # why; its own turn carries the lease in the tasks block instead.
-        if status in (TurnStatus.WAITING, TurnStatus.PAUSED) and not self._stopping:
+        if (
+            status in (TurnStatus.WAITING, TurnStatus.LOOKAHEAD, TurnStatus.PAUSED)
+            and not self._stopping
+        ):
             hint = self._lease_note(ctx["name"]) + hint
         proposal = self.engine.restart_proposal()
         if (

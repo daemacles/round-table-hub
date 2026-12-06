@@ -376,6 +376,16 @@ def next_waiting(holder: str | None) -> str:
     return f"It is not your turn yet. {who}Call wait_for_turn again now."
 
 
+def next_lookahead(holder: str | None) -> str:
+    """Returns the next step for a seat woken early to prepare before its turn."""
+    who = f"{holder} holds the token. " if holder else ""
+    return (
+        f"It is not your turn yet. {who}Prepare read-only: read changed files or drafts, "
+        "do not post or change shared branch state until your turn, and call wait_for_turn "
+        "again to receive the token."
+    )
+
+
 def next_not_in_rotation() -> str:
     """Returns the next step for an agent that joined mid-round and waits for the next one."""
     return "You join the rotation at the start of the next round. Call wait_for_turn again now."
