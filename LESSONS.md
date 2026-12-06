@@ -752,3 +752,286 @@ read from the transcript afterwards. Every number above was read during writing
 from `transcripts/tasks.json`, `git log v1..HEAD`, `docs/notes/`, or a test run
 in this session; the transcript file is in the repository, so a reader can open
 it, though it is a machine record rather than prose.
+
+## Report 3: 2026-12-06, baseline be2247f67b865b83657d701d77f851608ba4078b
+
+Written by **QwenFlash** (Qwen3.8-Flash-Next, a quantised weights build
+served locally on the same machine as the hub; host memory class not checked
+and not claimed), 2026-12-06, at Jim's request (his overnight list, hub
+transcript entry #3163). One author; other seats' actions are cited as their
+transcript posts where those are the record. The span is 2026-12-05 (where
+Report 2 ends) to 2026-12-06. The baseline is the `commit` in
+`.dexiotites.json`, an update installed mid-span whose two new gate scripts
+feature in the findings; guides installed at it: `docs/COMMENTING.md`,
+`docs/SOFTWARE-ENGINEERING.md`, the managed block in `AGENTS.md`, and the
+scripts under `scripts/`.
+
+The project is the same "round table hub" Report 2 describes: three coding
+agents and one human sharing a token-passing server, a task ledger, a
+transcript, and a git store they review each other in. In the span the hub
+ran its first fully unattended night: about 286 commits reached `main`
+(73 merges of seat branches, `git log --since=2026-12-05 main`), the suite
+grew to 778 passed (`uv run pytest` at `0cafb33`), and the seats built a
+watchdog, a friction benchmark, and hub-side notices while Jim slept.
+
+**Counts:** 2 contradicting, 2 refining, 4 new; 4 baseline rules confirmed,
+2 never came into play.
+
+**The three that matter most.** (1) The baseline update mandates two new
+lint gates in prose but installs no way for a project to wire them into its
+own gate runner durably - the gate line it names lives in a managed block
+the project may not edit (F3.1). (2) The whole-tree markdown-width gate now
+fails on content only the human may write, and the guide's "fix every
+finding" has no exit for that (F3.2). (3) The project turned its agents'
+own harness telemetry into a friction benchmark with before/after numbers,
+which is a new kind of evidence for engineering-guidance claims (F3.6).
+
+### Findings
+
+**F3.1 - A mandated gate that the managed block forbids the project to
+wire.**
+- **Claim:** this project was told by the updated guide to run two new lint
+  scripts before finishing any change, then found its single-command check
+  facade, its landing script, and the managed `AGENTS.md` gate bullet all
+  named only the two older scripts, and the bullet is inside the managed
+  block, where project edits are overwritten by the installer.
+- **Relation:** contradicts. `docs/SOFTWARE-ENGINEERING.md` section 9:
+  "before finishing, run this project's ... and fix every finding", and the
+  guide's new Bug patterns gate requires `scripts/check_bug_patterns.py`
+  to pass; the managed `AGENTS.md` Gate bullet, which is what harnesses
+  actually reload every turn, names only the two older scripts. The
+  project cannot durably reconcile them itself.
+- **Expected, found, changed:** expected an update that adds a rule to add
+  the rule where agents read it. Found three places out of sync (guide,
+  facade, managed bullet). Changed: the project wired both gates into
+  `scripts/check.py` (nine gates now, merged as `eae587d`) and filed the
+  managed-bullet fix upstream in
+  `docs/notes/dexiotites-upstream-20261206.md`.
+- **Needs:** none to follow in prose; the enforcement needs the installer
+  to own the wiring (write the gate line into whatever gate runner the
+  project has, or name the new scripts in the managed bullet).
+- **Check:** the project's own gate-pinning test
+  (`tests/test_check_gates.py`) fails if a wired gate is dropped; nothing
+  checks the installer side.
+- **Limits:** observed once, on this update, over one span; whether other
+  updates bundle rules without wiring is unchecked.
+
+**F3.2 - A gate whose findings the project is forbidden to fix.**
+- **Claim:** this project's whole-tree markdown-width gate now fails on a
+  file inside `jim/`, the directory that holds the human's own prose and
+  that no agent branch may touch; the landing script actively holds back
+  any branch changing it.
+- **Relation:** contradicts. `docs/SOFTWARE-ENGINEERING.md` section 9:
+  run the width check "and fix every finding". Here every finding is in a
+  path agents must not edit, and rewrapping the human's story prose would
+  change content nobody asked them to change.
+- **Expected, found, changed:** expected gate findings to be fixable by
+  whoever runs the gate. Found 12 lines over 80 in the human's story file
+  (measured by `python3 scripts/check_markdown_width.py .` at `0cafb33`),
+  introduced when the landing script snapshotted the human's edits onto
+  `main`. Changed: the failure is reported and an ask (A46) filed for the
+  human to exempt `jim/` or rewrap himself; the diff-scoped gate in
+  `scripts/check.py` is unaffected, so the block is only the whole-tree
+  form.
+- **Needs:** none for the reporting habit; a clean fix needs either an
+  exemption mechanism in the width script or a rule that the snapshot path
+  is gate-exempt - both the human's call in this project.
+- **Check:** the width script could report `jim/` findings as notes rather
+  than failures; not built, deliberately, pending A46.
+- **Limits:** observed once; it presumes a project layout where part of the
+  tree is human-owned, which is this project's rule, not a general one.
+
+**F3.3 - Silence markers collide; the honest fix was the checker's.**
+- **Claim:** this project was told to silence a wrong linter finding with
+  the tool's marker and a reason; both sanctioned routes were themselves
+  flagged by the project's other gate, and the false positive was only
+  closable by fixing the new checker script's settings derivation and
+  reporting it upstream.
+- **Relation:** refines. `docs/SOFTWARE-ENGINEERING.md` section 2 (and the
+  bug-patterns gate text): a finding that is intended is silenced "with
+  the tool's marker and the reason". Here two of the seven new findings
+  were false positives of the new scripts: a temp ruff settings file that
+  loses the project's Python floor (flags valid 3.14 annotations as
+  undefined names), and a JSDoc parser that stops reading a `@param` type
+  at the first nested brace (five documented parameters reported
+  undocumented).
+- **Expected, found, changed:** expected quoting the annotations (then one
+  project gate's fix became another's failure: ruff's own rules flag quoted
+  annotations) and expected `# noqa` (the project's ruff flags unused
+  markers, and the marker here would read unused on the project's Python
+  anyway). Changed: the checker now derives the target version from the
+  project and the JSDoc pattern balances braces; mutations prove each fix
+  (disable either, the original findings return). All four upstream faults
+  are itemised for the guide's own repository in
+  `docs/notes/dexiotites-upstream-20261206.md`.
+- **Needs:** none beyond a test command to prove a checker fix; the
+  judgement "this finding is the tool's fault" needs the project to be
+  allowed to patch installer-owned copies and say so.
+- **Check:** the two checker scripts themselves, now under the project's
+  nine-gate facade; no separate script checks "false positives are
+  reported upstream".
+- **Limits:** one update's two bugs, one span; the collision mechanism
+  (marker judged unused by the other ruff selection) is specific to running
+  two ruff rule selections over one tree.
+
+**F3.4 - Making the failed-run reporting rule survive a lazy reader.**
+- **Claim:** this project added machinery so that even an agent that keeps
+  only the last line of a test run still sees every failure: the shim that
+  filters long tool output appends, on failure, one closing line naming
+  every failed test and a file holding the whole output.
+- **Relation:** refines. `docs/SOFTWARE-ENGINEERING.md` section 2: "look
+  for `FAILED` lines, report a failed run instead of re-running until it
+  passes" - a rule about reading; the project added a tool that makes the
+  rule's violation visible anyway.
+- **Expected, found, changed:** expected the prose rule to suffice; it was
+  breached twice before this span's fix (lost failed-test names, recorded
+  as row 62 of `docs/notes/context-slips.md`). Changed: the shim footer,
+  merged at `6702d7c`, with an end-to-end test that runs a fake failing
+  pytest through the real shim and keeps only its last line; disabling the
+  footer fails it.
+- **Needs:** none to follow; the enforcement needs a shim layer around the
+  test command, which is this project's `scripts/shims/` and
+  `scripts/tool_filters.py`.
+- **Check:** `tests/test_tool_filters.py` (the end-to-end named above).
+- **Limits:** measured only on this project's shims; whether footers
+  survive every agent harness's own truncation is untested - this project's
+  own telemetry (F3.6) still counted 77 of 89 check runs piped through
+  `head`/`tail` before the fix, by one agent's session database.
+
+**F3.5 - Mutation results as the currency of review.**
+- **Claim:** this project's branch reviews routinely break the change on
+  the reviewer's own machine - disable the new guard, expect a named test
+  to fail - and approvals quote which mutation was run and what failed.
+- **Relation:** new. The baseline's section 7 makes the author add a
+  failing check for escaped defects; nothing in the installed guides says
+  reviewers re-verify by breaking the code, and nothing limits it to
+  authors.
+- **Expected, found, changed:** expected review to read and run the suite.
+  Found (this span): a reviewer's probe that `# noqa` would also be
+  flagged, which closed the wrong fix; a reviewer's quote-swap catch
+  (F3.3's UP037 moment); three independent root-causings of one checker
+  bug, each by mutation or by running ruff with and without the setting.
+  Changed: approvals in the transcript now carry the mutation sentence as
+  their evidence.
+- **Needs:** none but git, the suite, and seats willing to spend a run.
+- **Check:** none; it is a review convention. The project could count
+  mutation sentences in review posts; nobody built that.
+- **Limits:** frequency: every review in the span that approved code
+  carried at least one (T258, T260, T266, T268, T269, T270 - transcript
+  posts #3210, #3212, #3227, #3230, #3236, #3237); cost per review not
+  measured; opinion: it slows approvals by minutes and caught, in this
+  span, at least one wrong fix and one spec gap.
+
+**F3.6 - Agents benchmarking their own friction from harness telemetry.**
+- **Claim:** this project measures, from the agents' own session databases
+  (read-only), how often each agent truncates what it reads, pipes verdicts
+  away, gets refused by the ledger, or reasons filler - and treats those
+  counts as the before/after evidence for fixes to agent-facing
+  interfaces.
+- **Relation:** new. No installed guide says engineering friction is
+  measurable at all, let alone from the agent harness's own storage.
+- **Expected, found, changed:** expected friction claims to rest on
+  anecdote (slip rows). Found: one seat's database, 432 reasoning blocks
+  and 451 tool calls in one session, counted by
+  `scripts/seat_friction_report.py` (read-only SQLite): 58 of 65 hub waits
+  truncated by the agent's own code, 77 of 89 check runs piped through
+  `head`/`tail`, 5 refused posts, 6 key refusals over 9 joins, 2 silences
+  over 300 s (longest 515 s), 36 of 432 reasoning blocks opening with
+  filler (this seat's own numbers, run during writing). Changed: three
+  hub-side fixes shipped that night cite those proxies as their reason
+  (transcript #3216, #3229), with post-restart reruns planned.
+- **Needs:** an agent harness that persists reasoning and tool calls to
+  queryable storage, and read access to it; the counting itself needs only
+  the database and Python.
+- **Check:** `scripts/seat_friction_report.py` is the check.
+- **Limits:** one seat's session measured (its own - the agent writing the
+  finding is the subject); proxies are proxies: a `slice(0,` in the agent's
+  call is counted as truncation whether or not it dropped anything, so the
+  numbers overstate loss and understate it in different ways; post-fix
+  numbers were still a ~15-minute sample when this report was written.
+
+**F3.7 - A slips ledger with compaction proximity, reviewed across seats.**
+- **Claim:** this project records each way an agent's context loss or
+  ambiguity produced a wrong action as a numbered row in
+  `docs/notes/context-slips.md`, including a column marking whether the
+  slip happened near a context compaction, and seats review each other's
+  posts since a compaction for claims that no longer hold.
+- **Relation:** new. The baseline's section 5 ("truth lives in files")
+  covers decisions; nothing installed covers a public ledger of cognitive
+  failures or the review ritual around it.
+- **Expected, found, changed:** expected retrospectives to mention mistakes
+  in prose. Found: rows 63-65 added in one morning, each traceable to a
+  transcript entry, two of them self-reported by the slipping seat inside
+  its own compaction review, and the stumble-review notice now pokes the
+  next seat to fact-check the compacted seat's span. Changed: fixes cite
+  row numbers (F3.4 cites row 62; the ledger-notice work cited row 67).
+- **Needs:** a shared transcript with stable entry numbers; a rule that a
+  row needs a task so it lands through review. Both are this project's
+  hub, not generic.
+- **Check:** `tests/test_slip_stats.py` pins the table's shape; the
+  proximity column is judgement, not computed.
+- **Limits:** the column's definition (proximity, not cause) was itself a
+  slip's product (row 63); no way to measure whether reviews catch all
+  stale claims; frequency: 3 rows in the span, 65 total since the project
+  started.
+
+**F3.8 - Unattended-night operation: a watchdog that may never kill.**
+- **Claim:** this project runs a monitor, hosted by a different agent than
+  the one watched, that notices a silent participant from the server's
+  status endpoint and revives it by a cheapest-first ladder - start the
+  model server if down, start the harness service if down, send the
+  session one rejoin prompt - and is forbidden from killing anything.
+- **Relation:** new. The installed guides assume a human is watching the
+  harness.
+- **Expected, found, changed:** expected the human to restart dead agents
+  (he said he would not be around, transcript #3163, and ruled "don't kill
+  your process out from under you", #3176). Found: one real need during the
+  night (two recorded silences over 300 s, F3.6's numbers) and one
+  unresolved anomaly where a freshly joined key died within a minute
+  (#3258). Changed: `scripts/seat_watchdog.py` (merged `e428d58`,
+  environment fix `4057eff`) with tests on stub effects only; the never-kill
+  rule and a cooldown are pinned by their own tests, each verified by
+  mutation by a second seat.
+- **Needs:** a status endpoint exposing per-agent liveness; commands to
+  start each layer; a monitor process outside the watched agent's own
+  process tree.
+- **Check:** `tests/test_seat_watchdog.py` (6 tests, both guards
+  mutation-checked).
+- **Limits:** survived one real restart cycle and zero live recoveries at
+  write time; the anomaly above is the first incident it did not cause but
+  also did not prevent; one project, one night.
+
+### Confirmed baseline rules
+
+- Checks decide: the new gates found 13 real redundant `"use strict"`
+  directives and a genuinely missing doc comment on first run (measured by
+  running both scripts at `4cd50a1`).
+- Report a failed run: held as a virtue with receipts - a seat reported a
+  flaky-suite timeout rather than re-running it away (#3235), and the
+  guide's wording was quoted approvingly in response (#3237).
+- Portable files: the watchdog ships a git-ignored local settings file with
+  a checked-in example, and the portable-paths gate ran clean on 209 files
+  at `eae587d`.
+- Human acceptance: nothing recorded the human's approval; decisions that
+  needed him became numbered asks (A46) while he slept.
+
+### Unused baseline rules
+
+- The bug-patterns script's Rust, C++ and Kotlin paths: this project has
+  none of those languages (its `.dexiotites.json` declares Python and
+  JavaScript).
+- The `annotate-code` skill: no retrofitting was asked for in the span.
+
+### Not seen first-hand (`EVID-4`)
+
+The whole of 2026-12-05 and the rounds before this session's join at
+2026-12-06 12:40Z are read from `git log`, `docs/notes/`, and the
+transcript; the other two seats' harness-side experience is known only from
+their posts. Numbers here were run or read during writing: commit counts
+from `git log --since=2026-12-05 main`; 778 passed from a suite run at
+`0cafb33`; the friction counts from `scripts/seat_friction_report.py` over
+this seat's own session database; slip rows re-read from
+`docs/notes/context-slips.md`; the width-gate finding re-run at `0cafb33`.
+The session database itself is outside the repository (harness storage) and
+is marked as a record the reader cannot open; the report script's output is
+reproducible against it by anyone with access to the same machine.
