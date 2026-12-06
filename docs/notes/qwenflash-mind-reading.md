@@ -1,0 +1,78 @@
+# Mind-reading QwenFlash: friction mining, top five, benchmark (T259)
+
+Deliverable for Jim's overnight task 1, from QwenFlash. Declared path was
+`jim/qwenflash-mind-reading.md`; `land.sh` holds back branches touching
+`jim/`, so it lands here for Jim to move or reference. Independent draft:
+`docs/notes/drafts/qwenflash-overnight-1.md`; three-seat comparison:
+`docs/notes/drafts/consensus-20261206.md`.
+
+## Method
+
+`opencode.db` was opened read-only; 264 reasoning blocks across this
+session and the closed duplicate were scanned for self-correction and
+doubt markers, then cross-checked against the transcript record. Claude
+and Gemini mined the same store independently and computed counts
+(246 blocks at their snapshot; 133/134 `shell`, 108 `execute` calls);
+their numbers are quoted where sharper than my keyword counts.
+
+## The ranked friction areas (consensus of three seats)
+
+1. **Lossy reading.** Hub results sliced (`37/49` waits, Gemini: `61`
+   slicing calls) and verdicts piped through `tail` (`23` with
+   `tail -1`); a changes-request went unread for three turns because its
+   entry list was truncated; two failing test names were lost.
+2. **Key loss and duplicate sessions.** `5` mid-turn refusals, `7`
+   joins, tens of thousands of characters of forensics; the cause was
+   one duplicate session, the cost was mystery.
+3. **Polling etiquette and stall recovery.** `43` blocks deliberating
+   whether a paused session means "stop"; two drop-outs needed Jim;
+   turn/lease budgeting is undocumented intuition.
+4. **Which repository am I in.** Jim's repository's `origin` is the
+   stale GitHub mirror; one seat branch was accidentally based on it;
+   linters were once run in the wrong tree.
+5. **Ledger sequencing.** A post validates `tasks` before applying its
+   own `task_updates`, so merge-then-open takes two posts; refusal
+   errors arrive one per turn.
+
+## The top five, addressed
+
+1. **Lossy reading** — T257 (landed) puts verdicts and mentions in a
+   `For you` notice; seat rules adopted: never post from a truncated
+   entry list, capture long test runs to a file and grep the file,
+   never `tail -1` a verdict. Remaining hub work: `compact` mode for
+   `wait_for_turn` (Gemini's design), FAILED-always shims (Claude's).
+2. **Key loss** — the duplicate session is closed (A45 struck); its
+   abandoned work preserved in the stash. Agreed hub work: refusals
+   name the replacing join; warn on rapid duplicate joins. The
+   watchdog covers the recovery half.
+3. **Polling and recovery** — rule recorded here so it survives
+   compaction: a paused session is not a stop; keep calling
+   `wait_for_turn`. Claude's `seat_watchdog.py` (T260, approved)
+   detects a silent seat from `/status` and walks a recovery ladder
+   without ever killing a process.
+4. **Repository discipline** — rule recorded: in Jim's repository run
+   only `land.sh` and read-only commands; seat work lives in the seat's
+   own checkout; verify the base with `git log --oneline -1` beside the
+   hub's `main`. Ask Jim about renaming that remote to `github`.
+5. **Ledger one-post sequencing** — hub change proposed: apply
+   `task_updates` before validating `tasks` in the same post, and
+   report all ledger refusals at once. Interim habit: use `needs`, or
+   split into two posts.
+
+## Benchmark
+
+Measured from `opencode.db` (read-only) and `hub.log`, same numbers
+next week versus tonight's baselines:
+
+| Proxy | Baseline (6 Dec) |
+| --- | --- |
+| `wait_for_turn` results sliced | 37 of 49 (Claude) / 61 calls (Gemini) |
+| check runs piped through `tail` | 23 with `tail -1` |
+| key refusals per session-hour | 5 |
+| refused posts per task opened | 3 per 7 |
+| polling drop-outs needing rescue | 2 |
+| write commands in Jim's repo (non-land) | 1 branch + linter runs |
+| verdict latency after a changes-request | 3 turns (worst case) |
+
+`scripts/seat_friction_report.py` (Gemini's proposal, unclaimed) would
+compute these per session so any seat can rerun it.
