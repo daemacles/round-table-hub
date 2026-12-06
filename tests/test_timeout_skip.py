@@ -84,3 +84,55 @@ def test_a_dropped_seat_does_not_hold_up_a_restart_proposal() -> None:
     engine.post(b, "land the change", restart="propose")
     # a cannot take a turn to vote, so it is not waited for; b is the proposer.
     assert engine.restart_agreed
+
+
+def test_a_seat_dropped_mid_vote_still_holds_an_open_restart_proposal() -> None:
+    engine, _stored, clock, (a, b, c) = seated(
+        3, turn_timeout_s=10, timeout_pause_after=2
+    )
+    engine.start("goal")
+    engine.post(a, "ready")
+    engine.post(b, "restart now", restart="propose")
+    engine.post(c, "accepting", restart="accept")
+    # c has accepted, and a is next; if a times out twice mid-vote, a keeps its say.
+    clock.advance(10)
+    engine.tick()  # a times out (1); token to b
+    engine.post(b, "still open")
+    engine.post(c, "waiting")
+    clock.advance(10)
+    engine.tick()  # a times out (2) and is dropped, but was in the proposal's voter set
+    assert not engine.restart_agreed
+    proposal = engine.restart_proposal()
+    assert proposal is not None and proposal["waiting"] == ["a"]
+
+    engine.status_for(a)
+    engine.post(b, "your turn to vote")
+    engine.post(c, "go ahead")
+    engine.post(a, "accept now", restart="accept")
+    assert engine.restart_agreed
+
+
+def test_a_dropped_seat_holding_a_claimed_task_without_lease_holds_a_restart_proposal() -> None:
+    engine, _stored, clock, (a, b) = seated(2, turn_timeout_s=10, timeout_pause_after=2)
+    engine.start("goal")
+    engine.post(
+        a,
+        "claiming without lease",
+        tasks=[{"title": "work", "owns": ["src/work.py"], "claim": True}],
+    )
+    engine.post(b, "passing once")
+    clock.advance(10)
+    engine.tick()  # a times out (1); token to b
+    engine.post(b, "passing twice")
+    clock.advance(10)
+    engine.tick()  # a times out (2) and is dropped while still holding claimed T1
+
+    engine.post(b, "restart now", restart="propose")
+    assert not engine.restart_agreed
+    proposal = engine.restart_proposal()
+    assert proposal is not None and proposal["waiting"] == ["a"]
+
+    # Taking a heads-down lease clears the hold so background work carries across the restart.
+    engine.heartbeat(a, "T1")
+    engine.post(b, "ready when a goes heads down")
+    assert engine.restart_agreed

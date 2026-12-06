@@ -68,12 +68,14 @@ class Proposal:
         by: The proposing agent; it does not vote.
         reason: Why, from the proposing post's text.
         accepted: Agents that have accepted so far.
+        voters: Seats taking turns when the proposal opened, kept even if dropped later.
     """
 
     seq: int
     by: str
     reason: str
     accepted: set[str] = field(default_factory=set)
+    voters: frozenset[str] = field(default_factory=frozenset)
 
 
 def merge_lock_path(repo: Path) -> Path | None:
@@ -148,7 +150,12 @@ class VoteBook:
         event = entry.event or {}
         kind = event.get("type")
         if kind == EV_PROPOSED:
-            self.proposal = Proposal(event["seq"], event["by"], event.get("reason", ""))
+            self.proposal = Proposal(
+                event["seq"],
+                event["by"],
+                event.get("reason", ""),
+                voters=frozenset(event.get("voters", ())),
+            )
         elif kind == EV_ACCEPTED and self.proposal is not None:
             self.proposal.accepted.add(event["by"])
         elif kind in (EV_CANCELLED, EV_AGREED, EV_REOPEN):
