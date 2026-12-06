@@ -128,3 +128,12 @@ async def _route(tmp_path: Path) -> None:
             assert "Your context was compacted" in reply
     finally:
         stop_hub(hub)
+
+
+def test_a_repeated_report_before_the_seat_posts_records_nothing_new() -> None:
+    # Two hooks in one harness can fire for one compaction (#2815).
+    engine, stored, _clock, _keys = running()
+    first = engine.report_compaction("b")
+    again = engine.report_compaction("b")
+    assert again.seq == first.seq
+    assert len([e for e in stored if (e.event or {}).get("type") == "compacted"]) == 1

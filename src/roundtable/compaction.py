@@ -67,6 +67,18 @@ class CompactionBook:
             elif len(report.posts) > review_after_turns:
                 report.after_peer_turn = True
 
+    def unchanged_since(self, name: str) -> int | None:
+        """Returns the seat's latest report when it has not posted since, else None.
+
+        A second report before the seat has posted again is the same compaction seen twice,
+        such as two hooks in one harness firing for it.
+
+        Args:
+            name: The seat.
+        """
+        report = self._reports.get(name)
+        return report.since if report is not None and not report.posts else None
+
     def self_review_due(self, name: str, review_after_turns: int) -> int | None:
         """Says whether this seat's current turn is the one that carries its self-review.
 

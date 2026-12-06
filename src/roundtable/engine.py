@@ -715,15 +715,17 @@ class Engine:
         """Records that a seat's harness compacted its context, as its hook reports it.
 
         The seat then reviews its own posts after holding the token a set number of times,
-        and the next seat reviews the same posts; see `compaction`. A second report replaces
-        the first, so the review always covers the posts since the latest compaction.
+        and the next seat reviews the same posts; see `compaction`. A report after the seat
+        has posted again replaces the earlier one, so the review covers the posts since the
+        latest compaction; a report before that is the same compaction seen twice, and
+        records nothing.
 
         Args:
             name: The seat, matched exactly first and otherwise ignoring case, as for
                 `human_msg`.
 
         Returns:
-            The recorded system entry.
+            The system entry recording this compaction, new or already recorded.
 
         Raises:
             Refusal: The session has ended, no seat has that name, or several seats match
@@ -731,7 +733,11 @@ class Engine:
         """
         if self._state is State.ENDED:
             raise Refusal(messages.refuse_ended())
-        return self._record_compaction(self._resolve_seat(name).name, "hook")
+        seat = self._resolve_seat(name)
+        seen = self._compactions.unchanged_since(seat.name)
+        if seen is not None:
+            return self._entries[seen - 1]
+        return self._record_compaction(seat.name, "hook")
 
     def review_prompt(self, name: str) -> str:
         """Returns the review this seat's current turn should carry, if any.
