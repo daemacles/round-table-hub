@@ -134,8 +134,9 @@ async def test_a_hub_warns_a_seat_whose_prose_vote_it_did_not_record(
 ) -> None:
     """The wiring half, through a real hub: the handler must pass the vote's facts on.
 
-    The check reads two fields the post handler fills; a handler that left them at their
-    defaults would silence it everywhere, and a unit test of the check cannot see that.
+    The check reads two fields the post handler fills; a handler that left either at its
+    default would silence the check or fire it on a real vote, and a unit test of the
+    check cannot see that.
     """
     # With no repository named, the hub takes restart proposals without a merge check.
     monkeypatch.delenv(REPO_ENV, raising=False)
@@ -155,5 +156,19 @@ async def test_a_hub_warns_a_seat_whose_prose_vote_it_did_not_record(
             ok, reply = await b.post("Accept restart: main is clean and the suite passes.")
             assert ok, reply
             assert "carried no restart field, so the hub recorded no vote" in reply
+            # The same words with the field set are a vote, and get no warning. An
+            # objection is used so the vote closes without restarting this hub.
+            await a.wait_until("your_turn")
+            ok, reply = await a.post("", kind="pass")
+            assert ok, reply
+            await b.wait_until("your_turn")
+            ok, reply = await b.call(
+                "post",
+                key=b.key,
+                text="I object to this restart: a test is mid-flight.",
+                restart="object",
+            )
+            assert ok, reply
+            assert "restart field" not in reply
     finally:
         stop_hub(hub)
