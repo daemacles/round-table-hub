@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Generic wrapper logging output sizes for any tool: run <tool> [--] <cmd...>
+
+set -u
+
+if [ "$#" -lt 2 ]; then
+    printf 'usage: %s <tool-name> [--] <command...>\n' "$0" >&2
+    exit 2
+fi
+
+tool="$1"
+shift
+if [ "$#" -gt 0 ] && [ "$1" = "--" ]; then
+    shift
+fi
+if [ "$#" -eq 0 ]; then
+    printf 'usage: %s <tool-name> [--] <command...>\n' "$0" >&2
+    exit 2
+fi
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+exec python3 "$repo_root/scripts/tool_filters.py" "$tool" -- "$@"

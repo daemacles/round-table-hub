@@ -14,3 +14,6 @@ spike/*.log
 # example, per AGENTS.md section 6.
 /opencode.json
 /.agents/mcp_config.json
+
+# Wrapper noise telemetry appended locally during runs.
+/.tool-noise.jsonl

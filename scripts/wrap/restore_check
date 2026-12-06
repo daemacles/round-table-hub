@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Deterministic DTO wrapper around scripts/restore_check.py with noise logging.
+
+set -u
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+exec python3 "$repo_root/scripts/tool_filters.py" restore_check -- \
+    uv run python "$repo_root/scripts/restore_check.py" "$@"

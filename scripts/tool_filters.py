@@ -1,0 +1,371 @@
+#!/usr/bin/env python3
+"""Deterministic output filters and automatic noise logging for repository tools.
+
+Each wrapper runs a command, distills known noisy output into a compact report
+without hiding failures, and appends raw versus emitted byte and line counts to
+the local noise log so newly noisy commands surface automatically.
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import json
+import os
+import subprocess
+import sys
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+import check as check_mod
+
+DEFAULT_LOG_NAME = ".tool-noise.jsonl"
+
+
+@dataclass(frozen=True)
+class ToolReport:
+    """Filtered command result alongside raw and emitted size telemetry.
+
+    Attributes:
+        tool: Logical command name passed by the wrapper or caller.
+        ok: True only when the underlying command exited with zero status.
+        code: Exit status returned by the wrapped command.
+        summary: Concise single-line verdict for filtered tools, or empty when
+            passed through unfiltered.
+        details: Preserved failure diagnostics, screenshot lines, or raw output
+            lines when passed through unfiltered.
+        raw_lines: Line count emitted by the underlying command before filtering.
+        raw_bytes: UTF-8 byte count of raw combined stdout and stderr.
+        emitted_lines: Line count printed after applying the filter.
+        emitted_bytes: UTF-8 byte count printed after applying the filter.
+        filtered: True when a deterministic filter handled `tool`.
+    """
+
+    tool: str
+    ok: bool
+    code: int
+    summary: str
+    details: tuple[str, ...]
+    raw_lines: int
+    raw_bytes: int
+    emitted_lines: int
+    emitted_bytes: int
+    filtered: bool
+
+
+def filter_ui_check(output: str, code: int) -> tuple[str, tuple[str, ...]]:
+    """Collapse passing browser checks while preserving failure traces whole.
+
+    Args:
+        output: Combined stdout and stderr captured from the UI check script.
+        code: Process exit status returned by the UI check script.
+
+    Returns:
+        Summary verdict line and preserved diagnostic or screenshot lines.
+    """
+    cleaned = check_mod._clean_lines(output)
+    passed: list[str] = []
+    other: list[str] = []
+    screenshots: list[str] = []
+    for line in cleaned:
+        if line.startswith("PASS "):
+            passed.append(line)
+            if line.startswith("PASS saved screenshot"):
+                screenshots.append(line)
+        else:
+            other.append(line)
+    if code == 0:
+        return f"ui_check PASS ({len(passed)} checks)", tuple(screenshots)
+    details = tuple(other) if other else tuple(cleaned)
+    return f"ui_check FAIL (exit {code}, {len(passed)} passed)", details
+
+
+def filter_restore_check(output: str, code: int) -> tuple[str, tuple[str, ...]]:
+    """Strip environment setup chatter from read-only transcript replay checks.
+
+    Args:
+        output: Combined stdout and stderr from the transcript restore check.
+        code: Process exit status returned by the transcript restore check.
+
+    Returns:
+        Single-line restore verdict and full error lines when failing.
+    """
+    cleaned = check_mod._clean_lines(output)
+    restore_lines = [line for line in cleaned if line.startswith("restore ")]
+    if code == 0:
+        summary = restore_lines[-1] if restore_lines else "restore_check PASS"
+        return summary, ()
+    summary = (
+        restore_lines[-1] if restore_lines else f"restore_check FAIL (exit {code})"
+    )
+    return summary, tuple(cleaned)
+
+
+def filter_land(output: str, code: int) -> tuple[str, tuple[str, ...]]:
+    """Distill branch landing output without hiding merge holds or failures.
+
+    Args:
+        output: Combined stdout and stderr produced by the landing script.
+        code: Process exit status returned by the landing script.
+
+    Returns:
+        Concise landing verdict and kept merge, slip, or failure lines.
+    """
+    kept = [
+        line
+        for line in check_mod._clean_lines(output)
+        if not check_mod._PYTEST_PROGRESS_RE.match(line)
+    ]
+    tally = ""
+    for line in kept:
+        if check_mod._PYTEST_SUMMARY_RE.match(line):
+            tally = line.lstrip("= ").rstrip("= ")
+    if code != 0:
+        summary = f"land FAIL (exit {code})"
+        return summary, tuple(kept)
+    important = tuple(
+        line
+        for line in kept
+        if line.startswith(
+            (
+                "Merged",
+                "Snapshot",
+                "Skipped ",
+                "Held back ",
+                "Nothing ",
+                "Slips logged:",
+                "No branches ",
+            )
+        )
+    )
+    summary = f"land PASS ({tally})" if tally else "land PASS"
+    return summary, important
+
+
+def filter_passthrough(
+    tool: str, output: str, code: int
+) -> tuple[str, tuple[str, ...]]:
+    """Preserve raw lines unchanged when no deterministic filter is registered.
+
+    Args:
+        tool: Command identifier, unused in passthrough output.
+        output: Raw combined stdout and stderr from the wrapped command.
+        code: Process exit status, unused in passthrough output.
+
+    Returns:
+        Empty summary and every raw output line unchanged.
+    """
+    del tool, code
+    return "", tuple(output.splitlines())
+
+
+KNOWN_FILTERS: dict[str, Callable[[str, int], tuple[str, tuple[str, ...]]]] = {
+    "ui_check": filter_ui_check,
+    "restore_check": filter_restore_check,
+    "land": filter_land,
+}
+
+
+def build_report(tool: str, output: str, code: int) -> ToolReport:
+    """Apply any registered filter to raw output and measure byte and line savings.
+
+    Args:
+        tool: Logical command name looked up in `KNOWN_FILTERS`.
+        output: Raw combined stdout and stderr emitted by the command.
+        code: Process exit status returned by the command.
+
+    Returns:
+        Completed `ToolReport` with filtered lines and size measurements.
+    """
+    fn = KNOWN_FILTERS.get(tool)
+    if fn is not None:
+        summary, details = fn(output, code)
+        filtered = True
+    else:
+        summary, details = filter_passthrough(tool, output, code)
+        filtered = False
+
+    emitted_parts = ([summary] if summary else []) + list(details)
+    emitted_text = ("\n".join(emitted_parts) + "\n") if emitted_parts else ""
+    raw_lines = len(output.splitlines())
+    raw_bytes = len(output.encode("utf-8"))
+    return ToolReport(
+        tool=tool,
+        ok=code == 0,
+        code=code,
+        summary=summary,
+        details=details,
+        raw_lines=raw_lines,
+        raw_bytes=raw_bytes,
+        emitted_lines=len(emitted_parts),
+        emitted_bytes=len(emitted_text.encode("utf-8")),
+        filtered=filtered,
+    )
+
+
+def append_noise_log(
+    log_path: Path, report: ToolReport, now: datetime | None = None
+) -> None:
+    """Append one JSONL noise telemetry record, failing open on write errors.
+
+    Args:
+        log_path: Target JSONL file path for noise measurements.
+        report: Completed `ToolReport` whose sizes and outcome are recorded.
+        now: Optional timestamp override in UTC; defaults to current UTC time.
+    """
+    ts = (now or datetime.now(UTC)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    record = {
+        "ts": ts,
+        "tool": report.tool,
+        "filtered": report.filtered,
+        "ok": report.ok,
+        "code": report.code,
+        "raw_lines": report.raw_lines,
+        "raw_bytes": report.raw_bytes,
+        "emitted_lines": report.emitted_lines,
+        "emitted_bytes": report.emitted_bytes,
+    }
+    try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with log_path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record) + "\n")
+    except OSError:
+        pass
+
+
+def default_log_path(repo: Path | None = None) -> Path:
+    """Resolve the telemetry log path from environment or repository root.
+
+    Args:
+        repo: Optional repository root; defaults to the parent of `scripts`.
+
+    Returns:
+        Path to the JSONL log file where wrapper telemetry should be appended.
+    """
+    override = os.environ.get("ROUNDTABLE_NOISE_LOG", "").strip()
+    if override:
+        return Path(override)
+    root = repo or _SCRIPTS_DIR.parent
+    return root / DEFAULT_LOG_NAME
+
+
+def run_wrapped(
+    tool: str,
+    argv: Sequence[str],
+    log_path: Path,
+    *,
+    cwd: Path | None = None,
+    now: datetime | None = None,
+) -> ToolReport:
+    """Execute one command, filter its output, and log noise telemetry.
+
+    Args:
+        tool: Logical command name for filtering and noise aggregation.
+        argv: Exact executable and argument sequence to run.
+        log_path: Telemetry JSONL log file to append to.
+        cwd: Working directory for the subprocess; defaults to current directory.
+        now: Optional UTC timestamp passed through to the log entry.
+
+    Returns:
+        Completed `ToolReport` reflecting the command outcome and sizes.
+
+    Raises:
+        ValueError: `argv` is empty.
+    """
+    if not argv:
+        raise ValueError("command arguments must not be empty")
+    try:
+        done = subprocess.run(
+            list(argv),
+            cwd=str(cwd) if cwd is not None else None,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            check=False,
+        )
+        output = done.stdout or ""
+        code = done.returncode
+    except OSError as exc:
+        output = f"{argv[0]}: {exc}\n"
+        code = 127
+    report = build_report(tool, output, code)
+    append_noise_log(log_path, report, now=now)
+    return report
+
+
+def format_text(report: ToolReport) -> str:
+    """Format a `ToolReport` for terminal display.
+
+    Args:
+        report: Completed command report.
+
+    Returns:
+        Multi-line string ending in a newline when non-empty.
+    """
+    lines = ([report.summary] if report.summary else []) + list(report.details)
+    return ("\n".join(lines) + "\n") if lines else ""
+
+
+def _parse_args(
+    argv: Sequence[str] | None = None,
+) -> tuple[argparse.Namespace, list[str]]:
+    """Parse wrapper CLI flags and target command arguments."""
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if "--" in raw:
+        split_at = raw.index("--")
+        head, cmd = raw[:split_at], raw[split_at + 1 :]
+    else:
+        head, cmd = raw, []
+    parser = argparse.ArgumentParser(
+        description="Run a command through deterministic filters and log noise stats."
+    )
+    parser.add_argument("tool", help="Logical tool name used for filter lookup and logs.")
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit the structured ToolReport DTO as JSON instead of text.",
+    )
+    parser.add_argument(
+        "--log-file",
+        type=Path,
+        default=None,
+        help="Override the JSONL telemetry output path.",
+    )
+    if not cmd:
+        args, remainder = parser.parse_known_args(head)
+        cmd = remainder
+    else:
+        args = parser.parse_args(head)
+    return args, cmd
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the wrapper CLI, print filtered output, and mirror the command exit code.
+
+    Args:
+        argv: Optional argument list; defaults to process arguments.
+
+    Returns:
+        Exit code from the wrapped command, or `2` when no command was given.
+    """
+    args, cmd = _parse_args(argv)
+    if not cmd:
+        sys.stderr.write("tool_filters: missing command after `--`\n")
+        return 2
+    log_path = args.log_file or default_log_path()
+    report = run_wrapped(args.tool, cmd, log_path)
+    if args.json:
+        sys.stdout.write(json.dumps(dataclasses.asdict(report)) + "\n")
+    else:
+        sys.stdout.write(format_text(report))
+    return report.code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
