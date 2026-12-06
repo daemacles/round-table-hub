@@ -224,3 +224,63 @@ async def test_the_same_text_without_ledger_work_gets_no_length_note(
             ]
     finally:
         stop_hub(hub)
+
+
+@pytest.mark.anyio
+async def test_a_seat_that_stumbles_twice_is_told_in_its_next_reply(
+    tmp_path: Path,
+) -> None:
+    """The count reaches the seat through `wait_for_turn`, the reply a seat actually reads."""
+    hub = start_hub(tmp_path, "--wait-hold-s", "2")
+    try:
+        async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
+            await a.join()
+            await b.join()
+            assert hub.human("/start stumbles")["ok"]
+            await a.wait_until("your_turn")
+
+            for text in ("first bad ledger action", "second bad ledger action"):
+                ok, reply = await a.call(
+                    "post",
+                    key=a.key,
+                    text=text,
+                    task_updates=[{"id": "T999", "status": "merged"}],
+                )
+                assert not ok, reply
+
+            ok, reply = await a.call("wait_for_turn", key=a.key)
+            assert ok, reply
+            assert "2 stumbles recorded against your seat" in reply
+            assert "turn timeouts, ledger refusals and posts over the length mark" in reply
+    finally:
+        stop_hub(hub)
+
+
+@pytest.mark.anyio
+async def test_the_stumble_reminder_replaces_the_warning_at_its_own_mark(
+    tmp_path: Path,
+) -> None:
+    """At three the seat gets the reminder, which says what the count does not judge."""
+    hub = start_hub(tmp_path, "--wait-hold-s", "2")
+    try:
+        async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
+            await a.join()
+            await b.join()
+            assert hub.human("/start stumbles")["ok"]
+            await a.wait_until("your_turn")
+
+            for _ in range(3):
+                ok, _reply = await a.call(
+                    "post",
+                    key=a.key,
+                    text="another bad ledger action",
+                    task_updates=[{"id": "T999", "status": "merged"}],
+                )
+                assert not ok
+
+            ok, reply = await a.call("wait_for_turn", key=a.key)
+            assert ok, reply
+            assert "Reminder: 3 stumbles recorded against your seat" in reply
+            assert "`wait_for_turn` is still the last call of a turn" in reply
+    finally:
+        stop_hub(hub)

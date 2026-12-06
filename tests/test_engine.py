@@ -693,3 +693,66 @@ def test_roster_shows_claimed_seats_and_last_call_time() -> None:
     )
     restored = Engine.restore(list(stored), Limits(), sink=lambda e: None, clock=clock)
     assert all(not s["claimed"] for s in restored.status().roster)
+
+
+# ----- Stumble counts: what the hub can see about a seat's turns --------------------------------
+
+
+def test_a_ledger_refusal_counts_against_the_seat_that_was_refused() -> None:
+    """A refusal adds one to the seat that sent it, and to no other."""
+    engine, _stored, _clock, (a, b) = seated(2, turn_timeout_s=10)
+    engine.start("goal")
+    holder = engine.turn_context(a)["holder"]
+    key, other = (a, b) if holder == "a" else (b, a)
+    assert engine.turn_context(key)["stumbles"] == 0
+    with pytest.raises(Refusal):
+        engine.post(key, "no such task", task_updates=[{"id": "T999", "status": "merged"}])
+    assert engine.turn_context(key)["stumbles"] == 1
+    assert engine.turn_context(other)["stumbles"] == 0
+
+
+def test_a_timeout_counts_against_the_seat_that_missed_the_turn() -> None:
+    """One expired turn is one stumble, and only for the seat that let it expire."""
+    engine, _stored, clock, (a, b) = seated(2, turn_timeout_s=10)
+    engine.start("goal")
+    assert engine.turn_context(a)["holder"] == "a"
+    clock.advance(10)
+    engine.tick()
+    assert engine.turn_context(a)["stumbles"] == 1
+    assert engine.turn_context(b)["stumbles"] == 0
+
+
+def test_clean_posts_clear_the_count_and_a_quiet_spell_does_not() -> None:
+    """`stumble_reset_turns` posts reset the seat; silence keeps the count standing."""
+    engine, _stored, clock, (a, b) = seated(
+        2, turn_timeout_s=10, stumble_reset_turns=2, timeout_pause_after=20
+    )
+    engine.start("goal")
+    clock.advance(10)
+    engine.tick()
+    assert engine.turn_context(a)["stumbles"] >= 1
+
+    before = engine.turn_context(a)["stumbles"]
+    for _ in range(3):
+        clock.advance(10)
+        engine.tick()
+    assert engine.turn_context(a)["stumbles"] >= before
+
+    for _ in range(8):
+        holder = engine.turn_context(a)["holder"]
+        if holder == "a":
+            engine.post(a, "a speaks")
+        elif holder == "b":
+            engine.post(b, "b speaks")
+        else:
+            break
+    assert engine.turn_context(a)["stumbles"] == 0
+
+
+def test_a_task_post_over_the_length_mark_counts_as_a_stumble() -> None:
+    """The hub's length note is the third counted kind, so it has to reach the count."""
+    engine, _stored, _clock, (a, _b) = seated(2)
+    assert engine.turn_context(a)["stumbles"] == 0
+    engine.note_long_post("a", 5, "This post is over the 2,500 mark")
+    assert engine.turn_context(a)["stumbles"] == 1
+    assert engine.turn_context(_b)["stumbles"] == 0

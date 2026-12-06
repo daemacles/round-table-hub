@@ -499,6 +499,14 @@ class Hub:
             hint += messages.render_restart_proposal(
                 proposal["by"], proposal["seq"], proposal["reason"]
             )
+        # The count rides every reply, not only a turn: a seat being passed over in the
+        # rotation is the one that most needs to see it (A24, design #2441).
+        stumble_block = messages.stumble_note(
+            ctx["stumbles"],
+            self.engine.limits.stumble_warn,
+            self.engine.limits.stumble_remind,
+            self.engine.limits.stumble_reset_turns,
+        )
         # Only the token holder can strike or add asks and tasks, so only its turn carries
         # the lists.
         # Both blocks are empty text when there is nothing to list, so the header names
@@ -538,7 +546,7 @@ class Hub:
         return (
             f"{head}\n\n{messages.entries_header(entries, follows=follows)}\n\n"
             f"{messages.render_entries(entries)}\n\n"
-            f"{hint}{asks_block}{tasks_block}{merged_block}Next: {nxt}"
+            f"{hint}{stumble_block}{asks_block}{tasks_block}{merged_block}Next: {nxt}"
         )
 
     # ----- Human routes ----------------------------------------------------------------------

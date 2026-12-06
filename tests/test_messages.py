@@ -225,3 +225,17 @@ def test_mention_hint_points_at_other_speakers_only() -> None:
     quiet = entry(speaker="gemini")
     hint = messages.mentioned_hint([theirs, mine, quiet], "qwen")
     assert hint == "You were mentioned in #7 by gemini.\n"
+
+
+def test_the_stumble_note_is_silent_then_warns_then_reminds() -> None:
+    """One line at the warning mark, the reminder from the reminder mark up."""
+    assert messages.stumble_note(0, 2, 3, 10) == ""
+    assert messages.stumble_note(1, 2, 3, 10) == ""
+    note = messages.stumble_note(2, 2, 3, 10)
+    assert "2 stumbles recorded against your seat" in note
+    assert "Reminder" not in note
+    assert "10 clean posts clear" in note
+    reminder = messages.stumble_note(3, 2, 3, 10)
+    assert reminder.startswith("Reminder: 3 stumbles recorded against your seat")
+    assert "`wait_for_turn` is still the last call of a turn" in reminder
+    assert "counts only what it can see" in reminder
