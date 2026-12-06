@@ -1,4 +1,4 @@
-<!-- dexiotites:begin (managed by dexiotites install.py: rerun it to update; edits inside this block are overwritten) -->
+<!-- dexiotites:begin (managed by dexiotites install.py: rerun it to update; edits inside this block are overwritten; to report a fault in it or in an installed file, see docs/SOFTWARE-ENGINEERING.md section 12) -->
 ## Code Comments (Purpose-First Documentation)
 Full standard with examples: **`docs/COMMENTING.md`**. Read it before writing or
 editing comments. Core rules:

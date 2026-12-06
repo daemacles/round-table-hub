@@ -29,7 +29,8 @@ Prints one line per finding. A run with no findings prints how many files it rea
 for one that passed. Exit codes: 0 no findings; 1 findings; 2 the directory does not
 exist. Requires Python 3.9 or newer; git is used when the directory is in a repository.
 
-Installed by the dexiotites installer and replaced on update: do not edit this copy.
+Installed by the dexiotites installer and replaced on update: do not edit this copy. To report
+a fault in it, see docs/SOFTWARE-ENGINEERING.md section 12.
 """
 
 from __future__ import annotations

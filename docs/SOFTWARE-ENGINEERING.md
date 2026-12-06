@@ -224,6 +224,40 @@ terminal, in a review, in an agent's context.
 
 Section 9 gives the check.
 
+## 12. Report faults in the installed standards upstream
+
+The dexiotites installer owns the guides in `docs/`, the scripts in `scripts/`
+it installed, the skills, and the marked block in `AGENTS.md`. Do not edit
+those copies: the next install replaces them. When one of them is wrong, or
+could be better, report it to the repository they come from.
+
+- **What to report:** a fault in an installed file, such as wrong output, a
+  finding from the project's own linters, or a rule that contradicts another;
+  and a suggestion that came out of the work. Lessons from a longer span of
+  work go in a findings report first (the `distill-lessons` skill); the issue
+  then points to that file.
+- **Report what you saw, not a patch.** Give the `commit` value from
+  `.dexiotites.json`, the file, the exact command and its exact output, what
+  you expected, and how often it happened. A suggestion is welcome and is kept
+  apart from the observation. The maintainer decides what changes, because the
+  same files serve other projects.
+- **Ask before filing.** The repository is public. Show the user the report
+  and file it when they agree, unless the project's own rules in `AGENTS.md`
+  say reports may be filed without asking.
+- **Keep private things out:** no home-directory paths, hostnames,
+  credentials or hardware names (section 6), and no text from the project's
+  own files. Quote dexiotites' files and their output only.
+- **How to file:** write the report to a file outside the repository, then run
+  `gh issue create -R daemacles/dexiotites --title "<one line>" --body-file <file>`.
+  Where that command is refused, as in some cloud sessions, run
+  `gh api repos/daemacles/dexiotites/issues -f title="<one line>" -F body=@<file>`.
+- **When `gh` is missing or not signed in:** give the user the report text and
+  say that it was not filed. Do not work around the fault by editing the
+  installed copy.
+- **Until the fault is fixed:** say in your report to the user which check or
+  rule is affected. A gate that fails because of an installed file is reported,
+  not silenced.
+
 ## Further guides (installed on request)
 
 `install.py --with-agentic` adds two guides for projects in which agents work
