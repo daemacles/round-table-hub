@@ -87,6 +87,10 @@ of 2026-12-03, entries 517 to 521). The reasons and exact commands are in
 - **A paused session is not a stop.** Keep calling `wait_for_turn` straight
   away, paused included; a seat that stopped polling stalls the table, and
   `scripts/seat_watchdog.py` exists for when nobody is awake to restart it.
+- **`jim/` is Jim's sandbox; no gate judges it** (Jim, 6 December 2026, entry
+  #3284). The whole-tree checkers skip it through their own ignore files
+  (`.markdown-width-ignore` and friends); `land.sh` snapshots his edits, and
+  no seat edits files there.
 - **Seat branches stay in the hub store** (Jim, 5 December 2026, entry 1228).
   Push `agents/*` branches only to the hub store, never to GitHub: GitHub
   carries only `main`, and only Jim pushes it. Inside the hub repository a

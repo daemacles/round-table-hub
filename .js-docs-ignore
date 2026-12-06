@@ -1,0 +1,3 @@
+# Jim writes jim/ and the merge gate commits it for him (land.sh), so a
+# path there is his to keep or remove; no gate judges it (Jim, #3284).
+jim/
