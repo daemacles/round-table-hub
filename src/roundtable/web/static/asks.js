@@ -30,9 +30,12 @@ export function asksSignature(openAsks) {
  * @param {() => boolean} deps.isExpanded Reports whether the asks sidebar section is visible.
  * @param {() => boolean} deps.isEnded Reports whether the session has ended.
  * @param {(cmd: string) => Promise<void>} deps.sendLine Dispatches `/done` or `/reopen` commands.
+ * @param {(node: HTMLElement) => void} deps.renderSeqLinksInDom Turns `#123` references inside an
+ *     ask into in-page jump links, sharing the transcript's range check so a stale number is left
+ *     as plain text.
  * @returns {object} Methods to render, fetch, sync from status, refresh, and bind events.
  */
-export function createAsksDrawer({ els, isExpanded, isEnded, sendLine }) {
+export function createAsksDrawer({ els, isExpanded, isEnded, sendLine, renderSeqLinksInDom }) {
   let asksOpen = [];
   let asksAll = [];
   let asksOpenSig = "";
@@ -48,7 +51,10 @@ export function createAsksDrawer({ els, isExpanded, isEnded, sendLine }) {
     li.dataset.askId = ask.id;
     li.dataset.askStatus = isClosed ? "closed" : "open";
 
-    const row = el("label", "flex items-start gap-2 cursor-pointer");
+    // Only the checkbox toggles the ask. This row used to be a <label>, so a click anywhere in
+    // the text struck it: Jim reached for an entry reference inside an ask and closed it
+    // (entry 2438). A plain div leaves the box as the single control.
+    const row = el("div", "flex items-start gap-2");
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
     checkbox.checked = isClosed;
@@ -94,6 +100,9 @@ export function createAsksDrawer({ els, isExpanded, isEnded, sendLine }) {
     }
     content.appendChild(head);
     content.appendChild(el("div", "text-[11px] font-mono text-slate-500", metaParts.join(" · ")));
+    // Ask text and this `#seq` are plain text until here; linking them is what the click that
+    // struck the ask was reaching for.
+    renderSeqLinksInDom(content);
 
     row.appendChild(checkbox);
     row.appendChild(content);
