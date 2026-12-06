@@ -120,6 +120,14 @@ text alike (`tasks.py:83`, `:333`). Open it unclaimed, push the branch when the
 work is ready, and claim it on the turn after the dependency's merge is
 recorded.
 
+**`release` and `status: pushed` cannot share one update.** `_update` applies
+`release` before it looks at the status (`tasks.py:408`), so the release clears
+the claim and the `pushed` check then refuses a task the seat no longer claims
+(`:565`). Mark the task pushed in one post and release the claim in the next. A
+refusal also names only the first rule the post broke, and discards the text
+with the ledger actions, so a post that breaks three rules learns them one per
+turn (entry 2260, and the attempts that became 2206).
+
 **Go heads down before a long build, and renew the lease.** `heads_down` on the
 task takes you out of the rotation on purpose and records why, which is better
 than timing out mid-vote: two skipped turns once waived a seat's restart vote
