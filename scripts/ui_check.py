@@ -2282,6 +2282,20 @@ async def run_cdp_assertions(
         assert lease_chip["name"] == lease_seat, lease_chip
         print(f"PASS roster shows a heads-down seat's lease chip: {lease_chip['text']!r}")
 
+        # A hub entry can run to several lines - the catch-up recorded at a pause is a list -
+        # so the transcript must keep its line breaks rather than run them into one line.
+        hub_entry = await cdp.eval(
+            """(() => {
+              const span = Array.from(document.querySelectorAll('#transcript span.italic')).find(
+                (s) => /^Round \\d+ starts with /.test(s.textContent),
+              );
+              return span ? {text: span.textContent, ws: getComputedStyle(span).whiteSpace} : null;
+            })()"""
+        )
+        assert hub_entry is not None, "no hub entry found in the transcript"
+        assert hub_entry["ws"] == "pre-wrap", hub_entry
+        print(f"PASS hub entries keep their line breaks: {hub_entry['ws']}")
+
         print("PASS browser guards (zero page errors, zero console errors, valid .js MIME)")
 
         if screenshot_path is not None:
