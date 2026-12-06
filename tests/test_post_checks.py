@@ -7,6 +7,7 @@ post gets these lines in this order - is `tests/test_post_path.py`'s; what is pi
 here is each check's own silence and the order the default list gives.
 """
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -128,6 +129,12 @@ def test_a_vote_cast_in_the_field_or_with_no_vote_open_is_left_alone() -> None:
     assert check(vote("Reviewed T206; looks right.")) is None
 
 
+def empty_repo(path: Path) -> Path:
+    """Makes an empty git repository whose merge lock no land.sh run holds."""
+    subprocess.run(["git", "init", "-q", "-b", "main", str(path)], check=True)
+    return path
+
+
 @pytest.mark.anyio
 async def test_a_hub_warns_a_seat_whose_prose_vote_it_did_not_record(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -138,8 +145,10 @@ async def test_a_hub_warns_a_seat_whose_prose_vote_it_did_not_record(
     default would silence the check or fire it on a real vote, and a unit test of the
     check cannot see that.
     """
-    # With no repository named, the hub takes restart proposals without a merge check.
-    monkeypatch.delenv(REPO_ENV, raising=False)
+    # The hub must watch a repository of its own. Left unset, it watches the folder it runs
+    # from, and under land.sh that folder's merge lock is held, so the proposal is refused:
+    # this test failed only when landed (transcript entry 2331).
+    monkeypatch.setenv(REPO_ENV, str(empty_repo(tmp_path / "hub-repo")))
     hub = start_hub(tmp_path, "--wait-hold-s", "2")
     try:
         async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
