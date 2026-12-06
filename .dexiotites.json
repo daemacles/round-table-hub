@@ -1,6 +1,6 @@
 {
   "source": "https://github.com/daemacles/dexiotites",
-  "commit": "9f250927a7059db6a51436c5e29b3886b0dc83a1",
+  "commit": "da15f3eae93583a00383097b0fd62952e473d8ab",
   "skills": [
     "annotate-code",
     "distill-lessons",
@@ -19,7 +19,7 @@
     ".agents/skills/annotate-code/SKILL.md": "6912351d350c1d33b9aadc201acf53963ccfee09549279449098a5c8a9956a37",
     ".agents/skills/annotate-code/scripts/comment_diff_check.py": "f77a62e1e434ecc2e02f96524ab94c8090e43e52f9bfd85b82ebbf9fdc368e7c",
     ".agents/skills/annotate-code/scripts/comment_load.py": "2c64c4aa69d2efcbc6db53ab55c5b44a463e9d22f84a5fed2c1f2bc7c2728e3e",
-    ".agents/skills/distill-lessons/SKILL.md": "d0f01990d74b2872ae3602c1d6345634918aa90d61759ca8e6e62c59bf3f1467",
+    ".agents/skills/distill-lessons/SKILL.md": "e7bc4f0b6caf1074c821a139235464c7fbbc9bfae7700378983531d2af955775",
     ".agents/skills/distill-spec/SKILL.md": "5a5d6c4a64d92e1421fa30ae8511b3533e4dd2539d561bf59fd964dc462453be",
     ".agents/skills/fix-escaped-defect/SKILL.md": "06403d0a7c4f64542855da502d38c774b3f860cad65cda31ce39faeae71cb445",
     ".agents/skills/prompt-guide-update/SKILL.md": "81461e5194d69c971adcb7528a7c952cacd642f5f3140aac45d3830e754582a9",

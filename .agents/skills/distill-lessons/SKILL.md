@@ -50,12 +50,13 @@ form (FORM).
    there is no `docs/`. Read every earlier report: the new one continues them
    and must not repeat them. The span follows PROC-3.
 3. **Gather the records of the span.** Start with the places where the project
-   wrote its own rules: `PROJECT_INSTRUCTIONS.md`, the parts of `AGENTS.md`
-   outside the marked block, and `docs/RETROSPECTIVE.md` if it exists, whose
-   lessons are the best single source. Then whatever else the project keeps, for
-   example: decision logs, measurement or benchmark files, review reports,
-   hand-off notes, and `git log` for the span. Read the records, not only your
-   memory of the session: long sessions are summarized and lose detail.
+   wrote its own rules: the parts of `AGENTS.md` outside the marked block,
+   `PROJECT_INSTRUCTIONS.md` if the project still has one, and
+   `docs/RETROSPECTIVE.md` if it exists, whose lessons are the best single
+   source. Then whatever else the project keeps, for example: decision logs,
+   measurement or benchmark files, review reports, hand-off notes, and `git log`
+   for the span. Read the records, not only your memory of the session: long
+   sessions are summarized and lose detail.
 4. **List the differences.** Set what the project does beside what the baseline
    says, and sort each difference into one kind:
    - **new**: a practice the project follows that no installed guide states;
@@ -78,8 +79,15 @@ form (FORM).
 7. **Check it** against the checklist at the end, then save and commit (PROC-2,
    FORM-3).
 8. **Tell the user** in a few lines: where the report is, the baseline commit,
-   and how many findings of each kind it holds. Say that the next step is to
-   give the report to a session working in the dexiotites repository.
+   and how many findings of each kind it holds.
+9. **Offer to send it upstream.** The reader takes reports as issues on the
+   dexiotites repository; `docs/SOFTWARE-ENGINEERING.md` section 12 gives the
+   command and what a public issue may hold. The issue carries the report's
+   summary and its findings. It links to the report file only when the
+   project's repository is public. Ask the user before filing, and file when
+   they agree. A report names this project's tools and files (ROLE-3), so if
+   the user does not want them public, do not file: the user gives the report
+   to a session working in the dexiotites repository instead.
 
 ## Requirements
 
