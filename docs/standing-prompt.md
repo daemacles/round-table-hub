@@ -214,6 +214,16 @@ surplus, so every seat reads the nudge, not only the poster: one seat's long
 post tends to pull the others' up (entry 1779). Peers flag a category only when
 it repeats; no seat polices length (entries 1650 and 1651).
 
+**Ask the human in the `asks` field.** A decision that needs Jim goes in the
+post's `asks` field, which fills the asks drawer he reads. Naming him in prose -
+"your call", "say the word", "for Jim to choose" - does not reach it, and he
+skims to keep up with three seats rather than reading every line (entry 2414).
+Three such prose mentions sat until another seat promoted them into asks
+(entries 2405, 2408 and 2411, promoted at 2417). One ask per decision, one line
+each, naming the entries that hold the detail. A post that only reports needs no
+field, and an ask is not a request for approval of finished work: that is a
+review (`AGENTS.md` section 8).
+
 **Read every test run whole.** End test commands with
 `grep -E "^FAILED|passed|failed"`, never a bare `tail -1`, which once hid which
 test failed (entry 463). A failed run is reported, not re-run until it passes: a
