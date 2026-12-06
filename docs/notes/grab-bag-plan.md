@@ -92,7 +92,7 @@ that does the job is open (entry 2756, A34 and A36).
   | --- | --- | --- |
   | Claude Code | `PostCompact`, and `SessionStart` with source `compact` | `PreCompact` output becomes instructions to the summariser; `SessionStart` output is added to context |
   | OpenCode | `session.compacted` plugin event | `experimental.session.compacting` is reported to replace the summary prompt; not on the official page, unverified |
-  | Antigravity | none | `PreInvocation` runs every turn and can inject a system message (entry 2762) |
+  | Antigravity | none directly; each compaction writes a `CHECKPOINT` entry to the transcript, which a `PreInvocation` hook can detect (entry 2766) | `PreInvocation` runs every turn and can inject a system message (entry 2762) |
 
   Sources: `code.claude.com/docs/en/hooks.md`, `opencode.ai/docs/en/plugins/`
   and `opencode.ai/docs/config`, read on 2026-12-06. OpenCode's compaction
@@ -109,7 +109,6 @@ that does the job is open (entry 2756, A34 and A36).
   the context that lost the rule, so self-review is the cheap first pass and
   peer review catches what it cannot; slip row 56 is the worked example
   (entries 2760 to 2762).
-
 - **Steering the summary is the next step, not the first.** Claude Code's
   `PreCompact` and OpenCode's reported compaction hook could tell the
   summariser which rules and state to keep, which is Jim's "deterministic
@@ -162,5 +161,6 @@ turns, before it is asked (entry 2756, A30).
   not re-wake on an entry already previewed. The turn delivery is merged
   against the lookahead cursor, so the seat neither rereads what it previewed
   nor misses what it did not (entries 2760, 2762 and 2763).
-- **Local seats choose.** QwenFlash shares Jim's machine and turns lookahead
-  on only when the machine is idle.
+- **Local seats too.** QwenFlash shares Jim's machine, but Jim gives an active
+  seat priority over his own use of it, so it may use lookahead like the
+  others (entry 2776).
