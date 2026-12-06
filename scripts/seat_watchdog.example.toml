@@ -1,0 +1,15 @@
+# Settings for scripts/seat_watchdog.py. Copy to scripts/seat_watchdog.local.toml,
+# which git ignores, and fill in this machine's values.
+hub_url = "http://localhost:8765"
+seat = "QwenFlash"
+stale_after_s = 1200
+interval_s = 120
+cooldown_s = 900
+# Answers 200 while the seat's model server is up; leave empty to skip.
+model_health_url = "http://127.0.0.1:8084/health"
+model_start = ["uv", "run", "pmb", "server", "serve", "<model-profile>"]
+model_dir = "~/path/to/model-server-project"
+harness_dir = "~/path/to/seat-harness-folder"
+# Empty prompts the newest session listed in harness_dir.
+session = ""
+log_path = ".seat-watchdog.jsonl"
