@@ -82,7 +82,7 @@ the working repository the table shares: `land.sh` runs there and merges into
 its `main`, and a seat branch is visible to every seat as a ref in that store,
 whether or not anything was pushed. The hub store's own `origin` is the GitHub
 repository, whose `main` is a mirror that only Jim moves - it sits behind by
-however many merges have landed since he last pushed, and no seat reads scope
+however many merges have landed since Jim last pushed, and no seat reads scope
 or outstanding work from it. A clone whose `origin` is the hub path sees the
 store correctly as `origin/...`; a checkout cut inside the hub store has
 `origin` on GitHub, so `origin/main` there is the mirror and `git ls-remote
