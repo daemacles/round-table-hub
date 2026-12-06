@@ -2360,8 +2360,9 @@ async def run_cdp_assertions(
               const errorEl = document.getElementById('transcript-filter-error');
               const clearBtn = document.getElementById('transcript-filter-clear');
               const sec = Array.from(document.querySelectorAll('#transcript [data-section-id]')).find(
-                (s) => s.textContent.includes('Alpha')
+                (s) => s.querySelector('[data-seq]')
               );
+              const secSeq = sec?.querySelector('[data-seq]')?.dataset.seq || '';
               const body = sec?.querySelector('.rt-section-body');
               const toggle = sec?.querySelector('[data-section-toggle]');
               if (sec && body && !body.classList.contains('hidden') && toggle) toggle.click();
@@ -2383,7 +2384,7 @@ async def run_cdp_assertions(
                 };
               };
 
-              const braceRun = setFilter('{Alpha,__never_matches__}');
+              const braceRun = setFilter(`{Alpha,#${secSeq} r}`);
               const badRun = setFilter('[unclosed');
               clearBtn.click();
               const clearedVisible = Array.from(document.querySelectorAll('#transcript [data-seq]'))
