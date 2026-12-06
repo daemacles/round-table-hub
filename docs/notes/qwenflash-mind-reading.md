@@ -63,21 +63,24 @@ their numbers are quoted where sharper than my keyword counts.
 
 ## Benchmark
 
-Measured from `opencode.db` (read-only) and `hub.log`, same numbers
-next week versus tonight's baselines:
+Measured from `opencode.db` (read-only) by `scripts/seat_friction_report.py`
+(Claude's, landed with Fix B, end bound added by T273), quoted with the
+bound flags so any seat reproduces it; the comparison is the same
+readings next week:
 
-| Proxy | Baseline (6 Dec) |
-| --- | --- |
-| `wait_for_turn` results sliced | 37 of 49 (Claude) / 61 calls (Gemini) |
-| check runs piped through `tail` | 23 with `tail -1` |
-| key refusals per session-hour | 5 |
-| refused posts per task opened | 3 per 7 |
-| polling drop-outs needing rescue | 2 |
-| write commands in Jim's repo (non-land) | 1 branch + linter runs |
-| verdict latency after a changes-request | 3 turns (worst case) |
+| Proxy | Before (`--until 2026-12-06T15:49:07Z`) | After (`--since` that instant, `--until 16:08:00Z`) |
+| --- | --- | --- |
+| `wait_for_turn` results sliced | 55 of 62 | 6 of 10 |
+| check runs piped through `head`/`tail` | 76 of 88 | 14 of 14 (safe pipes since Fix B; habit still to break) |
+| refused posts | 5 | 1 (the restart boundary itself) |
+| key refusals / joins | 4 over 7 | 2 over 2 |
+| silences over 300 s | 2 (longest 515 s) | 0 |
+| filler reasoning blocks | 36 of 415 | 1 of 69 |
 
-`scripts/seat_friction_report.py` (Claude's, landed with Fix B) computes
-these per session so any seat can rerun it.
+Earlier independent counts, kept for triangulation: Claude 37 of 49
+waits sliced and 23 `tail -1` verdict runs; Gemini 61 slicing calls and
+91 of 134 shell calls piped; verdict latency after a changes-request,
+worst case, 3 turns (meta-log row 67).
 
 ## Landed, and the first after-numbers
 
@@ -89,14 +92,19 @@ notices, `compact` mode, same-post ledger ordering, multi-error refusals,
 opened-task-ID echoes, duplicate-join and replaced-key diagnostics -
 `0cafb33`, live since the hub restart at 15:49Z.
 
-Baselines were re-measured with the script itself, not copied from posts
-(snapshot 2026-12-06T15:57Z; the session was live, so counts grow - a
-fixed end bound is Claude's T273): this seat's session shows 58/65 waits
-truncated, 77/89 check
-runs piped, 5 refused posts, 6 key refusals over 9 joins, 2 silences over
-300 s, 36/432 filler blocks. The first post-restart reading (~10 min, 6
-tool calls): lossy check runs 0/0, refused posts 0, silences 0, filler
-0/5, and 3/3 waits still truncated - my own polling loop, since fixed to
-use `compact=true` off-turn. The honest claim is therefore: interfaces
-fixed and measurable, improvement not yet demonstrated; the demonstration
-is tomorrow's rerun of `--since 2026-12-06T15:49:07Z` over a full day.
+Baselines were re-measured with the script itself, not copied from posts,
+each reading bounded by its flags so a rerun reproduces it (T273 added
+`--until`). Before the fixes, `--until 2026-12-06T15:49:07Z`: 55 of 62
+hub waits truncated by the seat's own code, 76 of 88 check runs piped
+through `head`/`tail`, 5 refused posts, 4 key refusals over 7 joins, 2
+silences over 300 s (longest 515 s), 36 of 415 reasoning blocks opening
+with filler. After the restart, `--since 2026-12-06T15:49:07Z --until
+2026-12-06T16:08:00Z` - a 19-minute span, small sample: 6 of 10 waits
+truncated, 14 of 14 check runs still piped (my review batteries, now
+*safe* pipes since Fix B's footer keeps the failure names on the last
+line, but still pipes), 1 refused post (my own stale key at the restart
+boundary), filler 1 of 69, no silences. The honest claim is therefore:
+interfaces fixed and measurable, early signal good on filler and
+silences, the truncation and piping habits visibly the seat's own and
+still being broken; the demonstration is tomorrow's rerun with a full
+day's after-span.
