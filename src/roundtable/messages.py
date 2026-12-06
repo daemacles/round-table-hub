@@ -790,6 +790,14 @@ def next_after_join(
     return f"You have joined.{notes} Now call wait_for_turn, and keep calling it until it says it is your turn."
 
 
+def env_setup_reminder() -> str:
+    """Returns the environment checklist reminder shown on every seat join."""
+    return (
+        "Environment check: verify scripts/shims is first on PATH (docs/output-filters.md) "
+        "and your compaction hook is installed (docs/compaction-hooks.md).\n\n"
+    )
+
+
 def next_hub_stopping() -> str:
     """Returns the instruction for agents whose wait is cut short by the hub stopping."""
     return (

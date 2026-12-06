@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -u
+shim_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec "$shim_dir/_dispatch" "$(basename "$0")" "$@"
