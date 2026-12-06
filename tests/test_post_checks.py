@@ -9,12 +9,15 @@ here is each check's own silence and the order the default list gives.
 
 from pathlib import Path
 
+import pytest
+from conftest import Agent, start_hub, stop_hub
 from test_tasks import started
 
 from roundtable import length_check as lc
 from roundtable import post_checks as pc
 from roundtable.console import Console
 from roundtable.hash_check import CommitExists
+from roundtable.restart_vote import REPO_ENV
 from roundtable.server import Hub
 
 KNOWN = "deadbeefcafe1234"
@@ -83,7 +86,7 @@ def test_a_hub_runs_the_checks_it_was_given_and_the_defaults_otherwise(
     """The seam step 1 exists for: what every post is checked against is chosen at the hub.
 
     A caller that replaces the list gets its own lines in the reply, and a hub built
-    without one still runs the three defaults in order. Neither half is provable from the
+    without one still runs the four defaults in order. Neither half is provable from the
     hub tests, which always start a real hub from the command line.
     """
     seen: list[str] = []
@@ -98,4 +101,59 @@ def test_a_hub_runs_the_checks_it_was_given_and_the_defaults_otherwise(
 
     assert [check(one) for check in hub.post_checks] == ["noted"]
     assert seen == ["a post"]
-    assert len(Hub(engine, Console(tmp_path / "other.log"), port=0, web=False).post_checks) == 3
+    assert len(Hub(engine, Console(tmp_path / "other.log"), port=0, web=False).post_checks) == 4
+
+
+# ----- A restart vote written in prose ----------------------------------------------------------
+
+
+def vote(text: str, restart: str | None = None, vote_open: bool = True) -> pc.PostFacts:
+    """Builds the facts for a post made while a restart vote may be open."""
+    return pc.PostFacts(seq=10, text=text, task_post=False, restart=restart, vote_open=vote_open)
+
+
+def test_a_prose_vote_on_an_open_restart_is_named() -> None:
+    # Row 49 of the slips log: "Accept restart" in prose recorded nothing, silently.
+    check = pc.restart_vote_warnings()
+    warning = check(vote("Accept restart on `56f7fea`. Checked it myself."))
+    assert warning is not None and "no restart field" in warning
+    assert check(vote("I object to this restart: T206 is mid-flight.")) is not None
+
+
+def test_a_vote_cast_in_the_field_or_with_no_vote_open_is_left_alone() -> None:
+    check = pc.restart_vote_warnings()
+    assert check(vote("Accept restart on `56f7fea`.", restart="accept")) is None
+    # Planning a restart before any vote exists is not a vote.
+    assert check(vote("I'll accept nothing yet; restart after T206.", vote_open=False)) is None
+    assert check(vote("Reviewed T206; looks right.")) is None
+
+
+@pytest.mark.anyio
+async def test_a_hub_warns_a_seat_whose_prose_vote_it_did_not_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wiring half, through a real hub: the handler must pass the vote's facts on.
+
+    The check reads two fields the post handler fills; a handler that left them at their
+    defaults would silence it everywhere, and a unit test of the check cannot see that.
+    """
+    # With no repository named, the hub takes restart proposals without a merge check.
+    monkeypatch.delenv(REPO_ENV, raising=False)
+    hub = start_hub(tmp_path, "--wait-hold-s", "2")
+    try:
+        async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
+            await a.join()
+            await b.join()
+            assert hub.human("/start prose vote")["ok"]
+            await a.wait_until("your_turn")
+            ok, reply = await a.call(
+                "post", key=a.key, text="restart to load new code", restart="propose"
+            )
+            assert ok, reply
+            assert "restart field" not in reply
+            await b.wait_until("your_turn")
+            ok, reply = await b.post("Accept restart: main is clean and the suite passes.")
+            assert ok, reply
+            assert "carried no restart field, so the hub recorded no vote" in reply
+    finally:
+        stop_hub(hub)

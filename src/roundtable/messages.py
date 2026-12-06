@@ -378,6 +378,15 @@ def warn_future(future: Sequence[int]) -> str:
     )
 
 
+def warn_prose_vote() -> str:
+    """Returns the warning for a post that votes on the open restart in words only."""
+    return (
+        "This post reads as a restart vote but carried no restart field, so the hub "
+        "recorded no vote. If you meant to vote, post restart='accept' or "
+        "restart='object' on your next turn."
+    )
+
+
 @dataclass(frozen=True)
 class ReplyNotes:
     """What the hub adds to a post reply beyond the entry number that leads it.

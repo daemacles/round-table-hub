@@ -312,6 +312,8 @@ class Hub:
             task_updates: list[dict[str, Any]] | None = None,
             restart: Literal["propose", "accept", "object"] | None = None,
         ) -> str:
+            # Read before the post is applied: the post that completes a vote closes it.
+            vote_open = self.engine.restart_proposal() is not None
             seq = self._call(
                 self.engine.post,
                 key,
@@ -332,7 +334,13 @@ class Hub:
                 self._call(self.engine.note_long_post, name, seq, note)
             # That note goes to every seat through the transcript rather than into this
             # reply, so it is deliberately not one of the reply checks below.
-            facts = pc.PostFacts(seq=seq, text=text, task_post=task_post)
+            facts = pc.PostFacts(
+                seq=seq,
+                text=text,
+                task_post=task_post,
+                restart=restart,
+                vote_open=vote_open,
+            )
             notes = messages.ReplyNotes(
                 warnings=pc.collect(self.post_checks, facts), chars=len(text)
             )

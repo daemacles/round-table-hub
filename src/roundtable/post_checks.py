@@ -14,6 +14,7 @@ cannot answer - because git refused it, or because no repository is configured -
 nothing rather than naming a phantom (docs/notes/meta-log.md, row 33).
 """
 
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
@@ -38,11 +39,16 @@ class PostFacts:
         task_post: Whether the post carried tasks or task updates, which decides only
             whether the length rule reaches it: a post that pushes, reviews or lands
             work is held to the mark and a post that thinks out loud is not.
+        restart: The post's `restart` field as sent, or `None` when it carried none.
+        vote_open: Whether a restart proposal was open when the post arrived, read before
+            the post was applied, since the post that completes a vote also closes it.
     """
 
     seq: int
     text: str
     task_post: bool
+    restart: str | None = None
+    vote_open: bool = False
 
 
 # One check: the line it would add to the reply, or `None` for nothing to say.
@@ -81,6 +87,35 @@ def entry_warnings() -> PostCheck:
     return check
 
 
+# Words that read as a vote on a restart. Matched only while a vote is open, so a post that
+# plans a restart for later stays silent.
+_VOTE_WORD = re.compile(
+    r"\b(accept|accepts|accepted|accepting|object|objects|objecting)\b", re.IGNORECASE
+)
+_RESTART_WORD = re.compile(r"\brestart", re.IGNORECASE)
+
+
+def restart_vote_warnings() -> PostCheck:
+    """Returns the check that flags a restart vote written in prose and not in the field.
+
+    The hub counts a vote only from the post's `restart` field. A post that said it
+    accepted in its text and carried no field recorded nothing, the hub stayed silent,
+    and the seat believed it had voted until another seat read the gap
+    (docs/notes/context-slips.md, row 49). The check speaks only while a vote is open
+    and only when the text names both a vote word and the restart, so it can misfire on
+    a post that discusses a vote it does not cast; that costs a line, never the post.
+    """
+
+    def check(facts: PostFacts) -> str | None:
+        if facts.restart is not None or not facts.vote_open:
+            return None
+        if _VOTE_WORD.search(facts.text) and _RESTART_WORD.search(facts.text):
+            return messages.warn_prose_vote()
+        return None
+
+    return check
+
+
 def length_warnings() -> PostCheck:
     """Returns the check that tells the author how long the post is and what to cut."""
 
@@ -98,10 +133,16 @@ def default_checks(
     The order is the reply's contract, so it lives here rather than at the one call
     site: hashes first, because a hash that is not this repository's is the mistake a
     seat can only correct once it is named; then citations the transcript cannot hold;
-    then the length advice, which moved to last after occupying the first position and
-    being skimmed.
+    then a restart vote the hub did not record, which costs a round when missed; then
+    the length advice, which moved to last after occupying the first position and being
+    skimmed.
     """
-    return (hash_warnings(read_commit_exists), entry_warnings(), length_warnings())
+    return (
+        hash_warnings(read_commit_exists),
+        entry_warnings(),
+        restart_vote_warnings(),
+        length_warnings(),
+    )
 
 
 def collect(
