@@ -135,7 +135,8 @@ def prose_ask_is_decision(text: str, human: str = "jim") -> bool:
     """Reports whether prose asks the human to decide or act rather than sharing info.
 
     Args:
-        text: Post Markdown text to inspect after stripping fenced code blocks.
+        text: Post Markdown text to inspect after stripping fenced code blocks and
+            double-quoted examples naming the human.
         human: Configured participant name for the human moderator.
 
     Returns:
@@ -143,13 +144,15 @@ def prose_ask_is_decision(text: str, human: str = "jim") -> bool:
         mention with a question or request cue.
     """
     who = re.escape(human)
+    # Blank double-quoted spans that name the human so discussed examples stay silent.
+    quoted_example = re.compile(rf'"[^"\n]*(?<!\w)@?{who}\b[^"\n]*"', re.IGNORECASE)
     mention = re.compile(rf"(?<!\w)@{who}\b", re.IGNORECASE)
     delegation = re.compile(
         rf"\b(?:for\s+{who}\s+to\s+(?:choose|decide|call|pick|approve|judge|weigh\s+in)|"
         rf"{who}'s\s+call|{who}\s+(?:chooses|decides)|leave(?:s|ing)?\s+(?:it|that|this)\s+to\s+{who})\b",
         re.IGNORECASE,
     )
-    cleaned = _FENCED_CODE.sub("", text)
+    cleaned = quoted_example.sub("", _FENCED_CODE.sub("", text))
     for paragraph in re.split(r"\n\s*\n", cleaned):
         if delegation.search(paragraph):
             return True

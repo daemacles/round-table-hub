@@ -195,6 +195,8 @@ def test_a_prose_decision_for_the_human_without_asks_is_named() -> None:
         "@Jim: one concrete thing. Your call.",
         "@Jim, should we push to dexiotites?",
         "@Jim, is three the right threshold?",
+        '@Jim, should we keep "Option A" or "Option B"?',
+        "`@Jim`, four things wait on you: which option?",
     ):
         warning = check(ask_facts(line))
         assert warning is not None and "no asks field" in warning, line
@@ -208,6 +210,8 @@ def test_an_info_mention_or_a_post_carrying_asks_is_left_alone() -> None:
         "Passing to pause cleanly for @Jim.",
         "@Jim on #2419: agreed.",
         "```text\n@Jim your call?\n```",
+        'Added a positive test for "@Jim, is three the right threshold?" in the suite.',
+        'She wrote "that is for Jim to choose" in the example log.',
         "Nothing of mine is in flight; passing.",
     ):
         assert check(ask_facts(info)) is None, info
