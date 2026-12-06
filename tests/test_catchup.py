@@ -127,3 +127,23 @@ def test_render_quotes_only_the_first_line_of_a_long_human_message() -> None:
     assert quoted.startswith("- You at #1: ")
     assert quoted.endswith("...")
     assert "second" not in text
+
+
+def test_a_task_opened_and_merged_in_one_stretch_is_listed_once() -> None:
+    # The first live catch-up (#2528) listed T221 and T223 under both Merged and Opened.
+    engine, stored, _clock, keys = started()
+    engine.branch_check = lambda _name: None
+    engine.scope_check = lambda _name, _owns: []
+    say(
+        engine,
+        keys,
+        "pushed already",
+        tasks=[{"title": "quick", "owns": ["q/"], "claim": True, "branch": "agents/q"}],
+    )
+    say(engine, keys, "merging it", task_updates=[{"id": "T1", "status": "merged"}])
+    all_pass(engine, keys)
+    all_pass(engine, keys)
+
+    [entry] = catchups(stored)
+    assert "Merged: T1 quick" in entry.text
+    assert "Opened:" not in entry.text

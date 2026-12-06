@@ -88,7 +88,8 @@ def render(
     ]
     if merged:
         lines.append("- Merged: " + "; ".join(_task(t) for t in merged))
-    opened = [t for t in tasks if inside(t.seq)]
+    # A task opened and merged in the same stretch is listed once, as merged (#2528).
+    opened = [t for t in tasks if inside(t.seq) and t not in merged]
     if opened:
         lines.append("- Opened: " + "; ".join(_task(t) for t in opened))
     still_open = [t for t in tasks if t.status not in _FINISHED]
