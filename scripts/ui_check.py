@@ -1945,9 +1945,10 @@ async def run_cdp_assertions(
         )
 
         # 12. Message anchors (/ui/#seq) and clickable #seq references in chat prose:
-        # prose #N links jump to that entry (expanding collapsed sections), while inline
-        # code, URL fragments, and out-of-range #seq numbers stay unlinked, and loading
-        # /ui/#N scrolls straight to that entry instead of the bottom.
+        # prose #N links and standalone inline `#N` code citations jump to that entry
+        # (expanding collapsed sections), while multi-token inline code, URL fragments, and
+        # out-of-range #seq numbers stay unlinked, and loading /ui/#N scrolls straight to
+        # that entry instead of the bottom.
         target_info = await cdp.eval(
             """(() => {
               const sec = document.querySelector('#transcript [data-section-id]');
@@ -1967,7 +1968,7 @@ async def run_cdp_assertions(
         assert target_info and target_info["collapsed"], target_info
         tseq = target_info["seq"]
         ref_line = (
-            f"See #{tseq} and issue#{tseq} and `#{tseq}` and "
+            f"See #{tseq} and issue#{tseq} and `#{tseq}` and `cmd #{tseq}` and "
             f"http://127.0.0.1:8765/ui/#{tseq} and #99999"
         )
         ref_posted = (await client.post(f"{base}/human/line", json={"line": ref_line})).json()
@@ -1991,10 +1992,11 @@ async def run_cdp_assertions(
                 jumpBtn && jumpBtn.classList.contains('hidden')
               );
               const links = document.querySelectorAll('#transcript a[data-seq-link="{tseq}"]');
+              const codeLinks = Array.from(links).filter((a) => Boolean(a.closest('code')));
               const bad = document.querySelector('#transcript a[data-seq-link="99999"]');
               const target = document.getElementById('{tseq}');
               const perm = target ? target.querySelector('[data-seq-anchor="{tseq}"]') : null;
-              links[0].click();
+              (codeLinks[0] || links[0]).click();
               const secBody = document.querySelector(
                 '[data-section-id="{target_info["sectionId"]}"] .rt-section-body'
               );
@@ -2003,6 +2005,7 @@ async def run_cdp_assertions(
               return {{
                 jumpBtnHiddenBeforeClick,
                 linkCount: links.length,
+                codeLinkCount: codeLinks.length,
                 hasBadLink: Boolean(bad),
                 targetId: target ? target.id : null,
                 permHref: perm ? perm.getAttribute('href') : null,
@@ -2013,7 +2016,8 @@ async def run_cdp_assertions(
             }})()"""
         )
         assert anchor_check["jumpBtnHiddenBeforeClick"] is True, anchor_check
-        assert anchor_check["linkCount"] == 1, anchor_check
+        assert anchor_check["linkCount"] == 2, anchor_check
+        assert anchor_check["codeLinkCount"] == 1, anchor_check
         assert anchor_check["hasBadLink"] is False, anchor_check
         assert anchor_check["targetId"] == str(tseq), anchor_check
         assert anchor_check["permHref"] == f"#{tseq}", anchor_check

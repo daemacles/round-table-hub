@@ -332,9 +332,20 @@ export function createMessageRenderer({
     }
   }
 
-  // Turn `#123` prose references into clickable in-page jump links, skipping code blocks,
+  // Turn `#123` prose references and standalone inline `<code>#123</code>` citations into
+  // clickable in-page jump links, skipping fenced `<pre>` blocks, multi-token code spans,
   // existing links (including URLs like `.../ui/#851`), math, and out-of-range numbers.
   function renderSeqLinksInDom(container) {
+    const upper = getMaxKnownSeq();
+    const isValidSeq = (seq) =>
+      Number.isSafeInteger(seq) && seq >= 1 && (hasSeenSeq(seq) || seq <= upper);
+    const makeSeqLink = (seq, label) => {
+      const link = el("a", "rt-seq-link font-mono text-indigo-300 underline", label);
+      link.setAttribute("href", `#${seq}`);
+      link.dataset.seqLink = String(seq);
+      return link;
+    };
+
     const seqRe = /(?<![A-Za-z0-9_/])#(\d+)(?![A-Za-z0-9_])/g;
     const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
     const targets = [];
@@ -353,7 +364,6 @@ export function createMessageRenderer({
       node = walker.nextNode();
     }
 
-    const upper = getMaxKnownSeq();
     for (const textNode of targets) {
       const value = textNode.nodeValue;
       const frag = document.createDocumentFragment();
@@ -363,19 +373,11 @@ export function createMessageRenderer({
       let match = seqRe.exec(value);
       while (match) {
         const seq = Number(match[1]);
-        const valid = Number.isSafeInteger(seq) && seq >= 1 && (hasSeenSeq(seq) || seq <= upper);
-        if (valid) {
+        if (isValidSeq(seq)) {
           if (match.index > lastIdx) {
             frag.appendChild(document.createTextNode(value.slice(lastIdx, match.index)));
           }
-          const link = el(
-            "a",
-            "rt-seq-link font-mono text-indigo-300 underline",
-            match[0]
-          );
-          link.setAttribute("href", `#${seq}`);
-          link.dataset.seqLink = String(seq);
-          frag.appendChild(link);
+          frag.appendChild(makeSeqLink(seq, match[0]));
           lastIdx = match.index + match[0].length;
           changed = true;
         }
@@ -386,6 +388,25 @@ export function createMessageRenderer({
         frag.appendChild(document.createTextNode(value.slice(lastIdx)));
       }
       textNode.parentNode.replaceChild(frag, textNode);
+    }
+
+    for (const codeEl of container.querySelectorAll("code")) {
+      if (codeEl.closest("pre, a, .katex, .rt-mermaid-box, .rt-mention, .rt-seq-link")) {
+        continue;
+      }
+      if (codeEl.childNodes.length !== 1 || codeEl.firstChild.nodeType !== Node.TEXT_NODE) {
+        continue;
+      }
+      const value = codeEl.firstChild.nodeValue || "";
+      const match = /^(\s*)#(\d+)(\s*)$/.exec(value);
+      if (!match) continue;
+      const seq = Number(match[2]);
+      if (!isValidSeq(seq)) continue;
+      const frag = document.createDocumentFragment();
+      if (match[1]) frag.appendChild(document.createTextNode(match[1]));
+      frag.appendChild(makeSeqLink(seq, `#${match[2]}`));
+      if (match[3]) frag.appendChild(document.createTextNode(match[3]));
+      codeEl.replaceChild(frag, codeEl.firstChild);
     }
   }
 
