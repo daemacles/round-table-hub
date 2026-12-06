@@ -3,7 +3,7 @@
 Verifies that valid sessions replay cleanly through `Engine.restore`, corrupt lines, seq gaps,
 or engine replay refusals fail with exit 1 without mutating or truncating the transcript bytes
 on disk, ended sessions require `--allow-ended` when picked from a directory, and JSON/text DTO
-outputs format accurately.
+outputs format accurately, and `--at-seq N` reports the board as it stood after entry N.
 """
 
 import importlib.util
@@ -81,6 +81,8 @@ def test_restore_check_replays_newest_open_session_and_formats_dtos(
         "state": "paused",
         "round": 1,
         "error": None,
+        "at_seq": None,
+        "board": None,
     }
 
 
@@ -129,3 +131,75 @@ def test_restore_check_catches_seq_gaps_corrupt_replay_and_missing_or_ended_targ
     gap.write_text("\n".join(lines) + "\n", encoding="utf-8")
     assert _MOD.main([str(gap), "--repo", str(tmp_path)]) == 1
     assert "expected seq 2" in capsys.readouterr().out
+
+
+def _write_task_history(path: Path) -> dict[str, int]:
+    """Writes a session in which T1 is opened, then pushed, then struck from the board.
+
+    Returns:
+        The seq of each step: `opened`, `asked` and `pushed`.
+    """
+    entries: list[Entry] = []
+    engine = Engine(Limits(random_first=False), sink=entries.append, clock=lambda: 1.0)
+    a = engine.join("Alice", "a").key
+    b = engine.join("Bob", "b").key
+    engine.start("goal")
+    engine.post(a, "mine", tasks=[{"title": "t1", "owns": ["a.py"], "claim": True}])
+    steps = {"opened": entries[-1].seq}
+    engine.post(b, "need a key", asks=["Jim, mint a key"])
+    steps["asked"] = entries[-1].seq
+    engine.post(
+        a,
+        "done",
+        task_updates=[{"id": "T1", "status": "pushed", "branch": "agents/t1"}],
+    )
+    steps["pushed"] = entries[-1].seq
+    lines = [
+        json.dumps(entry.to_json(), ensure_ascii=False, separators=(",", ":"))
+        for entry in entries
+    ]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return steps
+
+
+def test_at_seq_shows_the_board_as_it_stood_after_that_entry(
+    tmp_path: Path, capsys
+) -> None:
+    session = tmp_path / "s.jsonl"
+    steps = _write_task_history(session)
+    before = session.read_bytes()
+
+    assert _MOD.main([str(session), "--at-seq", str(steps["opened"])]) == 0
+    out = capsys.readouterr().out
+    assert f"| {steps['opened']} entries |" in out
+    assert f"as of #{steps['opened']}" in out
+    assert "T1 [claimed by Alice]" in out
+    assert "Jim, mint a key" not in out
+
+    assert _MOD.main([str(session), "--at-seq", str(steps["pushed"]), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["at_seq"] == steps["pushed"]
+    assert "T1 [pushed by Alice]" in payload["board"]
+    assert "Jim, mint a key" in payload["board"]
+
+    # An early stop is still read-only.
+    assert session.read_bytes() == before
+
+
+def test_at_seq_before_any_task_says_the_board_was_empty(
+    tmp_path: Path, capsys
+) -> None:
+    session = tmp_path / "s.jsonl"
+    _write_task_history(session)
+    assert _MOD.main([str(session), "--at-seq", "1"]) == 0
+    assert "No open asks or unfinished tasks." in capsys.readouterr().out
+
+
+def test_at_seq_outside_the_transcript_is_a_bad_argument(
+    tmp_path: Path, capsys
+) -> None:
+    session = tmp_path / "s.jsonl"
+    steps = _write_task_history(session)
+    for bad in ("0", str(steps["pushed"] + 1)):
+        assert _MOD.main([str(session), "--at-seq", bad]) == 2
+        assert f"holds entries 1 to {steps['pushed']}" in capsys.readouterr().err
