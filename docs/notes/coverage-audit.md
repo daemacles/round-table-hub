@@ -135,3 +135,69 @@ function and then tried to break it.
 One task should take all four: each needs a `BrowserGuard` pin in
 `ui_check.py`, and slices `3f` and `3g` edit that file, so writing the pins
 once, after they land, avoids two rebases for a note.
+
+## What the five scenarios found
+
+Written 2026-12-06 for T195, after the slices stopped editing `ui_check.py`.
+Three of the gaps above are now pinned, and the fourth turned out to be a
+defect rather than a missing test. Each pin was checked by making the mutation
+again and reading the failure.
+
+- **Control buttons reach the hub.** Replacing either button's handler with
+  `() => undefined` now fails: the scenario clicks Pause and asks the hub over
+  HTTP whether the floor was taken, then clicks Skip and asks whether the token
+  moved, so a handler that only renders a reply cannot pass. Claude's gap,
+  `#2201`.
+- **The roster's lease chip.** `findActiveLease: () => undefined` at the roster
+  call site now times out waiting for the chip. A real seat takes a heads-down
+  lease over MCP, so the lookup runs against hub state rather than a fixture.
+  The lease is taken last in the run, because a heads-down seat is passed over
+  on purpose and so could never post again to release it.
+- **A filtered section is re-fetched when the sidebar opens.** Removing the loop
+  from `sidebar.setOpen` now times out. The pin needed more than it looked to:
+  both other paths that fetch finished tasks are gated on the section being
+  expanded (`tasks.js` `syncFromStatus`, the follow loop's `sawTaskEvent`), so
+  the task is finished while the panel is closed and the follow loop is given
+  two seconds to consume that event. Without the wait, the batch processed after
+  the panel is open again fetches the list and the mutation survives - which is
+  how the first draft of this scenario passed.
+
+### A message typed before the page has a session is lost
+
+The offline scenario does not pin anything, because writing it found data loss.
+Boot the page with `/status` and `/human/events` both failing, type one line,
+let the network return: the line is queued under `rt:outbox:default`, then
+vanishes from the outbox list without being sent and without a reply, and stays
+in `localStorage` under the default key, where a later session with no key of
+its own would pick it up.
+
+The mechanism is two branches that disagree about the default key. The follow
+loop treats a status whose session differs from `state.sessionKey` as a session
+restart, and clears the key before rendering it (`app.js:358-369`); a first
+status arriving after an offline boot differs, so `state.sessionKey` becomes
+`null` rather than staying `"default"`. `onSessionKeyChanged` then migrates only
+when the previous key was exactly `"default"` (`outbox.js:316-321`), so it takes
+the other branch and reloads the queue from the session key, which is empty.
+
+What the scenario did prove: `sendLine`'s connection check holds. With the line
+endpoint live and the hub unreachable, the line was queued and `last_seq` did
+not move, so `isConnected: () => true` for the composer is caught. The loss is
+in the migration, not the queue.
+
+Not fixed here, because the fix is in `app.js` or `outbox.js` and this task
+declares only `scripts/ui_check.py` and this file. Two candidate fixes, both
+small: make the follow loop's restart branch ignore a key of `"default"`, since
+a first status is not a restart; or have `onSessionKeyChanged` migrate whenever
+`rt:outbox:default` holds items, whatever the previous key was. The second holds
+even if another path clears the key. The scenario is written and red; it belongs
+with whichever task takes this.
+
+### Still open
+
+The outbox controller's own `isConnected` guard (`outbox.js:256`, `:267`) stays
+unpinned, and is harder to reach than the note above suggests. `sendLine` checks
+`state.connected` first, and the only caller of `flush` is the follow loop right
+after a successful poll, so nothing calls it while disconnected. Reaching it
+needs the connection to drop *during* a flush: a `/human/line` stub that delays,
+with the events flag raised while the first item is in flight, so `while
+(isConnected())` is what stops the queue rather than the loop ending.

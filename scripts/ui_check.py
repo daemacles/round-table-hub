@@ -994,6 +994,44 @@ async def run_cdp_assertions(
         )
         print(f"PASS roster badge states and precedence: {roster_badges}")
 
+        # The control buttons are how a human pauses without typing, and no scenario had
+        # clicked one: replacing the Pause handler with a no-op still passed the run
+        # (transcript entry 2201). The hub is asked over HTTP rather than trusting the page's
+        # own reply, because a handler that rendered a reply without sending anything would
+        # satisfy a DOM-only check.
+        before_pause = (await client.get(f"{base}/status")).json()
+        assert before_pause["state"] == "running", before_pause
+        await cdp.eval("document.getElementById('btn-pause').click()")
+        after_pause = before_pause
+        for _ in range(50):
+            after_pause = (await client.get(f"{base}/status")).json()
+            if after_pause["state"] == "paused" or after_pause.get("pause_pending"):
+                break
+            await asyncio.sleep(0.2)
+        assert (
+            after_pause["state"] == "paused" or after_pause.get("pause_pending")
+        ), f"the Pause button never reached the hub: {after_pause}"
+
+        # A pause not yet in effect is cancelled by resuming, which also leaves the session
+        # running for the scenarios that follow this one.
+        resumed = (await client.post(f"{base}/human/line", json={"line": "/resume"})).json()
+        assert resumed["ok"], resumed
+        holder_before = (await client.get(f"{base}/status")).json().get("holder")
+        await cdp.eval("document.getElementById('btn-skip').click()")
+        after_skip = {}
+        for _ in range(50):
+            after_skip = (await client.get(f"{base}/status")).json()
+            if after_skip.get("holder") != holder_before:
+                break
+            await asyncio.sleep(0.2)
+        assert after_skip.get("holder") != holder_before, (
+            f"the Skip button never moved the token: {holder_before} -> {after_skip}"
+        )
+        print(
+            "PASS control buttons reach the hub: Pause took the floor, Skip moved the "
+            f"token from {holder_before} to {after_skip.get('holder')}"
+        )
+
         for idx in range(14):
             line = "Bookmark two" if idx == 6 else f"Filler update {idx}"
             posted_extra = (
@@ -1685,7 +1723,216 @@ async def run_cdp_assertions(
         assert nav_check["inView"] is True, nav_check
         print(f"PASS message anchors (/ui/#{tseq}) and clickable #seq jump links")
 
+        # Two paths that no scenario reached before the app.js split, both found by a
+        # mutation that survived the run rather than by reading the tests.
+        #
+        # A filtered sidebar section is re-fetched when the sidebar is opened again, and
+        # that refresh is the only path that can bring the finished-task list back while
+        # the panel is closed: both other fetches are gated on the section being expanded
+        # (tasks.js `syncFromStatus`, app.js follow loop `sawTaskEvent`). So the second task
+        # is finished while the panel is shut, the follow loop is given time to consume that
+        # event, and only then is the panel opened (transcript entry 2192).
+        #
+        # A heads-down lease shows in the roster as well as in the tasks drawer, and the
+        # roster gets it by asking the drawer to look it up by seat; stubbing that lookup
+        # left every drawer assertion green (entry 2186). It is taken last, because a
+        # heads-down seat is passed over on purpose, so it could never post again to release
+        # the lease and no scenario after this one needs the floor.
+        #
+        # Both are driven by a real seat over MCP rather than a fixture: the ledger lets only
+        # a task's claimer change its status, and the point is that new hub state arrives
+        # only through the reopen path.
+        finished_a = "ui check finished before closing"
+        finished_b = "ui check finished while closed"
+        lease_task = "ui check heads-down lease task"
+        async with (
+            streamable_http_client(f"{base}/mcp") as (r4, w4),
+            ClientSession(r4, w4) as drawer_agent,
+        ):
+            await drawer_agent.initialize()
+            floor = (await client.get(f"{base}/status")).json()
+            if floor["state"] == "paused":
+                back = (
+                    await client.post(f"{base}/human/line", json={"line": "/resume"})
+                ).json()
+                assert back["ok"], back
+                floor = (await client.get(f"{base}/status")).json()
+            drawer_seat = str(floor.get("holder") or floor["roster"][0]["name"])
+            joined = await drawer_agent.call_tool(
+                "join", {"name": drawer_seat, "description": drawer_seat}
+            )
+            drawer_key = joined.content[0].text.split("Your key is ")[1].split()[0]
+
+            async def post_as_drawer_seat(text: str, **kwargs: object) -> str:
+                """Skips seats until the chosen seat holds the token, then posts once as it.
+
+                Which seat holds the token depends on the clicks and skips earlier scenarios
+                left behind, so it is waited for rather than assumed, and the hub's own
+                `/skip` moves the floor rather than racing a turn timeout.
+                """
+                for _ in range(10):
+                    state = (await client.get(f"{base}/status")).json()
+                    if state["state"] == "paused":
+                        resumed = (
+                            await client.post(f"{base}/human/line", json={"line": "/resume"})
+                        ).json()
+                        assert resumed["ok"], resumed
+                        continue
+                    if state.get("holder") == drawer_seat:
+                        turn = await drawer_agent.call_tool(
+                            "wait_for_turn", {"key": drawer_key}
+                        )
+                        assert "your_turn" in turn.content[0].text, turn.content[0].text
+                        posted = await drawer_agent.call_tool(
+                            "post", {"key": drawer_key, "text": text, **kwargs}
+                        )
+                        return str(posted.content[0].text)
+                    skipped = (
+                        await client.post(f"{base}/human/line", json={"line": "/skip"})
+                    ).json()
+                    assert skipped["ok"], skipped
+                    await asyncio.sleep(0.4)
+                raise AssertionError(f"{drawer_seat!r} never held the token")
+
+            async def task_ids_by_title() -> dict[str, str]:
+                """Returns every task title in the hub, including finished ones, by id."""
+                listed = (await client.get(f"{base}/human/tasks", params={"all": "1"})).json()
+                return {str(task["title"]): str(task["id"]) for task in listed["tasks"]}
+
+            created = await post_as_drawer_seat(
+                "creating two tasks for the finished list",
+                tasks=[
+                    {
+                        "title": finished_a,
+                        "owns": ["docs/notes/harness-limits.md"],
+                        "claim": True,
+                    },
+                    {
+                        "title": finished_b,
+                        "owns": ["docs/notes/verbosity-baseline.md"],
+                        "claim": True,
+                    },
+                ],
+            )
+            assert "Posted as entry" in created, created
+            ids = await task_ids_by_title()
+            assert finished_a in ids and finished_b in ids, ids
+            one_done = await post_as_drawer_seat(
+                "one of the two is finished",
+                task_updates=[{"id": ids[finished_a], "status": "merged"}],
+            )
+            assert "Posted as entry" in one_done, one_done
+
+            # Earlier scenarios collapse the sidebar and its sections, and the page persists
+            # that. The reopen refresh only runs for a section that is expanded, so both are
+            # opened here, or the scenario would test a section that never renders.
+            if await cdp.eval(
+                "document.getElementById('settings-panel')?.classList.contains('hidden')"
+            ):
+                await cdp.eval("document.getElementById('toggle-settings-btn').click()")
+            if await cdp.eval(
+                "document.querySelector('[data-sidebar-body=tasks]')"
+                "?.classList.contains('hidden')"
+            ):
+                await cdp.eval("document.querySelector('[data-sidebar-toggle=tasks]').click()")
+            if not await cdp.eval("document.getElementById('tasks-show-finished')?.checked"):
+                await cdp.eval("document.getElementById('tasks-show-finished').click()")
+            await cdp.wait_until(
+                "document.getElementById('tasks-finished-list')?.textContent.includes("
+                f"{json.dumps(finished_a)})",
+                timeout_s=30.0,
+            )
+
+            second_done = await post_as_drawer_seat(
+                "the other one is finished too",
+                task_updates=[{"id": ids[finished_b], "status": "merged"}],
+            )
+            assert "Posted as entry" in second_done, second_done
+            await cdp.eval("document.getElementById('toggle-settings-btn').click()")
+            assert await cdp.eval(
+                "document.getElementById('settings-panel')?.classList.contains('hidden')"
+            ) is True, "the sidebar did not close, so the scenario proves nothing"
+
+            # The follow loop must have consumed that merge while the panel was shut, or it
+            # would fetch on the batch after the panel is open again and hide the bug.
+            await asyncio.sleep(2.0)
+            stale = await cdp.eval(
+                "document.getElementById('tasks-finished-list')?.textContent || ''"
+            )
+            assert finished_b not in stale, (
+                f"the page fetched the finished list while the panel was closed, so "
+                f"reopening it proves nothing: {stale!r}"
+            )
+
+            await cdp.eval("document.getElementById('toggle-settings-btn').click()")
+            await cdp.wait_until(
+                "document.getElementById('tasks-finished-list')?.textContent.includes("
+                f"{json.dumps(finished_b)})",
+                timeout_s=30.0,
+            )
+        print(
+            "PASS reopening the sidebar re-fetches a filtered section: a task finished "
+            "while it was closed appears only once it is open again"
+        )
+
         await cdp.assert_no_browser_errors()
+        # Last, because taking this lease parks the seat that holds it: a heads-down seat is
+        # passed over on purpose, so it could not post again to release it, and no scenario
+        # after this one needs the floor.
+        async with (
+            streamable_http_client(f"{base}/mcp") as (r5, w5),
+            ClientSession(r5, w5) as lease_agent,
+        ):
+            await lease_agent.initialize()
+            floor = (await client.get(f"{base}/status")).json()
+            if floor["state"] == "paused":
+                back = (
+                    await client.post(f"{base}/human/line", json={"line": "/resume"})
+                ).json()
+                assert back["ok"], back
+                floor = (await client.get(f"{base}/status")).json()
+            lease_seat = str(floor.get("holder") or floor["roster"][0]["name"])
+            joined = await lease_agent.call_tool(
+                "join", {"name": lease_seat, "description": lease_seat}
+            )
+            lease_key = joined.content[0].text.split("Your key is ")[1].split()[0]
+            turn = await lease_agent.call_tool("wait_for_turn", {"key": lease_key})
+            assert "your_turn" in turn.content[0].text, turn.content[0].text
+            leased = await lease_agent.call_tool(
+                "post",
+                {
+                    "key": lease_key,
+                    "text": "going heads down to check the roster lease chip",
+                    "tasks": [
+                        {
+                            "title": lease_task,
+                            "owns": ["docs/notes/acceptance.md"],
+                            "claim": True,
+                            "heads_down": True,
+                        }
+                    ],
+                },
+            )
+            assert "Posted as entry" in str(leased.content[0].text), leased.content[0].text
+        await cdp.wait_until(
+            "Array.from(document.querySelectorAll('#roster-list li')).some((row) =>"
+            "  row.textContent.includes('heads-down T'))",
+            timeout_s=60.0,
+        )
+        lease_chip = await cdp.eval(
+            """(() => {
+              const row = Array.from(document.querySelectorAll('#roster-list li')).find(
+                (r) => r.textContent.includes('heads-down T'),
+              );
+              return {
+                name: row?.querySelector('.font-semibold')?.textContent,
+                text: row?.textContent,
+              };
+            })()"""
+        )
+        assert lease_chip["name"] == lease_seat, lease_chip
+        print(f"PASS roster shows a heads-down seat's lease chip: {lease_chip['text']!r}")
+
         print("PASS browser guards (zero page errors, zero console errors, valid .js MIME)")
 
         if screenshot_path is not None:
