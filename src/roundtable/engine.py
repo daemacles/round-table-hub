@@ -28,6 +28,7 @@ from enum import StrEnum
 from typing import Any, Protocol
 
 from roundtable import asks as asks_mod
+from roundtable import catchup as catchup_mod
 from roundtable import leases as leases_mod
 from roundtable import mentions, messages
 from roundtable import restart_vote as rv
@@ -1506,6 +1507,17 @@ class Engine:
                     name, leases_mod.Lease(lease["task"], lease["started"], lease["until"])
                 )
 
+    def catchup(self) -> str | None:
+        """Summarises the transcript since the session last paused, from the record alone.
+
+        Returns:
+            The summary text, or `None` when nobody posted a message in that stretch.
+        """
+        span = catchup_mod.span(self._entries)
+        return catchup_mod.render(
+            span, self.tasks(include_finished=True), self.asks(include_closed=True), HUMAN
+        )
+
     def asks(self, include_closed: bool = False) -> list[asks_mod.Ask]:
         """Returns the requests agents have made of the human, in the order they were opened.
 
@@ -1677,6 +1689,12 @@ class Engine:
             self._resume_to = nxt
             self._enter_pause(pause_reason)
             self._idle_pause = idle
+            # A pause because every seat passed is where the human catches up (transcript of
+            # 2026-12-06, entry 2438), so the hub records what the stretch held.
+            if pause_reason == messages.reason_all_passed():
+                summary = self.catchup()
+                if summary is not None:
+                    self._system(summary, {"type": "catchup"})
             return
         assert nxt is not None
         self._grant(nxt)

@@ -425,7 +425,9 @@ export function createTranscriptView({
         "flex items-baseline gap-2 px-2.5 py-1 rounded text-xs text-slate-400 bg-slate-900/50 border border-slate-800/70"
       );
       row.appendChild(makeSeqMetaSpan(entry.seq, entry.round, "font-mono text-slate-500 shrink-0"));
-      const sysText = el("span", "italic break-words min-w-0 flex-1", entry.text);
+      // A hub entry can run to several lines, such as the catch-up recorded at a pause, so its
+      // line breaks are kept.
+      const sysText = el("span", "italic break-words whitespace-pre-wrap min-w-0 flex-1", entry.text);
       renderSeqLinksInDom(sysText);
       row.appendChild(sysText);
       if (timeText) row.appendChild(makeTimeSpan("font-mono text-[11px] text-slate-600 shrink-0"));
