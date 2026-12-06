@@ -508,8 +508,8 @@ class Engine:
     def has_lookahead_waiting(self, key: str) -> bool:
         """Reports whether an unpreviewed entry worth preparing for arrived.
 
-        Only a newly pushed task, a mention naming this seat, or a public message from
-        the human wakes lookahead.
+        Only a newly pushed task, a mention naming this seat, a review verdict on a task
+        this seat owns, or a public message from the human wakes lookahead.
 
         Args:
             key: The agent's key from `join`.
@@ -544,14 +544,15 @@ class Engine:
         seat.lookahead_cursor = self._last_seq()
         return new
 
-    @staticmethod
-    def _is_lookahead_entry(entry: Entry, seat_name: str) -> bool:
+    def _is_lookahead_entry(self, entry: Entry, seat_name: str) -> bool:
         """Checks whether one entry warrants waking a waiting seat for lookahead."""
         if not entry.visible_to(seat_name) or entry.speaker == seat_name or entry.to:
             return False
         if entry.speaker == HUMAN and entry.kind is Kind.MESSAGE:
             return True
         if any(m.get("name") == seat_name for m in entry.mentions):
+            return True
+        if self._verdicts_for(entry, seat_name):
             return True
         return any(u.get("status") == "pushed" for u in entry.task_updates) or any(
             t.get("branch") for t in entry.tasks
@@ -810,6 +811,49 @@ class Engine:
         if seen is not None:
             return self._entries[seen - 1]
         return self._record_compaction(seat.name, "hook")
+
+    def _verdicts_for(self, entry: Entry, seat_name: str) -> list[tuple[str, str]]:
+        """Lists the review verdicts one entry records on tasks this seat owns.
+
+        Args:
+            entry: A transcript entry; private lines and the seat's own posts carry none.
+            seat_name: The seat whose tasks are looked up.
+
+        Returns:
+            One `(task id, verdict)` pair per review update on a task the ledger shows the
+            seat as claiming, in the order the entry lists them; empty when there are none.
+        """
+        if entry.speaker == seat_name or entry.to:
+            return []
+        found: list[tuple[str, str]] = []
+        for update in entry.task_updates:
+            verdict = update.get("review")
+            task = self._tasks.get(str(update.get("id", "")))
+            if verdict and task is not None and task.claimed_by == seat_name:
+                found.append((task.id, str(verdict)))
+        return found
+
+    def verdict_note(self, name: str, entries: Sequence[Entry]) -> str:
+        """Tells a seat which of the entries delivered to it review a task it owns.
+
+        A request for changes that does not `@`-mention the owner reaches it only as one
+        line inside a long delivery, and a seat that skimmed the delivery missed one for
+        three turns (docs/notes/meta-log.md, row 67).
+
+        Args:
+            name: The seat the entries are delivered to.
+            entries: The entries being delivered.
+
+        Returns:
+            One line per verdict on one of the seat's tasks, or empty text when there are none.
+        """
+        return messages.verdict_hint(
+            [
+                (e.seq, e.speaker, task_id, verdict)
+                for e in entries
+                for task_id, verdict in self._verdicts_for(e, name)
+            ]
+        )
 
     def review_prompt(self, name: str) -> str:
         """Returns the review this seat's current turn should carry, if any.

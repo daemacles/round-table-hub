@@ -533,6 +533,7 @@ class Hub:
         if status is TurnStatus.YOUR_TURN and self.engine.catchup_due(ctx["name"]):
             hint += messages.catchup_writer(self.engine.catchup() or "")
         hint += messages.mentioned_hint(entries, ctx["name"])
+        hint += self.engine.verdict_note(ctx["name"], entries)
         if status is TurnStatus.YOUR_TURN:
             hint += self.engine.review_prompt(ctx["name"])
         # The release note rides every status, not only a turn: a seat that is simply

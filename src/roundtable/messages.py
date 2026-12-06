@@ -1035,6 +1035,23 @@ def mentioned_hint(entries: list[Entry], name: str) -> str:
     )
 
 
+def verdict_hint(verdicts: list[tuple[int, str, str, str]]) -> str:
+    """Points a seat at review verdicts on its own tasks, so a request for changes is not lost.
+
+    Args:
+        verdicts: One `(entry seq, reviewer, task id, verdict)` tuple per verdict, where the
+            verdict is `approve` or `changes`.
+
+    Returns:
+        One line per verdict, each ending in a newline, or empty text when there are none.
+    """
+    words = {"approve": "approved", "changes": "requested changes on"}
+    return "".join(
+        f"#{seq}: {reviewer} {words.get(verdict, verdict)} your {task_id}.\n"
+        for seq, reviewer, task_id, verdict in verdicts
+    )
+
+
 def private_hint(entries: list[Entry], name: str) -> str:
     """Tells a seat that the human wrote to it privately and how to answer.
 
