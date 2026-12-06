@@ -19,3 +19,6 @@ spike/*.log
 /.tool-noise.jsonl
 scripts/seat_watchdog.local.toml
 .seat-watchdog.jsonl
+
+# Whole output of the last failed shimmed run, named in its closing line.
+/.tool-last-*.log

@@ -489,3 +489,72 @@ async def _check_join_reminder(tmp_path: Path) -> None:
             assert "Environment check:" in rejoined
     finally:
         stop_hub(hub)
+
+
+# A run read through `| tail -1` lost the names of its failed tests
+# (docs/notes/context-slips.md, row 62). Invariant: a failed shimmed run that
+# names failed tests ends with one line naming all of them and the saved log;
+# a passing run gets no such line.
+
+
+def test_failure_footer_names_every_failed_test_once(tmp_path: Path) -> None:
+    output = (
+        "..F.E\n"
+        "FAILED tests/test_a.py::test_one - AssertionError\n"
+        "ERROR tests/test_b.py::test_two - RuntimeError\n"
+        "FAILED tests/test_a.py::test_one - AssertionError\n"
+        "1 failed, 1 error, 3 passed\n"
+    )
+    saved = tmp_path / ".tool-last-pytest.log"
+    assert tool_filters.failure_footer("pytest", output, 1, saved) == (
+        "pytest (shim): 2 failed: tests/test_a.py::test_one, "
+        f"tests/test_b.py::test_two; full output in {saved}\n"
+    )
+    assert tool_filters.failure_footer("pytest", output, 0, saved) == ""
+    assert tool_filters.failure_footer("pytest", "boom\n", 1, saved) == ""
+
+
+def test_last_line_of_a_failed_shimmed_run_names_its_failures(tmp_path: Path) -> None:
+    """Through the real shim and `tail -1`, the failed test names survive."""
+    real_bin = tmp_path / "real_bin"
+    real_bin.mkdir()
+    fake = real_bin / "pytest"
+    fake.write_text(
+        "#!/usr/bin/env bash\n"
+        "echo 'FAILED tests/test_a.py::test_one - AssertionError'\n"
+        "echo 'FAILED tests/test_c.py::test_three - KeyError'\n"
+        "echo '2 failed, 9 passed in 0.10s'\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    log_path = tmp_path / "noise.jsonl"
+    env = _isolated_env()
+    env["PATH"] = (
+        f"{SCRIPTS_DIR / 'shims'}{os.pathsep}{real_bin}{os.pathsep}{env.get('PATH', '')}"
+    )
+    env["ROUNDTABLE_NOISE_LOG"] = str(log_path)
+
+    done = subprocess.run(
+        ["bash", "-c", "pytest 2>&1 | tail -1"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    last = done.stdout
+    assert "tests/test_a.py::test_one" in last
+    assert "tests/test_c.py::test_three" in last
+    saved = tmp_path / ".tool-last-pytest.log"
+    assert str(saved) in last
+    assert "2 failed, 9 passed" in saved.read_text(encoding="utf-8")
+
+    fake.write_text("#!/usr/bin/env bash\necho '9 passed in 0.10s'\n", encoding="utf-8")
+    done = subprocess.run(
+        ["bash", "-c", "pytest 2>&1 | tail -1"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.stdout == "9 passed in 0.10s\n"
