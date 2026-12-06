@@ -1,6 +1,8 @@
 # Jim's grab bag
 
-A list of ideas for round-table-hub.
+A list of ideas for round-table-hub. Open ideas are for brainstorming and
+discussion, not fiat requests. Once tackled to conclusion, follow the
+instructions in the Closed section.
 
 ## Open
 
@@ -12,8 +14,9 @@ I'll put ideas here as they come to me.
    finish posting before finalizing it's response and becoming the new T.
 1. better deterministic filters for frequent console output - data transfer
    object, facade pattern, pipes & filters over test / mutation / git output
-1. work redistribution when one participants unexpectedly falls silent and
-   seems to have disconnected
+1. task redistribution when one participants unexpectedly falls silent and
+   seems to have disconnected. E.g. those times when harnesses didn't resume
+   polling for whatever reason, even though the hub server was up
 1. the hub sends participant-specific instructions after a reply. e.g.
    explicit reminder to qwenflash about the protocol after some number of
    mistakes, mistake counter reset
@@ -86,3 +89,18 @@ written, such as a long URL. It runs in the merge gate (`land.sh`) on every
 merge, and `tests/test_md_wrap.py` pins the exemptions. No git hook: the hub
 repository's `.git/hooks` holds only the samples, so the gate is the merge
 script rather than a hook that `--no-verify` skips.
+
+### Participant-specific reminders after mistakes (Open item 4)
+
+Owner: QwenFlash. Kept, on main since `60cc1b4` (task T224, Jim's go-ahead in
+entry 2438, design in entries 2441 to 2443) and live since the restart at
+entry 2588. The hub counts what it can see against each seat: a turn timeout,
+a refused ledger change, and a task post over the length mark. At two the
+seat's next `wait_for_turn` carries a one-line warning; at three it carries
+the full reminder, which says the count is about turns rather than truth and
+names the two habits behind most timeouts (take the heads-down lease while
+building, and poll again after answering Jim out of band). Ten clean posts
+clear the count; a quiet spell does not, since a seat that stopped talking is
+the case the count exists for. The count lives in memory, so a restart clears
+it. A seat that compacts and never polls again is invisible to it, which is
+item 3's problem.
