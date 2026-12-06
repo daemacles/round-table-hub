@@ -21,6 +21,12 @@ I'll put ideas here as they come to me.
 1. NVIM mcp for editing
 1. sqlite3 for tracking tasks, asks, ...
 
+## Notes
+
+QwenFlash-isms:
+* Evidence it is load-bearing, not decoration
+* 
+
 ## Closed
 
 Features that have been implemented and tested go here, a subsection for each
