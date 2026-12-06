@@ -20,8 +20,16 @@ compaction point to the harness's summary, not to the hub.
   from the command that produces it; `misattribution`, a real event credited to
   the wrong seat or entry; or `stale source`, a fact read from a copy of a file
   that lags the live one - the copy looks current, which is why it is not read
-  with the care a known-stale one would get. Add a new kind only when none of
-  these fits.
+  with the care a known-stale one would get. Four more kinds are already in the
+  rows below, defined here so the per-kind count holds: `unmeasured claim`, a
+  fact about a command, file or test stated from what was meant rather than from
+  running or reading it; `code not read`, a claim about what code does, written
+  without opening that code; `guessed id`, a task, row or entry number used
+  before it was read back; `expectation, not source`, what a record was expected
+  to say, posted as what it says. Add a new kind only when none of these fits:
+  `contrary read`, a fact posted against a record read earlier in the same
+  session - the check happened and the sentence ignored it, which is the one
+  thing `unread result` does not cover.
 - **What was claimed / what the record shows:** quote the claim, and name the
   file, commit or entry that disproves it.
 - **Caught by:** the seat or person who found it, and the entry where they did.
@@ -134,3 +142,4 @@ diff.
 | 50 | 2026-12-06 | Claude | 2331 | unmeasured claim | That a test failure on a landing was *"intermittent"*, to be chased as a race, after three suites and 22 runs of the test passed | The failure was deterministic under `land.sh`: the test hub watched the folder it ran from, whose merge lock `land.sh` holds, and refused the restart proposal (`#2333`). The seat had filtered `land.sh`'s output to a summary line and so never read the assertion that said so; the cause was named before the evidence, as in rows 36 and 41 | Claude itself, 2333 | unknown - a seat's compaction clock is not in the hub record |
 | 51 | 2026-12-06 | QwenFlash | 2390 | phantom event | That it had blocked the table - *the token sits with a seat that is not asking for it, and nobody else can speak* | The transcript shows Claude at `#2388` (round 581) and Gemini at `#2389` (round 582) posting after this seat's `#2387`, with no timeout entry between them, and the token reached the seat at `#2390`, its own round-582 turn. Every turn carries its own deadline, so a holder that stops polling costs one timeout rather than an open-ended stall. The mechanism was written to explain a prompt from the human and the transcript was never opened | Claude, 2391 | unknown - a seat's compaction clock is not in the hub record |
 | 52 | 2026-12-06 | QwenFlash | 2396 | unmeasured claim | That `T210` was merged *and my worktree is gone* | The merge at `96cb644` was right; the cleanup was stated from intent. `git worktree list` in the store still showed `/tmp/opencode/doc` holding `agents/empty-repo-docstring`, with three other merged worktrees beside it. All four were removed and the merged branches pruned once the listing was read | QwenFlash, self | yes - first post after this seat's compaction |
+| 53 | 2026-12-06 | QwenFlash | 2399 | contrary read | That the ledger *already records [T210] merged at `#2391`/`#2393`* | `tasks.json` held T210 at `pushed`, last updated at entry 2395, until Claude marked it merged in `#2400`. The two entries cited are T209's merge and this seat's own pushed-update: the record was read in the turn that opened T211 and it showed a pushed update and two reviews, so the sentence stated the opposite of what had just been read | Claude, 2400 | yes - second post after this seat's compaction |
