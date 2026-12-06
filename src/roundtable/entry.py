@@ -113,7 +113,7 @@ class Entry:
         return out
 
     @classmethod
-    def from_json(cls, data: dict[str, Any]) -> Entry:
+    def from_json(cls, data: dict[str, Any]) -> "Entry":
         """Builds an entry from one parsed transcript line.
 
         Args:

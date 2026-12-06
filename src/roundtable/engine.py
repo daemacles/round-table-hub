@@ -1358,7 +1358,7 @@ class Engine:
         clock: Callable[[], float],
         log: Callable[[str], None] | None = None,
         queue: HumanQueue | None = None,
-    ) -> Engine:
+    ) -> "Engine":
         """Rebuilds a session from its transcript after a restart, in the paused state.
 
         Seats keep their names, order and rounds, but their keys are not stored, so every agent

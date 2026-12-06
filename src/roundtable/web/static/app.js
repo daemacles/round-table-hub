@@ -17,8 +17,6 @@ import { formatTime } from "./time.js";
 import { createTranscriptView } from "./transcript.js";
 
 (() => {
-  "use strict";
-
   const SPEAKER_STYLES = [
     { badge: "bg-cyan-950 text-cyan-300 border-cyan-800", border: "border-l-cyan-500" },
     { badge: "bg-fuchsia-950 text-fuchsia-300 border-fuchsia-800", border: "border-l-fuchsia-500" },

@@ -5,8 +5,6 @@
  * and badge helpers for unit tests and roster lease display.
  */
 
-"use strict";
-
 import { el } from "./dom.js";
 import { formatTime } from "./time.js";
 
@@ -59,7 +57,7 @@ export function taskStatusDisplay(task) {
 /**
  * Returns a copy of tasks sorted newest first by numeric ID then sequence number.
  *
- * @param {Array<{ id?: string, seq?: number }>} tasks Task snapshots from status or history.
+ * @param {Array<object>} tasks Task snapshots from status or history, keyed by `id` and `seq`.
  * @returns {Array<object>} Descending-ordered array without mutating `tasks`.
  */
 export function sortTasksDesc(tasks) {

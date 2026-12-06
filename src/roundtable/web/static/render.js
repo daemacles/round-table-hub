@@ -5,8 +5,6 @@
  * badges, sequence links, and Ask callout styling inside native ES modules.
  */
 
-"use strict";
-
 import { el } from "./dom.js";
 
 /**

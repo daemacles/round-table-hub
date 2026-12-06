@@ -5,8 +5,6 @@
  * arrives, keeping initial render state private inside `createLimitsPanel`.
  */
 
-"use strict";
-
 import { el } from "./dom.js";
 
 /**

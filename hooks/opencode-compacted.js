@@ -6,6 +6,11 @@
  * harness turns never block.
  */
 
+/**
+ * Reports one context compaction of this seat to the hub, once per event.
+ *
+ * @returns {object} The plugin's hooks: a single `event` handler.
+ */
 export const RoundtableCompactedPlugin = async () => ({
   event: async ({ event }) => {
     if (event?.type !== "session.compacted") {

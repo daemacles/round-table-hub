@@ -5,15 +5,13 @@
  * behind `createAsksDrawer`.
  */
 
-"use strict";
-
 import { el } from "./dom.js";
 import { formatTime } from "./time.js";
 
 /**
  * Computes a compact change-detection signature across open human asks from status.
  *
- * @param {Array<{ id?: string, status?: string, text?: string }>} openAsks Open ask entries.
+ * @param {Array<object>} openAsks Open asks from status, each with `id`, `status` and `text`.
  * @returns {string} Pipe-delimited signature string for detecting ask changes across polls.
  */
 export function asksSignature(openAsks) {
@@ -23,7 +21,7 @@ export function asksSignature(openAsks) {
 /**
  * Returns a copy of asks sorted newest first by numeric ID then sequence number.
  *
- * @param {Array<{ id?: string, seq?: number }>} asks Ask entries from status or history.
+ * @param {Array<object>} asks Ask entries from status or history, keyed by `id` and `seq`.
  * @returns {Array<object>} Descending-ordered array without mutating `asks`.
  */
 export function sortAsksDesc(asks) {

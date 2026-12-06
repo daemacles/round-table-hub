@@ -5,8 +5,6 @@
  * reply banner rendering, and `/human/line` delivery with offline outbox fallback.
  */
 
-"use strict";
-
 import { el } from "./dom.js";
 import { parseHumanLineResponse } from "./outbox.js";
 

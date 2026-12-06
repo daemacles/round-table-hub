@@ -5,8 +5,6 @@
  * and preference persistence behind `createAlertsController`.
  */
 
-"use strict";
-
 import { storageGet, storageSet } from "./dom.js";
 
 export const ALERT_PREF_KEY = "rt:alerts";
@@ -65,7 +63,7 @@ export function notificationNoteText(permission, notifyEnabled) {
 /**
  * Formats the desktop notification title and body for newly opened human asks.
  *
- * @param {Array<{ id: string, text: string }>} fresh Newly opened ask records from status.
+ * @param {Array<object>} fresh Newly opened asks from status, each with `id` and `text`.
  * @returns {{ title: string, body: string }} Notification title and newline-joined summary.
  */
 export function formatNewAskAlert(fresh) {
