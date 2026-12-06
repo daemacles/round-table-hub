@@ -107,15 +107,25 @@ def filter_restore_check(output: str, code: int) -> tuple[str, tuple[str, ...]]:
     return summary, tuple(cleaned)
 
 
+_LAND_CHATTER = frozenset(
+    {
+        "All checks passed!",
+        "Checking markdown line width on what this run merged...",
+        "Linting the merged main...",
+        "Running the tests on the merged main...",
+    }
+)
+
+
 def filter_land(output: str, code: int) -> tuple[str, tuple[str, ...]]:
-    """Distill branch landing output without hiding merge holds or failures.
+    """Distill branch landing output while dropping only progress and lint chatter.
 
     Args:
         output: Combined stdout and stderr produced by the landing script.
         code: Process exit status returned by the landing script.
 
     Returns:
-        Concise landing verdict and kept merge, slip, or failure lines.
+        Concise landing verdict and every non-chatter line from the landing run.
     """
     kept = [
         line
@@ -129,23 +139,13 @@ def filter_land(output: str, code: int) -> tuple[str, tuple[str, ...]]:
     if code != 0:
         summary = f"land FAIL (exit {code})"
         return summary, tuple(kept)
-    important = tuple(
+    summary = f"land PASS ({tally})" if tally else "land PASS"
+    details = tuple(
         line
         for line in kept
-        if line.startswith(
-            (
-                "Merged",
-                "Snapshot",
-                "Skipped ",
-                "Held back ",
-                "Nothing ",
-                "Slips logged:",
-                "No branches ",
-            )
-        )
+        if line not in _LAND_CHATTER and not check_mod._PYTEST_SUMMARY_RE.match(line)
     )
-    summary = f"land PASS ({tally})" if tally else "land PASS"
-    return summary, important
+    return summary, details
 
 
 def filter_passthrough(

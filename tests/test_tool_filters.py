@@ -65,17 +65,40 @@ def test_filter_restore_check_strips_uv_noise_and_keeps_errors() -> None:
     assert fail_details == ("TranscriptError: truncated line 42",)
 
 
-def test_filter_land_strips_pytest_chatter_and_keeps_failures() -> None:
+def test_filter_land_strips_pytest_chatter_and_keeps_actionable_lines() -> None:
     passing = (
-        "Merged: agents/foo\n"
+        "Using CPython 3.14.8\n"
+        "Outstanding branches, in merge order:\n"
+        "  agents/foo  1234abc fix it\n"
+        "Held back by the task ledger:\n"
+        "  agents/bar  (T242 has no approve review at 2421793)\n"
+        "checks: tests/test_foo.py:12 removed assertion assert x == 1\n"
+        "Checking markdown line width on what this run merged...\n"
+        "Linting the merged main...\n"
+        "All checks passed!\n"
+        "All checks passed!\n"
+        "Running the tests on the merged main...\n"
         "bringing up nodes...\n"
         ".... [ 50%]\n"
-        "720 passed in 22.80s\n"
-        "Slips logged: n=56\n"
+        "739 passed in 22.80s\n"
+        "task_updates=[{'id': 'T241', 'status': 'merged'}]\n"
+        "Deleted merged branch agents/foo\n"
+        "Slip counts after this run (docs/notes/context-slips.md changed):\n"
+        "Slips logged: n=57\n"
+        "Candidates for a check or a prompt injection (3+ rows, no code):\n"
+        "  code not read: 5/57\n"
     )
     summary, details = tool_filters.filter_land(passing, 0)
-    assert summary == "land PASS (720 passed in 22.80s)"
-    assert details == ("Merged: agents/foo", "Slips logged: n=56")
+    assert summary == "land PASS (739 passed in 22.80s)"
+    joined = "\n".join(details)
+    assert "checks: tests/test_foo.py:12 removed assertion" in joined
+    assert "T242 has no approve review at 2421793" in joined
+    assert "task_updates=[{'id': 'T241', 'status': 'merged'}]" in joined
+    assert "Deleted merged branch agents/foo" in joined
+    assert "Slips logged: n=57" in joined
+    assert "code not read: 5/57" in joined
+    assert "All checks passed!" not in joined
+    assert "bringing up nodes..." not in joined
 
     failing = (
         "bringing up nodes...\n"
