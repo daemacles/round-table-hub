@@ -176,7 +176,9 @@ class Hub:
         # What every post is checked against, in reply order. Read at post time so injected
         # or watcher-supplied predicates apply uniformly without capturing None too early.
         self.post_checks: tuple[pc.PostCheck, ...] = tuple(
-            post_checks if post_checks is not None else pc.default_checks(self._read_commits)
+            post_checks
+            if post_checks is not None
+            else pc.default_checks(self._read_commits)
         )
         # Repository resolved by `merge_watcher`, or assigned directly by a caller.
         self.repo: Path | None = repo
@@ -506,6 +508,9 @@ class Hub:
         hint += messages.mentioned_hint(entries, ctx["name"])
         if status is TurnStatus.YOUR_TURN:
             hint += self.engine.review_prompt(ctx["name"])
+        # The release note rides every status, not only a turn: a seat that is simply
+        # polling is still the seat that lost tasks, and it must not re-claim blind.
+        hint += self.engine.failover_note(ctx["name"])
         # A leased seat never gets a turn, so these replies are the only place it can learn
         # why; its own turn carries the lease in the tasks block instead.
         if status in (TurnStatus.WAITING, TurnStatus.PAUSED) and not self._stopping:
@@ -626,8 +631,10 @@ class Hub:
                 body = await request.json()
                 entry = self.engine.report_compaction(str(body.get("seat", "")))
             except Refusal as refusal:
-                return JSONResponse({"ok": False, "text": str(refusal)}, status_code=404)
-            except (ValueError, AttributeError):
+                return JSONResponse(
+                    {"ok": False, "text": str(refusal)}, status_code=404
+                )
+            except ValueError, AttributeError:
                 return JSONResponse(
                     {"ok": False, "text": 'Send JSON: {"seat": "<name>"}.'},
                     status_code=400,

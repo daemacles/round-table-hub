@@ -45,6 +45,12 @@ class Limits:
         review_after_turns: Turns a seat takes after reporting a context compaction before
             its delivery asks it to review its posts since; the next seat's turn then asks
             for a peer review of the same posts. Zero asks on its first turn back.
+        failover_grace_s: Seconds a seat may make no call while claiming tasks before the
+            hub releases them to open. Must exceed a working seat's longest silence: a
+            heads-down seat renews its lease at least once per `lease_s`, so the default of
+            three lease periods cannot elapse for a seat that is merely busy (the argument
+            is `c29810e`). Zero releases claims the moment a seat misses one call and is
+            offered only as a test hook.
         wait_hold_s: Longest time, in seconds, the hub holds one waiting call open. Must stay
             below the shortest tool-call limit of any harness in use.
         history_page: Most transcript entries returned by one join or transcript read.
@@ -65,6 +71,9 @@ class Limits:
     stumble_remind: int = 3
     stumble_reset_turns: int = 10
     review_after_turns: int = 3
+    # Three lease periods: a working heads-down seat renews at least once per lease_s, so
+    # this cannot elapse for a seat that is merely busy (docs/notes/grab-bag-plan.md item 3).
+    failover_grace_s: int = 3600
     # Below the shortest default harness limit measured, so no harness needs configuring
     # (docs/notes/harness-limits.md).
     wait_hold_s: int = 150
@@ -151,6 +160,11 @@ LIMIT_INFO: dict[str, LimitInfo] = {
     "review_after_turns": LimitInfo(
         True, 0, "Turns after a reported compaction before the seat reviews its posts"
     ),
+    "failover_grace_s": LimitInfo(
+        True,
+        1,
+        "Seconds of silence before a seat's claimed tasks are released to open",
+    ),
     "wait_hold_s": LimitInfo(True, 1, "Longest hold of one waiting call, in seconds"),
     "history_page": LimitInfo(
         True, 1, "Most entries returned by one join or transcript read"
@@ -158,7 +172,9 @@ LIMIT_INFO: dict[str, LimitInfo] = {
     "max_seats": LimitInfo(False, 1, "Most agent seats in a session"),
     "verbose": LimitInfo(True, 0, "Print per-call detail to the console"),
     "random_first": LimitInfo(
-        True, 0, "After a start, goal change or resume, begin the next round at a random seat"
+        True,
+        0,
+        "After a start, goal change or resume, begin the next round at a random seat",
     ),
 }
 
