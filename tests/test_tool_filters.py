@@ -28,6 +28,26 @@ if str(SCRIPTS_DIR) not in sys.path:
 import noise_report
 import tool_filters
 
+# Variables the shims set or read to decide whether a call is nested or opted
+# out. A test run launched through a shim inherits them, so they are removed
+# from every subprocess environment the tests build.
+_SHIM_STATE_VARS = ("ROUNDTABLE_IN_SHIM", "ROUNDTABLE_SHIMS_DISABLE")
+
+
+def _isolated_env() -> dict[str, str]:
+    """Return a copy of the process environment with no shim state in it.
+
+    Returns:
+        The current environment, minus the variables the shims use to mark a
+        nested or disabled call, so a subprocess behaves the same whether the
+        test run itself started through a shim or not.
+    """
+    env = dict(os.environ)
+    for name in _SHIM_STATE_VARS:
+        env.pop(name, None)
+    return env
+
+
 # Output filter tests
 
 
@@ -126,7 +146,7 @@ def test_generic_wrapper_logs_sizes_preserves_output_and_exit_code(
     tmp_path: Path,
 ) -> None:
     log_path = tmp_path / "noise.jsonl"
-    env = dict(os.environ)
+    env = _isolated_env()
     env["ROUNDTABLE_NOISE_LOG"] = str(log_path)
 
     res = subprocess.run(
@@ -335,7 +355,7 @@ def test_path_shim_strips_shim_dir_preserves_streams_and_skips_nested_log(
 
     log_path = tmp_path / "noise.jsonl"
     shims_dir = SCRIPTS_DIR / "shims"
-    env = dict(os.environ)
+    env = _isolated_env()
     env["PATH"] = f"{shims_dir}{os.pathsep}{real_bin}{os.pathsep}{env.get('PATH', '')}"
     env["ROUNDTABLE_NOISE_LOG"] = str(log_path)
 
@@ -408,7 +428,7 @@ def test_path_shim_streams_output_before_process_exits(tmp_path: Path) -> None:
 
     log_path = tmp_path / "noise.jsonl"
     shims_dir = SCRIPTS_DIR / "shims"
-    env = dict(os.environ)
+    env = _isolated_env()
     env["PATH"] = f"{shims_dir}{os.pathsep}{real_bin}{os.pathsep}{env.get('PATH', '')}"
     env["ROUNDTABLE_NOISE_LOG"] = str(log_path)
 
