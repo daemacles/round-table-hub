@@ -17,3 +17,5 @@ spike/*.log
 
 # Wrapper noise telemetry appended locally during runs.
 /.tool-noise.jsonl
+scripts/seat_watchdog.local.toml
+.seat-watchdog.jsonl
