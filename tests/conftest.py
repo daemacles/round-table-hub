@@ -27,6 +27,22 @@ from mcp import Client
 from roundtable.restart_vote import REPO_ENV
 
 
+@pytest.fixture(autouse=True)
+def _no_inherited_hub_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Removes every hub setting the launching shell passed in, before each test.
+
+    A seat runs pytest from a harness that may set shim, seat, hub-address or
+    merge-repository variables. Left in place they change what the code under test
+    does, so a suite could pass or fail depending on who launched it. A test that
+    needs one of them sets it itself with `monkeypatch.setenv`.
+
+    Args:
+        monkeypatch: Restores the removed variables when the test ends.
+    """
+    for name in [n for n in os.environ if n.startswith("ROUNDTABLE_")]:
+        monkeypatch.delenv(name)
+
+
 @pytest.fixture
 def anyio_backend() -> str:
     """Runs async tests on asyncio, the loop the hub itself uses."""
