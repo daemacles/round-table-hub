@@ -403,8 +403,11 @@ def test_a_seat_working_heads_down_keeps_the_others_passing_from_a_catch_up() ->
 
 
 def test_task_heads_down_pause_does_not_truncate_later_catchup() -> None:
-    """A pause waiting on a task lease is transient too, so a later catch-up
-    still covers the work that came before it."""
+    """A pause that waits on a task lease leaves the next catch-up's stretch whole.
+
+    That pause is transient, so a later catch-up still covers the work that came
+    before it.
+    """
     from roundtable import messages
 
     engine, stored, clock, keys = seated(3)
