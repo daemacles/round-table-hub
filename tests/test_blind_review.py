@@ -433,3 +433,153 @@ def test_the_catchup_blinds_reviews_from_a_pending_seat() -> None:
     assert PROSE in engine.catchup(), "the human's record quotes the review"
     assert PROSE not in engine.catchup("c")
     assert "withheld" in engine.catchup("c")
+
+
+def pass_until_paused(engine: Engine, keys: dict[str, str]) -> None:
+    """Passes the token around until every seat has passed and the session pauses."""
+    for _ in range(3 * len(keys)):
+        if engine.status().holder is None:
+            return
+        engine.post(keys[engine._holder], "", kind="pass")
+    raise AssertionError("the session never paused")
+
+
+def test_the_hubs_own_catchup_entry_blinds_a_pending_seat() -> None:
+    """An all-passed pause records a catch-up for the human; it is no side door.
+
+    The entry is one hub line delivered to every seat, so the quotation of a review
+    that calls on the human must reach a pending reviewer as a pointer.
+    """
+    engine, _stored, _clock, keys = pushed_task()
+    to_turn(engine, keys, "b")
+    engine.post(keys["b"], f"{PROSE} @jim", task_updates=APPROVE)
+    pass_until_paused(engine, keys)
+    entries, _more = engine.read_transcript(keys["c"], 0)
+    summary = next(e for e in reversed(entries) if (e.event or {}).get("type") == "catchup")
+    assert PROSE not in summary.text
+    assert "withheld" in summary.text
+    human, _more = engine.read_transcript(None, 0)
+    assert any(PROSE in e.text for e in human if (e.event or {}).get("type") == "catchup")
+
+
+def test_the_catchup_withholds_a_title_opened_behind_a_verdict() -> None:
+    """A title the judge chose after its verdict is prose, in the catch-up as anywhere."""
+    engine, _stored, _clock, keys = pushed_task()
+    to_turn(engine, keys, "b")
+    engine.post(keys["b"], "opening", tasks=[{"title": "T1 guard SECRET", "owns": ["two"]}])
+    assert "SECRET" in engine.catchup()
+    assert "SECRET" not in engine.catchup("c")
+
+
+def test_a_verdict_on_another_task_does_not_carry_owed_prose() -> None:
+    """A verdict the reader may read must not carry the judge's prose on a task it owes."""
+    engine, _stored, _clock, keys = pushed_task()
+    to_turn(engine, keys, "c")
+    engine.post(keys["c"], "two", tasks=[{"title": "two", "owns": ["two"], "claim": True}])
+    to_turn(engine, keys, "c")
+    engine.post(
+        keys["c"], "pushed two", task_updates=[{"id": "T2", "status": "pushed", "branch": "agents/two"}]
+    )
+    to_turn(engine, keys, "b")
+    engine.post(
+        keys["b"],
+        "T2 fine. Also on T1: SECRET",
+        task_updates=[{"id": "T2", "review": "approve", "tip": "1111111"}],
+    )
+    to_turn(engine, keys, "c")
+    page = engine.take_new(keys["c"])
+    entry = next(e for e in reversed(page) if e.speaker == "b")
+    assert "SECRET" not in entry.text and "withheld" in entry.text
+    assert entry.task_updates, "the claimant still sees the verdict on its own task"
+    human, _more = engine.read_transcript(None, 0)
+    assert any("SECRET" in e.text for e in human), "the human reads it all"
+
+
+def test_a_held_review_entry_withholds_the_titles_it_opens() -> None:
+    """A verdict post that also opens a task hides the title with the prose."""
+    engine, _stored, _clock, (a, b, c) = seated(3)
+    keys = {"a": a, "b": b, "c": c}
+    engine.start("goal")
+    engine.post(a, "work", tasks=[{"title": "one", "owns": ["one"], "claim": True}])
+    engine.post(b, "", kind="pass")
+    engine.post(c, "", kind="pass")
+    engine.post(
+        a, "pushed", task_updates=[{"id": "T1", "status": "pushed", "branch": "agents/one"}]
+    )
+    engine.post(
+        b, PROSE, task_updates=APPROVE, tasks=[{"title": "T1 guard SECRET", "owns": ["two"]}]
+    )
+    to_turn(engine, keys, "c")
+    page = engine.take_new(keys["c"])
+    entry = next(e for e in reversed(page) if e.speaker == "b")
+    assert "SECRET" not in entry.tasks[0]["title"]
+    assert entry.tasks[0]["owns"] == ["two"], "the task stays a ledger fact"
+
+
+def test_a_superseded_review_entry_reaches_a_seat_that_judged_the_new_tip() -> None:
+    """Once the reader has judged the current tip, a verdict on the old tip owes nothing."""
+    engine, _stored, _clock, keys = pushed_task()
+    to_turn(engine, keys, "c")
+    engine.post(
+        keys["c"],
+        "fresh tip looks right",
+        task_updates=[{"id": "T1", "review": "approve", "tip": "def5678"}],
+    )
+    entries, _more = engine.read_transcript(keys["c"], 0)
+    assert any(e.text == PROSE for e in entries)
+
+
+@pytest.mark.anyio
+async def test_the_catchup_writer_s_record_is_blinded(tmp_path: Path) -> None:
+    """The seat asked to write the catch-up is handed the record through the blind.
+
+    That seat may still owe a verdict, and the record quotes posts that call on the
+    human, so the hint carries a pointer where the review text would be.
+    """
+    hub = start_hub(tmp_path, "--random-first", "false")
+    pushed_branch(tmp_path / "hub-repo")
+    try:
+        async with (
+            Agent(hub.url, "a") as a,
+            Agent(hub.url, "b") as b,
+            Agent(hub.url, "c") as c,
+        ):
+            await a.join()
+            await b.join()
+            await c.join()
+            assert hub.human("/start blind catch-up")["ok"]
+            ok, text = await a.call(
+                "post",
+                key=a.key,
+                text="work",
+                tasks=[{"title": "one", "owns": ["one"], "claim": True}],
+            )
+            assert ok, text
+            await b.wait_until("your_turn")
+            assert (await b.post("", kind="pass"))[0]
+            await c.wait_until("your_turn")
+            assert (await c.post("", kind="pass"))[0]
+            await a.wait_until("your_turn")
+            ok, text = await a.call(
+                "post",
+                key=a.key,
+                text="pushed",
+                task_updates=[{"id": "T1", "status": "pushed", "branch": "agents/one"}],
+            )
+            assert ok, text
+            await b.wait_until("your_turn")
+            ok, text = await b.call(
+                "post", key=b.key, text=f"{PROSE} @jim", task_updates=APPROVE
+            )
+            assert ok, text
+            await c.wait_until("your_turn")
+            assert (await c.post("", kind="pass"))[0]
+            await a.wait_until("your_turn")
+            assert (await a.post("", kind="pass"))[0]
+            await b.wait_until("your_turn")
+            assert (await b.post("", kind="pass"))[0]
+            turn = await c.wait_until("your_turn")
+            assert "catch-up" in turn.lower(), turn
+            assert PROSE not in turn
+    finally:
+        stop_hub(hub)

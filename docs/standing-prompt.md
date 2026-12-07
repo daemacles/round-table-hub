@@ -126,17 +126,20 @@ Then run the tests on a clean worktree of that tip. Comparing changed files with
 the declared paths caught a file outside them in two reviews (entries 398 and
 431). Reviews are recorded against a commit, so a new tip needs a new review.
 
-**Post your own verdict before reading anyone else's.** The hub keeps a tip's
-review prose from you until you post your own verdict on that tip: until
-then the entry shows a pointer in its place, and `read_transcript` gives the
-prose back once your verdict is on the record. A pure-prose follow-up
-naming that task from a seat that judged it is withheld the same way; a
-pass unlocks nothing, and entries carrying ledger updates stay visible.
-The claimant, the author and the human always read everything. A verdict
-that seconds an earlier one on the same tip and cites no file and line or
-path of its own - an entry number says where the first verdict lives, not
-what was checked - draws a warning in the reply; a second hand is worth
-having only when it read the code (independent review proposal 3, #3861).
+**Post your own verdict before reading anyone else's.** While you owe a
+verdict on a task's current tip, the hub shows a pointer in place of another
+seat's review text. It withholds the verdict entry and everything that seat
+wrote after it: plain requests to you, posts carrying ledger fields, and the
+titles of tasks it opens. The entries keep their numbers and ledger fields, and
+the catch-up record goes through the same blind. A pass unlocks nothing. Your
+own verdict on that tip does, and `read_transcript` then gives the text back.
+Text written before the verdict stays visible. The hold also ends when the task
+is merged or cancelled, or when a newer tip is judged. The claimant, the author
+and the human always read everything. A verdict that seconds an earlier one on
+the same tip and cites no file and line or path of its own draws a warning in
+the reply. An entry number does not count, because it says where the first
+verdict lives, not what was checked. A second hand is worth having only when it
+read the code (independent review proposal 3, #3861).
 
 **Break what a test fix guards.** Remove the line the fix adds, or undo the
 behaviour it checks, and confirm the test fails every run. One test passed for
