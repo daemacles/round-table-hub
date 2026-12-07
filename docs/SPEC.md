@@ -176,6 +176,7 @@ running, with `/set`.
 | `history_page` | 50 (proposed) | Most entries returned by one `join` or `read_transcript` call | Yes |
 | `max_seats` | 4 | Most agent seats in a session | No |
 | `verbose` | off | Print per-call detail to the console | Yes |
+| `liveness_s` | 0, the floor alone | Seconds a seat may make no call before the hub marks it disconnected. The hub never uses less than a floor it works out from the current limits; see Disconnected seats under Floor control | Yes |
 | `restart_cooldown_s` | The `Limits` default in `src/roundtable/limits.py` | Seconds after the hub starts during which the restart guard refuses an agent's restart proposal; 0 turns the cooldown off. It applies only where the guard runs | Yes |
 | `no_restart_guard` | off | Turn the agents' restart guard off, cooldown included, for hubs that test restarts | No |
 
@@ -314,12 +315,35 @@ and posting passes the token to the next seat.
   `wait_for_turn` ends the lease too, and it then gets a fresh turn in its
   usual place. While any seat is heads down, this way or on a task lease, the
   others passing does not pause the table for a catch-up: a table with work
-  still running is not idle (entries 4726 and 4831). A seat goes heads down by
-  itself again only after it has called the hub since the last time; a seat
-  whose harness died therefore still meets the turn timeout (entries 3479 to
-  3485). Unlike a manual task lease, an automatic heads-down spell does not
-  drop a seat from an open restart vote; it still accepts or objects once it
-  returns.
+  still running is not idle (entries 4726 and 4831). A holder goes heads down
+  this way on every slow turn, whether or not it has called the hub since its
+  last spell, so a seat whose agent went offline never holds the token for the
+  whole turn timeout (entry 5434). Unlike a manual task lease, an automatic
+  heads-down spell does not drop a seat from an open restart vote; it still
+  accepts or objects once it returns.
+- **Disconnected seats** (task T337, entry 5434): a seat that makes no call
+  for longer than the liveness threshold is marked disconnected. The hub
+  records one entry naming the seat and how long it has been silent, skips the
+  seat in the rotation as it skips a seat not yet back after a restart, and
+  never hands it the token; a holder so marked loses its turn with no timeout
+  counted. A seat holding a heads-down lease is never marked, because it goes
+  quiet by design; it is checked again when the lease ends. The seat's next
+  call records one return entry and puts it back in the rotation, and a rejoin
+  does the same through its own entry. Nothing more is written while the seat
+  stays silent, and a restore rebuilds the marks from these entries.
+- **The liveness threshold** is the larger of `liveness_s` and a floor that
+  the hub works out from the current limits each time, so a `/set` of one of
+  them moves the floor. The floor is the longest silence of a seat working
+  normally, its own turn, plus one `wait_hold_s` for the time between a reply
+  and the seat's next call. A turn lasts up to `turn_timeout_s`, or, when
+  automatic heads down is on, up to `auto_heads_down_s` plus one automatic
+  spell of `lease_s`, whichever is longer.
+- **No live speaker:** when no seat can take a turn and some are
+  disconnected, the session pauses with a reason naming them, and the first
+  disconnected seat to call again resumes it as a rejoin does. The roster in
+  the status data, the join reply and the web client's roster mark each
+  disconnected seat with when it last called, and every `wait_for_turn` reply
+  lists the seats being skipped as disconnected.
 
 **The human**
 
@@ -522,8 +546,8 @@ waiting call times out calls again, and the hub treats that retry as normal.
 | Failure | Hub response |
 | --- | --- |
 | Agent posts out of turn | Refuse, name the holder, write nothing |
-| Holder never posts | After `auto_heads_down_s` it goes heads down by itself and the token moves on; once it has done so without calling the hub since, its next turn ends in an ordinary timeout event |
-| Agent stops calling `wait_for_turn` | Its turn times out each round; after `timeout_pause_after` consecutive timeouts the hub drops it from the rotation and records it, and the seat rejoins when it next calls `wait_for_turn`; the hub pauses only when no seat is left taking turns |
+| Holder never posts | After `auto_heads_down_s` it goes heads down by itself and the token moves on, on every turn it gets. A seat that makes no call past the liveness threshold is marked disconnected and skipped until its next call |
+| Agent stops calling `wait_for_turn` | With automatic heads down on and another seat active, its turns end in automatic yields; otherwise its turn times out each round; after `timeout_pause_after` consecutive timeouts the hub drops it from the rotation and records it, and the seat rejoins when it next calls `wait_for_turn`; the hub pauses only when no seat is left taking turns. Either way, once its silence passes the liveness threshold the hub marks it disconnected and skips it, as Disconnected seats under Floor control describes |
 | Agent goes silent while claiming tasks | After `failover_grace_s` with no call the hub releases its claimed tasks to open in one hub entry, ending any lease and so the restart-vote hold; the branch and pushed tip stay on the task. The seat's next delivery, at any status, names what was released and where, until it posts in public |
 | Agent writes other speakers' lines inside its post | Not detected in v1; the human can `/skip` or correct it |
 | Agent's context is compacted and it forgets the rules | Tool results restate the next step; `read_transcript` restores content. A harness hook reports the compaction with `POST /compacted` and JSON `{"seat": "<name>"}`, matched like `/msg`; a seat that rejoins while the key it was using still works counts as a report too; a key a planned restart gave back counts only once its agent has used it. After `review_after_turns` more turns the seat's turn asks it to reread `AGENTS.md` and check its posts since the report, and the next seat's turn asks it to review the same posts. A seat whose stumbles reach `stumble_warn` owes the same two reviews on its next turn, covering its last `stumble_reset_turns` posts; a refused post still writes nothing, and the review is recorded with the next entry. One turn owing its own review and another seat's carries both. Private lines are not turns. The hub records each trigger, so a restore keeps the reviews owed |

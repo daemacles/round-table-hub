@@ -10,8 +10,9 @@ to 3485):
 - a post from the yielded seat is refused without penalty, echoes the draft, and points
   to `wait_for_turn`;
 - other seats passing meanwhile does not pause the table over a stretch with a catch-up;
-- re-arm rule: a seat yields by itself only if it has called the hub since its last
-  automatic yield, so a seat whose harness died still reaches the ordinary turn timeout;
+- a holder yields whether or not it has called the hub since its last automatic yield;
+  a seat whose harness died is ended by the liveness check, not the turn timeout
+  (transcript entry 5434, which replaced the earlier re-arm rule);
 - the yield is a transcript event, so a restore rebuilds it.
 
 Tested at engine level with a fake clock.
@@ -164,13 +165,20 @@ def test_others_passing_meanwhile_does_not_close_the_stretch() -> None:
     assert engine.status().holder == "a"
 
 
-# ----- The re-arm rule: a dead seat still times out -----
+# ----- A dead seat yields every turn until liveness skips it -----
 
 
-def test_a_seat_that_never_called_back_gets_an_ordinary_turn() -> None:
+def test_a_seat_that_never_called_back_yields_again_and_is_disconnected() -> None:
+    """A silent seat yields on its next turn too, and liveness ends it, never a timeout.
+
+    The human reported a silent seat holding the token for the whole turn timeout after
+    its first yield (transcript entry 5434).
+    """
     # A lease shorter than the threshold lapses before b has held the token long
     # enough to yield too.
-    engine, stored, clock, (_a, b, c) = started(lease_s=20, turn_timeout_s=600)
+    engine, stored, clock, (_a, b, c) = started(
+        lease_s=20, turn_timeout_s=600, max_rounds=0
+    )
     let_a_think(engine, clock)
     # a makes no call at all while its lease lapses and b and c talk.
     clock.advance(20)
@@ -180,12 +188,25 @@ def test_a_seat_that_never_called_back_gets_an_ordinary_turn() -> None:
     assert engine.status().holder == "a"
 
     let_a_think(engine, clock)
-    assert engine.status().holder == "a"
-    assert len([e for e in events(stored, "heads_down") if e.event.get("auto")]) == 1
+    assert engine.status().holder == "b"
+    assert len([e for e in events(stored, "heads_down") if e.event.get("auto")]) == 2
 
-    clock.advance(600)
-    engine.tick()
-    assert [e.event["name"] for e in events(stored, "timeout")] == ["a"]
+    # b and c pass at once each time, so the table waits for a's lapses; a stays silent
+    # until the hub disconnects it.
+    keys = {"b": b, "c": c}
+    for _ in range(200):
+        if events(stored, "disconnected"):
+            break
+        holder = engine.status().holder
+        if holder in keys:
+            engine.post(keys[holder], "", kind="pass")
+            continue
+        deadline = engine.next_deadline()
+        assert deadline is not None
+        clock.now = max(clock.now, deadline)
+        engine.tick()
+    assert [e.event["name"] for e in events(stored, "disconnected")] == ["a"]
+    assert not events(stored, "timeout")
 
 
 def test_a_seat_that_called_back_can_yield_again() -> None:

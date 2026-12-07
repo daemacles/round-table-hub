@@ -824,42 +824,39 @@ def test_auto_heads_down_skips_when_disabled_or_alone() -> None:
     assert len(events(stored, "heads_down")) == 1  # only b's manual lease
 
 
-def test_auto_heads_down_rearm_prevents_dead_seat_loop() -> None:
-    """After auto-yield + lease lapse without any call, a dead seat hits real timeouts."""
+def test_a_dead_seat_yields_every_turn_until_liveness_skips_it() -> None:
+    """A seat that never calls yields on each turn, and liveness, not a timeout, ends it.
+
+    Replaces the re-arm rule, under which a dead seat held the whole turn timeout after
+    its first yield; the human reported that as a seat not going heads down
+    (transcript entry 5434).
+    """
     engine, stored, clock, (a, b) = seated(
         2, auto_heads_down_s=30, lease_s=60, turn_timeout_s=100, timeout_pause_after=1
     )
     engine.start("goal")
-    clock.advance(30)
-    engine.tick()
-    assert engine.heads_down_until("a") is not None
+    # b answers every turn it gets, so only a falls silent; the hub's own deadlines
+    # drive the clock.
+    for _ in range(50):
+        if events(stored, "disconnected"):
+            break
+        if engine.status().holder == "b":
+            engine.post(b, "", kind="pass")
+            continue
+        deadline = engine.next_deadline()
+        assert deadline is not None
+        clock.now = max(clock.now, deadline)
+        engine.tick()
 
-    # b passes so it stays out of trouble while clock advances to lapse a's lease.
-    engine.post(b, "", kind="pass")
-    assert engine.state is State.PAUSED
+    assert [e.event["name"] for e in events(stored, "disconnected")] == ["a"]
+    auto = [e for e in events(stored, "heads_down") if e.event.get("auto")]
+    assert len(auto) >= 2
+    assert not events(stored, "timeout")
+    assert not events(stored, "timeout_skip")
 
-    # Lease lapses while a stays silent and makes no hub call, so auto-yield stays disarmed.
-    clock.advance(60)
-    engine.tick()
-    assert engine.state is State.RUNNING
-    assert engine.heads_down_until("a") is None
-    if engine.turn_context(b)["holder"] == "b":
-        engine.post(b, "back to a")
-    assert engine.turn_context(b)["holder"] == "a"
-
-    clock.advance(30)
-    engine.tick()
-    # Did not auto-yield again; still holding token until turn_timeout_s.
-    assert engine.turn_context(b)["holder"] == "a"
-    assert engine.heads_down_until("a") is None
-
-    clock.advance(70)
-    engine.tick()
-    assert [e.event["name"] for e in events(stored, "timeout")] == ["a"]
-    assert [e.event["name"] for e in events(stored, "timeout_skip")] == ["a"]
-
-    # Calling back clears timeout_skip and re-arms auto-yield for future turns.
-    assert engine.status_for(a) in (TurnStatus.WAITING, TurnStatus.YOUR_TURN)
+    # Calling back returns the seat, and it yields again on a slow turn.
+    assert engine.status_for(a) is TurnStatus.WAITING
+    assert [e.event["name"] for e in events(stored, "reconnected")] == ["a"]
     if engine.turn_context(b)["holder"] == "b":
         engine.post(b, "giving a another turn")
     assert engine.turn_context(b)["holder"] == "a"

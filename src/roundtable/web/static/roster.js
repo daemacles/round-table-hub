@@ -13,7 +13,7 @@ import { formatTime } from "./time.js";
  * Computes the primary status badge descriptor for a roster seat in trust-precedence order.
  *
  * A seat's badge reflects the first hub-known condition among `vacant`, `your turn`, `leaving`,
- * `heads down`, `skipped`, `quiet`, and `waiting - passed`.
+ * `heads down`, `disconnected`, `skipped`, `quiet`, and `waiting - passed`.
  *
  * @param {object} seat Seat status entry from `/status` roster data.
  * @param {object} s Session status snapshot containing `holder` and `deadline`.
@@ -71,6 +71,17 @@ export function seatBadge(seat, s, nowMs, quietAfterMs) {
       label: "heads down",
       cls: "bg-cyan-950/70 border-cyan-700/70 text-cyan-200",
       title: `Working elsewhere; back in rotation after ${formatTime(seat.heads_down_until)}`,
+      dim: true,
+    };
+  }
+  if (seat.disconnected === true) {
+    // The hub marked the seat disconnected: it made no call for longer than any working
+    // seat stays silent, so the rotation passes over it until its next call (docs/SPEC.md,
+    // Failure handling). Unlike `quiet`, this is a fact the hub holds, not an inference.
+    return {
+      label: "disconnected",
+      cls: "bg-rose-950/70 border-rose-800/80 text-rose-300",
+      title: `No call since ${lastSeen}; skipped in the rotation until it calls again`,
       dim: true,
     };
   }

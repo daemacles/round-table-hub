@@ -64,6 +64,10 @@ class Limits:
             refuses an agent's restart proposal. The guard runs only on a hub serving a git
             repository and started without `--no-restart-guard`; the human's `/restart` is
             never held. Zero turns the cooldown off and leaves the guard's code check on.
+        liveness_s: Seconds a seat may go without calling the hub before it counts as
+            disconnected and is skipped in the rotation. The hub never uses less than a floor
+            it works out from the other limits, the longest silence of a seat that is working
+            normally, so zero means the floor alone; see `Engine.liveness_threshold`.
     """
 
     max_rounds: int = 20
@@ -92,6 +96,8 @@ class Limits:
     # proposal 4; gold-list task F10, transcript entries 3927 and 3941).
     # RATIONALE-UNKNOWN: why this length; it is a starting value for Jim to tune.
     restart_cooldown_s: int = 600
+    # The floor already covers every normal silence, so the default adds nothing to it.
+    liveness_s: int = 0
 
     def as_dict(self) -> dict[str, Any]:
         """Returns every limit as a name-to-value mapping, in declaration order."""
@@ -196,6 +202,11 @@ LIMIT_INFO: dict[str, LimitInfo] = {
         True,
         0,
         "Seconds after the hub starts before agents may propose a restart; 0 is off",
+    ),
+    "liveness_s": LimitInfo(
+        True,
+        0,
+        "Seconds without a call before a seat is disconnected; never below the hub's floor",
     ),
 }
 
