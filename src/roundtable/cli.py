@@ -18,7 +18,7 @@ import sys
 import time
 from pathlib import Path
 
-from roundtable import hub_ports, logfile, notify, transcript
+from roundtable import hub_ports, key_store, logfile, notify, transcript
 from roundtable.console import Console
 from roundtable.engine import Engine, Refusal
 from roundtable.limits import DEFAULTS, LIMIT_INFO, LimitError, Limits
@@ -152,6 +152,7 @@ def main(argv: list[str] | None = None) -> int:
                 clock=time.time,
                 log=console.info,
                 queue=hub_ports.FileHumanQueue(_queue_path(path), console.warn),
+                keys=key_store.load(key_store.path_for(path)),
             )
             for name, value in given.items():
                 if LIMIT_INFO[name].runtime:
@@ -194,6 +195,10 @@ def main(argv: list[str] | None = None) -> int:
     ) as exc:
         console.warn(f"error: {exc}")
         return EXIT_CANNOT_START
+
+    # Every working key goes beside the transcript, so a planned restart can give them back.
+    keys_path = key_store.path_for(path)
+    engine.key_sink = lambda keys: key_store.save(keys_path, keys)
 
     # Merges made while the hub was stopped would otherwise leave their tasks blocking others.
     merged, warnings = reconcile_merged(

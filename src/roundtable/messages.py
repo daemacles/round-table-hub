@@ -44,6 +44,11 @@ def ev_joined(name: str, seat: int, description: str, enters_round: int | None) 
     return f"{name} joined in seat {seat}: {description.rstrip().rstrip('.')}.{when}"
 
 
+def ev_key_kept(name: str) -> str:
+    """Returns the text recorded when an agent is back after a planned restart with its key."""
+    return f"{name} is back with the key it held before the restart."
+
+
 def ev_rejoined(name: str) -> str:
     """Returns the text recorded when an agent reconnects and reclaims its seat."""
     return f"{name} rejoined and reclaimed its seat."
@@ -148,8 +153,19 @@ def ev_ended(reason: str) -> str:
     return f"Session ended: {reason}"
 
 
-def ev_reopened() -> str:
-    """Returns the text recorded when a restarted hub reopens a session."""
+def ev_reopened(keys_kept: bool = False) -> str:
+    """Returns the text recorded when a restarted hub reopens a session.
+
+    Args:
+        keys_kept: True when the restart was planned and seats kept their keys, so an
+            agent carries on with its old key instead of joining again.
+    """
+    if keys_kept:
+        return (
+            "The hub restarted as planned and reopened this session, paused. Seats keep "
+            "their keys: call wait_for_turn with yours, and join again under the same name "
+            "only if it is refused."
+        )
     return "The hub restarted and reopened this session, paused. Agents must join again under the same names."
 
 
@@ -1516,13 +1532,13 @@ def ev_compacted(name: str, source: str, after: int) -> str:
     Args:
         name: The seat that compacted.
         source: `hook` when its harness reported it, `rejoin` when the hub inferred it from
-            the seat rejoining without a hub restart.
+            the seat joining again while the key it was using still worked.
         after: Turns the seat takes before its self-review.
     """
     how = (
         "reported a context compaction"
         if source == "hook"
-        else "rejoined without a hub restart, which the hub treats as a context compaction"
+        else "rejoined while its key still worked, which the hub treats as a context compaction"
     )
     return (
         f"{name} {how}. After {after} more turns it reviews its posts since this entry, "

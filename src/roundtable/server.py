@@ -875,7 +875,8 @@ class Hub:
         if self._stopping:
             return
         self._stopping = True
-        self.engine.record_stop()
+        # A stop that `request_restart` began is planned, so the seats keep their keys.
+        self.engine.record_stop(planned=self.restart_requested)
         self.console.info("interrupt: answering open waits and stopping")
         self.notify()
         self._closing = asyncio.get_event_loop().create_task(self._close_mcp_streams())

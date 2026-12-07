@@ -146,7 +146,8 @@ class Seat:
         timed_out: True once the seat has timed out `timeout_pause_after` times in a row
             and is skipped in the rotation until it calls `status_for` again.
         last_seen: When the agent last made a call with its key, in Unix-epoch seconds; `None`
-            since a restart until it calls again.
+            since a restart until it calls again. A seat holding a key with no `last_seen`
+            kept that key through a planned restart and has not used it yet.
         auto_armed: Whether the seat can go heads down automatically on a slow turn; cleared
             when an auto-yield fires and set again on any authenticated hub call.
         auto_return_seq: Sequence number of an unacknowledged automatic heads-down event,
@@ -394,6 +395,10 @@ class Engine:
         self.on_idle_pause: Callable[[], None] | None = None
         # Previous keys replaced by a subsequent join in this process: key -> (seat name, ts).
         self._replaced_keys: dict[str, tuple[str, float]] = {}
+        # Receives every seated agent's key, by seat name, whenever the set of working keys
+        # changes, so a planned restart can give them back (`roundtable.key_store`). The
+        # command line wires it beside the transcript; `None` keeps keys in this process.
+        self.key_sink: Callable[[dict[str, str]], None] | None = None
         # Unix-epoch timestamp when `restore` reopened this session, or `None` if fresh.
         self._reopened_at: float | None = None
         # Incremented on every change, so the server can tell waiters something happened.
@@ -464,10 +469,13 @@ class Engine:
             if twins:
                 raise Refusal(messages.refuse_name_case_clash(name, twins[0]))
         rejoined = seat is not None
-        # A seat that still held a key never left through a hub restart, so its agent lost
-        # the connection on its own side; the hub treats that as a context compaction when
-        # no harness hook reported one (docs/notes/grab-bag-plan.md, item 6).
-        lost_context = seat is not None and bool(seat.key)
+        # A seat that still held a working key never left through a hub restart, so its
+        # agent lost the connection on its own side; the hub treats that as a context
+        # compaction when no harness hook reported one (docs/notes/grab-bag-plan.md, item 6).
+        # A key kept through a planned restart and not used since says nothing was lost.
+        lost_context = (
+            seat is not None and bool(seat.key) and seat.last_seen is not None
+        )
         rejoin_warning = ""
         now = self._clock()
         if seat is not None:
@@ -543,6 +551,7 @@ class Engine:
         # deliver only what happens after this join.
         seat.cursor = self._last_seq()
         seat.lookahead_cursor = seat.cursor
+        self._store_keys()
         return JoinResult(
             key=key,
             seat=self._seats.index(seat) + 1,
@@ -964,6 +973,8 @@ class Engine:
         if self._state is State.ENDED:
             raise Refusal(messages.refuse_ended())
         seat.leaving = True
+        # Dropped from the stored keys now, so no restart can give a leaver its key back.
+        self._store_keys()
         if self._holder == seat.name:
             self._boundary()
         elif self._holder is None:
@@ -1415,12 +1426,27 @@ class Engine:
         why = reason or messages.reason_human_end()
         self._system(messages.ev_ended(why), {"type": "end", "reason": why})
 
-    def record_stop(self) -> None:
+    def record_stop(self, planned: bool = False) -> None:
         """Records that the hub process is stopping, so the transcript explains the gap.
 
         Does nothing once the session has ended. A restarted hub reopens the session paused.
+
+        Args:
+            planned: True when the hub stops to restart in place, because the agents agreed
+                or the human asked. The restarted hub then gives each seat its key back.
+                False for any other stop, after which every agent must join again.
+
+        Side effects:
+            A planned stop first removes the seats that asked to leave and stores the keys
+            of those that stay, so a leaver's key does not survive the restart.
         """
-        if self._state is not State.ENDED:
+        if self._state is State.ENDED:
+            return
+        if planned:
+            self._remove_leavers()
+            self._store_keys()
+            self._system(messages.ev_stopping(), {"type": "stop", "planned": True})
+        else:
             self._system(messages.ev_stopping(), {"type": "stop"})
 
     # ----- Time ------------------------------------------------------------------------------
@@ -1691,11 +1717,14 @@ class Engine:
         clock: Callable[[], float],
         log: Callable[[str], None] | None = None,
         queue: HumanQueue | None = None,
+        keys: dict[str, str] | None = None,
     ) -> Engine:
         """Rebuilds a session from its transcript after a restart, in the paused state.
 
-        Seats keep their names, order and rounds, but their keys are not stored, so every agent
-        must join again under its old name. The human resumes the session when ready.
+        Seats keep their names, order and rounds. After a planned restart, each seat named
+        in the stored keys keeps its key, and its agent's first call with it brings the
+        seat back without a join. After any other stop every agent must join again under
+        its old name. The first seat back resumes the session, or the human does.
 
         Args:
             entries: The session's transcript, as read from its file.
@@ -1709,6 +1738,10 @@ class Engine:
                 of a session whose queue lived only in memory: nothing to adopt, nothing lost.
                 Whether the session reopens running, paused, in the lobby or ended, the store is
                 wired and read, because a path that skipped it would lose a message in silence.
+            keys: Seat keys stored before the stop, by seat name, as `roundtable.key_store`
+                reads them. Used only when the transcript records that the hub stopped for a
+                restart the agents agreed to or the human asked for, and only for seats
+                still seated. `None` means none were stored.
 
         Raises:
             ValueError: The transcript is empty or does not start with a session-start event.
@@ -1724,6 +1757,8 @@ class Engine:
         ended = False
         # The agreement behind the restart this restore follows, if the agents agreed to it.
         agreed: dict[str, Any] | None = None
+        # Whether the last stop before this restore was a restart in place; see `record_stop`.
+        planned = False
         for entry in entries:
             if entry.to is None:
                 engine._apply(entry)
@@ -1757,8 +1792,11 @@ class Engine:
                 ended = True
             elif kind == rv.EV_AGREED:
                 agreed = ev
+            elif kind == "stop":
+                planned = bool(ev.get("planned"))
             elif kind == "reopen":
                 agreed = None
+                planned = False
         # The transcript does not record what each agent was sent, so assume an agent had seen
         # everything up to its own latest post or join; a rejoin then resends only what follows.
         for entry in entries:
@@ -1782,8 +1820,17 @@ class Engine:
             engine._state = State.ENDED
             return engine
         engine._reopened_at = clock()
+        # Only a planned restart hands keys back; gold-list task F9 requires a crash or any
+        # other stop to void them. A kept key stays unused, so its seat is away until called.
+        kept = 0
+        if agreed is not None or planned:
+            for seat in engine._seats:
+                stored_key = (keys or {}).get(seat.name)
+                if stored_key:
+                    seat.key = stored_key
+                    kept += 1
         if engine._state is State.LOBBY:
-            engine._system(messages.ev_reopened(), {"type": "reopen"})
+            engine._system(messages.ev_reopened(kept > 0), {"type": "reopen"})
             return engine
         # Resume at the first seat still to take its turn this round. Seats that left are
         # already gone from the rotation, so a departed last speaker cannot end the round early.
@@ -1806,7 +1853,7 @@ class Engine:
                 messages.ev_restart_cancelled(HUB, why),
                 {"type": rv.EV_CANCELLED, "by": HUB, "reason": why},
             )
-        engine._system(messages.ev_reopened(), {"type": rv.EV_REOPEN})
+        engine._system(messages.ev_reopened(kept > 0), {"type": rv.EV_REOPEN})
         if agreed is not None:
             engine._restore_leases(agreed)
         engine._resume_on_rejoin = True
@@ -2775,11 +2822,29 @@ class Engine:
             )
 
     def _absent(self) -> set[str]:
-        """Returns the seats restored from the transcript whose agents have not rejoined.
+        """Returns the seats restored from the transcript whose agents have not come back.
 
-        A restored seat has no key until its agent joins again, so it cannot take a turn.
+        A restored seat has no key until its agent joins again, and one whose key was kept
+        through a planned restart is away until its agent first uses it. Neither can take
+        a turn before then.
         """
-        return {s.name for s in self._seats if not s.key}
+        return {s.name for s in self._seats if not s.key or s.last_seen is None}
+
+    def _store_keys(self) -> None:
+        """Hands every staying seat's key to the key sink, when the command line set one.
+
+        A seat marked as leaving is left out. A failed write is logged and otherwise
+        ignored: the keys only spare the seats a rejoin, so losing them must not stop a
+        join, a leave or a stop.
+        """
+        if self.key_sink is None:
+            return
+        try:
+            self.key_sink(
+                {s.name: s.key for s in self._seats if s.key and not s.leaving}
+            )
+        except OSError as exc:
+            self._log(f"cannot store seat keys: {exc}")
 
     def _timed_out(self) -> set[str]:
         """Returns the seats skipped for repeated timeouts, until each asks for its turn.
@@ -3271,6 +3336,8 @@ class Engine:
 
         Side effects:
             Records the time as the seat's `last_seen`, since every agent call passes here.
+            The first call with a key kept through a planned restart records the seat as
+            back and resumes a session paused for want of a speaker.
 
         Raises:
             Refusal: No seat has this key; names a replacing join timestamp from this
@@ -3278,8 +3345,17 @@ class Engine:
         """
         for seat in self._seats:
             if seat.key and secrets.compare_digest(seat.key, key):
+                returning = seat.last_seen is None
                 seat.last_seen = self._clock()
                 seat.auto_armed = True
+                if returning:
+                    # The first call with a key kept through a planned restart: the seat is
+                    # back without joining, so record that and resume as a rejoin would.
+                    self._system(
+                        messages.ev_key_kept(seat.name),
+                        {"type": "key_kept", "name": seat.name},
+                    )
+                    self._resume_if_idle_paused()
                 return seat
         replaced = self._replaced_keys.get(key)
         if replaced is not None:
