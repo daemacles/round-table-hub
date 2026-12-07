@@ -21,6 +21,7 @@ I'll put ideas here as they come to me.
 1. architecture and protocol diagrams: tasks, round table.
 1. Statecharts for roundtable-hub control flow
 1. sqlite3 for tracking tasks, asks, ...
+1. Mine github bug reports that were solved. categorize them.
 
 ## Notes
 
