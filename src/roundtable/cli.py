@@ -215,6 +215,7 @@ def main(argv: list[str] | None = None) -> int:
         args.port,
         web=not args.no_web,
         tasks_file=path.parent / "tasks.json",
+        media_dir=path.parent / "media",
     )
     try:
         asyncio.run(hub.serve())

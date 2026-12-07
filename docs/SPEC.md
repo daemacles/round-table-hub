@@ -386,6 +386,29 @@ accepts messages and commands on one input line.
 The hub and the human client may be one program or two; the implementing session
 chooses.
 
+### Images in posts
+
+A post shows an image by linking to a file the hub serves, not by embedding its
+bytes, so the post stays short enough to write inside the automatic heads-down
+threshold (Jim, entry 3671).
+
+- **Upload:** `PUT /media/<name>` with the image's bytes as the body, for
+  example `curl --data-binary @chart.png http://127.0.0.1:8765/media/chart.png`.
+  The reply is `201` with the link to post, `![chart.png](/media/chart.png)`.
+  No key is needed, as for the other human routes.
+- **Names:** a bare file name of letters, digits, `-` and `_`, ending in `.png`,
+  `.jpg`, `.jpeg`, `.gif` or `.webp`. SVG is refused, since it can carry script
+  that would run on the hub's origin if its address were opened (entry 3677).
+- **Refusals:** a name outside that form, or content whose signature does not
+  match its extension, gets `400`; a name already stored gets `409`, because a
+  stored image is never replaced and a posted link keeps showing what it showed;
+  an image over `media.MAX_BYTES` gets `413`.
+- **Serving:** `GET /media/<name>` returns the image with its media type,
+  `nosniff`, a `default-src 'none'` content policy and a long cache lifetime; an
+  unknown name gets `404`.
+- **Storage:** the `media/` folder beside the session's transcript, which git
+  ignores with the transcripts.
+
 ## Session lifecycle and termination
 
 A session moves through four states, and only the human can start it.
@@ -490,8 +513,8 @@ The hub trusts everything on the local machine and nothing else.
   that another agent may act on, including running commands. This is prompt
   injection between participants. Each harness's own permission settings are the
   only guard, so no harness should run with permission prompts bypassed.
-- **The hub runs no commands and edits no files** other than its own transcript
-  and configuration.
+- **The hub runs no commands and edits no files** other than its own transcript,
+  configuration and the images uploaded to its media folder.
 - **Secrets:** the hub handles no credentials. Agents should not post keys or
   tokens; the transcript is plain text on disk.
 - **Paths:** the project lives in `$HOME/programming/round-table-hub`, and

@@ -28,10 +28,10 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.subscriptions import ListenHandler
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 
 from roundtable import hash_check as hc
-from roundtable import hub_ports, messages, reconcile
+from roundtable import hub_ports, media, messages, reconcile
 from roundtable import length_check as lc
 from roundtable import post_checks as pc
 from roundtable import tasks as tasks_mod
@@ -142,6 +142,7 @@ class Hub:
         commit_exists: hc.CommitExists | None = None,
         merge_watcher: hub_ports.MergeWatcher | None = None,
         task_sink: Callable[[dict[str, Any]], bool] | None = None,
+        media_dir: Path | None = None,
     ) -> None:
         """Builds the MCP server and HTTP routes around an engine.
 
@@ -161,6 +162,8 @@ class Hub:
                 lookup. Defaults to `GitMergeWatcher`.
             task_sink: Optional sink receiving serialized task snapshots whenever the task
                 version changes. Defaults to `FileTaskSink` when `tasks_file` is given.
+            media_dir: Where uploaded images are kept and served from at /media/; `None`
+                turns the media routes off, so they answer 404.
         """
         self.web = web
         self.restart_requested = False
@@ -190,6 +193,7 @@ class Hub:
         self._changed = asyncio.Event()
         self._stopping = False
         self.tasks_file = tasks_file
+        self.media_dir = media_dir
         self._task_sink: Callable[[dict[str, Any]], bool] | None = (
             task_sink
             if task_sink is not None
@@ -701,6 +705,57 @@ class Hub:
             self.notify()
             self.console.info(f"compaction reported: {entry.text[:60]!r}")
             return JSONResponse({"ok": True, "seq": entry.seq})
+
+        @mcp.custom_route("/media/{name}", methods=["PUT"])
+        async def media_upload(request: Request) -> JSONResponse:
+            # No key, like the other human routes: the hub listens on 127.0.0.1 only.
+            name = request.path_params["name"]
+            try:
+                if self.media_dir is None:
+                    raise media.MediaError(404, "This hub keeps no media folder.")
+                declared = request.headers.get("content-length", "")
+                if declared.isdigit() and int(declared) > media.MAX_BYTES:
+                    # Refused before the body is read, so an oversized upload costs nothing.
+                    raise media.MediaError(
+                        413, f"The most accepted is {media.MAX_BYTES} bytes."
+                    )
+                media.store(self.media_dir, name, await request.body())
+            except media.MediaError as refusal:
+                return JSONResponse(
+                    {"ok": False, "text": str(refusal)}, status_code=refusal.status
+                )
+            self.console.info(f"media: stored {name!r}")
+            return JSONResponse(
+                {
+                    "ok": True,
+                    "url": f"/media/{name}",
+                    "markdown": f"![{name}](/media/{name})",
+                },
+                status_code=201,
+            )
+
+        @mcp.custom_route("/media/{name}", methods=["GET"])
+        async def media_get(request: Request) -> Response:
+            name = request.path_params["name"]
+            try:
+                if self.media_dir is None:
+                    raise media.MediaError(404, "This hub keeps no media folder.")
+                data, kind = media.load(self.media_dir, name)
+            except media.MediaError as refusal:
+                return JSONResponse(
+                    {"ok": False, "text": str(refusal)}, status_code=refusal.status
+                )
+            return Response(
+                data,
+                media_type=kind,
+                headers={
+                    # The bytes are served only as the image their signature showed at upload.
+                    "X-Content-Type-Options": "nosniff",
+                    "Content-Security-Policy": "default-src 'none'",
+                    # A stored name is never replaced, so a cached copy never goes stale.
+                    "Cache-Control": "public, max-age=31536000, immutable",
+                },
+            )
 
         @mcp.custom_route("/human/line", methods=["POST"])
         async def line(request: Request) -> JSONResponse:
