@@ -562,3 +562,73 @@ def test_the_repositories_log_is_parsed_row_by_row() -> None:
     parsed = _PM.load_slips(_ROOT / "docs" / "notes" / "context-slips.md")
     assert len(parsed) == len(rows)
     assert all(set(seats) <= set(_PM.SEATS) for seats, _cited in parsed), "unknown seat named"
+
+
+# ----- Who found what first (--reviews) ---------------------------------------------------------
+
+
+def review(
+    seq: int, speaker: str, task: str = "T1", tip: str = "abc1234", verdict: str = "approve"
+) -> dict:
+    """A review verdict, as the transcript holds the post that carried it."""
+    return post(
+        seq, speaker, "reviewed", task_updates=[{"id": task, "review": verdict, "tip": tip}]
+    )
+
+
+def test_a_first_verdict_is_a_find_and_a_later_one_a_second(tmp_path: Path) -> None:
+    path = transcript(
+        tmp_path, [review(1, "Claude"), review(2, "Gemini"), review(3, "QwenFlash")]
+    )
+    stats = {s.seat: s for s in _PM.measure_reviews(_PM.load_reviews(path, 0, 99))}
+    assert (stats["Claude"].first, stats["Claude"].seconded) == (1, 0)
+    assert (stats["Gemini"].first, stats["Gemini"].seconded) == (0, 1)
+    assert stats["QwenFlash"].second_pct == 100
+
+
+def test_two_abbreviations_of_one_tip_are_one_pair(tmp_path: Path) -> None:
+    path = transcript(
+        tmp_path, [review(1, "Claude", tip="abc1234"), review(2, "Gemini", tip="ABC1234dead")]
+    )
+    stats = {s.seat: s for s in _PM.measure_reviews(_PM.load_reviews(path, 0, 99))}
+    assert stats["Gemini"].seconded == 1, "a longer abbreviation of the same commit is the same tip"
+
+
+def test_a_seat_seconding_its_own_earlier_verdict_counts_once(tmp_path: Path) -> None:
+    path = transcript(
+        tmp_path, [review(1, "Claude", verdict="changes"), review(2, "Claude")]
+    )
+    (stats,) = _PM.measure_reviews(_PM.load_reviews(path, 0, 99))
+    assert (stats.verdicts, stats.first, stats.seconded) == (1, 1, 0)
+
+
+def test_only_reviewed_verdicts_by_seats_are_read(tmp_path: Path) -> None:
+    path = transcript(
+        tmp_path,
+        [
+            post(1, "Claude", "pushed", task_updates=[{"id": "T1", "status": "pushed"}]),
+            review(2, "jim"),
+            {"seq": 3, "kind": "pass", "speaker": "Gemini", "text": ""},
+        ],
+    )
+    assert _PM.load_reviews(path, 0, 99) == []
+    assert _PM.format_review_lines([]) == ["reviews: no verdicts to report"]
+
+
+def test_the_window_excludes_verdicts_outside_it(tmp_path: Path) -> None:
+    path = transcript(tmp_path, [review(1, "Claude"), review(2, "Gemini")])
+    rows = _PM.load_reviews(path, 2, 99)
+    assert [seat for _seq, seat, _task, _tip in rows] == ["Gemini"]
+
+
+def test_the_report_prints_the_split(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    path = transcript(
+        tmp_path,
+        [review(1, "Claude"), review(2, "Claude", task="T2"), review(3, "Gemini")],
+    )
+    assert _PM.main(["--reviews", "--transcript", str(path)]) == 0
+    printed = capsys.readouterr().out
+    claude = next(line for line in printed.splitlines() if "Claude" in line)
+    assert "verdicts=2 first=2 seconded=0 second=0%" in claude
+    gemini = next(line for line in printed.splitlines() if "Gemini" in line)
+    assert "verdicts=1 first=0 seconded=1 second=100%" in gemini
