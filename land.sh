@@ -408,6 +408,20 @@ main() {
         fi
     fi
 
+    if ((${#merged[@]})) && [ -f scripts/check_notes_append.py ]; then
+        # Several tasks may own the notes logs at once and git unions their appends, so the
+        # merged result is where a rewritten record or a twice-used row number shows
+        # (gold-list task F7). Like the width check, it costs milliseconds and runs first.
+        echo
+        echo "Checking the notes logs take appended rows only..."
+        if ! "${py[@]}" scripts/check_notes_append.py --diff "$start"; then
+            echo "Restore each record named above and renumber any repeated row. To undo" \
+                "every merge: git reset --hard $start" >&2
+            echo "No merge record was written, so nothing needs undoing there." >&2
+            return 1
+        fi
+    fi
+
     if ((${#merged[@]})) && [ -f scripts/slip_stats.py ] &&
         ! git diff --quiet "$start" HEAD -- docs/notes/context-slips.md; then
         # The slip counts are read when a new slip lands, which is when they can change what to
