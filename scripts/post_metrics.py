@@ -35,7 +35,11 @@ has judged yet is a **find**, and one that follows another seat's verdict on the
 pair is a **second**. A pair is keyed by task id and the first seven characters of the
 tip, so two reviewers abbreviating to different lengths still mean one commit. The
 same seat judging the same pair twice counts once, at its first verdict: it changed its
-mind, it did not second itself.
+mind, it did not second itself. Counts come in two blocks: over all verdicts, and over
+requests for changes alone, where a second that names a file and line or a path of its
+own counts `with_evidence` - what the hub's seconding warning asks for. Whether a
+verdict is a first or a second is decided from every verdict up to the window's end,
+so narrowing `--since` never promotes a second into a find; only the counting is windowed.
 
 Corrections the board logged against itself are counted the same way (`--slips`), because
 a density read out of `docs/notes/context-slips.md` by hand came out three ways in one
@@ -461,11 +465,19 @@ def format_slips_lines(
 
 @dataclass
 class ReviewStats:
-    """One reviewer's verdicts, split into finds and seconds over one window.
+    """One reviewer's verdicts over one window, counted two ways.
 
-    `verdicts` counts distinct task-and-tip pairs judged, so a seat that reviewed the same
-    tip twice after a nudge still counts once there. `second_pct` divides `seconded` by
-    `verdicts`: a high share says the reviewer usually arrives after someone else.
+    The first count is by verdict: `verdicts` are the distinct task-and-tip pairs judged,
+    `first` those nobody had judged yet, `seconded` those that followed another seat's
+    verdict on the same pair. The second count is by request for changes only -
+    `changes`, `changes_first`, `changes_seconded` - with `with_evidence` the seconds that
+    name a file and line or a repository path of their own, which is what the hub's
+    seconding warning asks for.
+
+    Classification reads every verdict up to the window's end, so a second whose first
+    verdict sits before the window stays a second; only the counting is windowed.
+    `second_pct` divides `seconded` by `verdicts`: a high share says the reviewer usually
+    arrives after someone else.
     """
 
     seat: str
@@ -473,27 +485,37 @@ class ReviewStats:
     first: int
     seconded: int
     second_pct: int
+    changes: int
+    changes_first: int
+    changes_seconded: int
+    with_evidence: int
 
 
-def load_reviews(
-    path: Path, since: int, until: int
-) -> list[tuple[int, str, str, str]]:
-    """Returns `(seq, seat, task_id, tip)` for each review verdict in the range.
+# What a second verdict must name to count as read rather than echoed: a file and line or
+# a repository path. An entry number says where the first verdict lives, not what was read.
+_OWN_EVIDENCE = re.compile(r"[\w./-]+\.\w+:\d+|\b[\w.-]+(?:/[\w.-]+)+\.\w+\b")
+
+
+def load_reviews(path: Path, until: int) -> list[tuple[int, str, str, str, str, str]]:
+    """Returns `(seq, seat, task_id, verdict, tip, text)` for each review verdict to date.
 
     Args:
         path: The hub's transcript file, one JSON entry per line.
-        since: First entry number to count, inclusive.
-        until: Last entry number to count, exclusive.
+        until: Last entry number considered, exclusive; nothing at or after it is read.
+            No lower bound: whether a verdict is a first or a second depends on every
+            earlier one, so history before a report window must still be read.
 
     Returns:
-        Verdicts oldest first, from entries whose `task_updates` carry a `review`. The tip is
-        lower-cased and cut to seven characters, the shortest name git will abbreviate to, so
-        one commit read by two reviewers of different abbreviating habits is one pair.
+        Verdicts oldest first, from entries whose `task_updates` carry a `review`, including
+        those before `since`: whether a verdict is a first or a second is a fact about all
+        the verdicts that came before it, not about where a window starts. The tip is
+        lower-cased and cut to seven characters, the shortest name git will abbreviate to,
+        so one commit read by two reviewers of different abbreviating habits is one pair.
 
     Raises:
         OSError: The transcript cannot be read.
     """
-    rows: list[tuple[int, str, str, str]] = []
+    rows: list[tuple[int, str, str, str, str, str]] = []
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
@@ -504,42 +526,62 @@ def load_reviews(
         if not isinstance(entry, dict) or entry.get("kind") != "message":
             continue
         seq = entry.get("seq", 0)
-        if not since <= seq < until:
+        if not seq < until:
             continue
         seat = entry.get("speaker")
         if seat not in SEATS:
             continue
+        text = str(entry.get("text") or "")
         for update in entry.get("task_updates") or []:
             if isinstance(update, dict) and update.get("review"):
                 tip = str(update.get("tip") or "").lower()[:7]
-                rows.append((seq, str(seat), str(update.get("id") or ""), tip))
+                rows.append((seq, str(seat), str(update.get("id") or ""),
+                             str(update.get("review")), tip, text))
     rows.sort()
     return rows
 
 
-def measure_reviews(reviews: list[tuple[int, str, str, str]]) -> list[ReviewStats]:
-    """Splits each reviewer's verdicts into finds and seconds, oldest verdict first.
+def measure_reviews(reviews: list[tuple[int, str, str, str, str, str]], since: int) -> list[ReviewStats]:
+    """Splits each reviewer's counted verdicts into finds and seconds, oldest verdict first.
 
     Args:
-        reviews: From `load_reviews`, any order.
+        reviews: From `load_reviews`, any order; may start before `since`.
+        since: Counting starts here; earlier verdicts classify but are not counted.
 
     Returns:
-        One `ReviewStats` per seat that judged anything, in `SEATS` order. A seat that posted
-        no verdict is left out rather than reported as zero: absence is not a perfect record.
+        One `ReviewStats` per seat that judged anything inside the window, in `SEATS` order.
+        A seat that posted no verdict in the window is left out rather than reported as
+        zero: absence is not a perfect record. The same seat judging its own pair again
+        counts once, at its first verdict: it changed its mind, it did not second itself.
     """
     judged: dict[tuple[str, str], str] = {}
     counts: dict[str, dict[str, int]] = {}
-    for _seq, seat, task_id, tip in sorted(reviews):
+    for seq, seat, task_id, verdict, tip, text in sorted(reviews):
         pair = (task_id, tip)
         owner = judged.get(pair)
         if owner == seat:
             continue
-        found = counts.setdefault(seat, {"first": 0, "seconded": 0})
         if owner is None:
             judged[pair] = seat
+        if seq < since:
+            continue
+        found = counts.setdefault(
+            seat, dict.fromkeys(
+                ("first", "seconded", "changes", "changes_first", "changes_seconded",
+                 "with_evidence"),
+                0,
+            )
+        )
+        changes = verdict == "changes"
+        found["changes"] += 1 if changes else 0
+        if owner is None:
             found["first"] += 1
+            found["changes_first"] += 1 if changes else 0
         else:
             found["seconded"] += 1
+            found["changes_seconded"] += 1 if changes else 0
+            if changes and _OWN_EVIDENCE.search(text):
+                found["with_evidence"] += 1
     out: list[ReviewStats] = []
     for seat in SEATS:
         found = counts.get(seat)
@@ -553,6 +595,10 @@ def measure_reviews(reviews: list[tuple[int, str, str, str]]) -> list[ReviewStat
                 first=found["first"],
                 seconded=found["seconded"],
                 second_pct=round(100 * found["seconded"] / verdicts),
+                changes=found["changes"],
+                changes_first=found["changes_first"],
+                changes_seconded=found["changes_seconded"],
+                with_evidence=found["with_evidence"],
             )
         )
     return out
@@ -565,18 +611,22 @@ def format_review_lines(stats: list[ReviewStats]) -> list[str]:
         stats: From `measure_reviews`.
 
     Returns:
-        A header naming what a find and a second are, then `seat key=value` lines; one line
-        saying nothing was judged when the window holds no verdicts.
+        A header naming what a find and a second are, then `seat key=value` lines with both
+        the all-verdict and the changes-only counts; one line saying nothing was judged when
+        the window holds no verdicts.
     """
     if not stats:
         return ["reviews: no verdicts to report"]
     lines = [
-        "reviews: a find is the first verdict on a task and tip, a second follows another's"
+        "reviews: a find is the first verdict on a task and tip, a second follows another's",
+        "  changes_* count requests for changes only, with_evidence seconds naming a",
+        "  file and line or a path of the reviewer's own",
     ]
     for s in stats:
         lines.append(
             f"  {s.seat:10} verdicts={s.verdicts} first={s.first} seconded={s.seconded}"
-            f" second={s.second_pct}%"
+            f" second={s.second_pct}% | changes={s.changes} first={s.changes_first}"
+            f" seconded={s.changes_seconded} with-evidence={s.with_evidence}"
         )
     return lines
 
@@ -764,11 +814,11 @@ def main(argv: list[str]) -> int:
     if opts.reviews:
         # From the transcript alone, like deliveries: no warning mark is consulted.
         try:
-            reviews = load_reviews(transcript, opts.since, opts.until)
+            reviews = load_reviews(transcript, opts.until)
         except OSError as exc:
             print(f"post metrics: cannot read: {exc}", file=sys.stderr)
             return 2
-        stats = measure_reviews(reviews)
+        stats = measure_reviews(reviews, opts.since)
         if opts.as_json:
             print(json.dumps([asdict(s) for s in stats]))
             return 0

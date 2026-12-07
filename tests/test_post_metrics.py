@@ -568,38 +568,41 @@ def test_the_repositories_log_is_parsed_row_by_row() -> None:
 
 
 def review(
-    seq: int, speaker: str, task: str = "T1", tip: str = "abc1234", verdict: str = "approve"
+    seq: int, speaker: str, task: str = "T1", tip: str = "abc1234", verdict: str = "approve",
+    text: str = "reviewed",
 ) -> dict:
     """A review verdict, as the transcript holds the post that carried it."""
     return post(
-        seq, speaker, "reviewed", task_updates=[{"id": task, "review": verdict, "tip": tip}]
+        seq, speaker, text, task_updates=[{"id": task, "review": verdict, "tip": tip}]
     )
+
+
+def measure(tmp_path: Path, *rows: dict, since: int = 0):
+    """Loads and measures transcript rows the way `main` does, window included."""
+    path = transcript(tmp_path, list(rows))
+    return {s.seat: s for s in _PM.measure_reviews(_PM.load_reviews(path, 999), since)}
 
 
 def test_a_first_verdict_is_a_find_and_a_later_one_a_second(tmp_path: Path) -> None:
-    path = transcript(
-        tmp_path, [review(1, "Claude"), review(2, "Gemini"), review(3, "QwenFlash")]
+    stats = measure(
+        tmp_path, review(1, "Claude"), review(2, "Gemini"), review(3, "QwenFlash")
     )
-    stats = {s.seat: s for s in _PM.measure_reviews(_PM.load_reviews(path, 0, 99))}
     assert (stats["Claude"].first, stats["Claude"].seconded) == (1, 0)
     assert (stats["Gemini"].first, stats["Gemini"].seconded) == (0, 1)
     assert stats["QwenFlash"].second_pct == 100
 
 
 def test_two_abbreviations_of_one_tip_are_one_pair(tmp_path: Path) -> None:
-    path = transcript(
-        tmp_path, [review(1, "Claude", tip="abc1234"), review(2, "Gemini", tip="ABC1234dead")]
+    stats = measure(
+        tmp_path, review(1, "Claude", tip="abc1234"), review(2, "Gemini", tip="ABC1234dead")
     )
-    stats = {s.seat: s for s in _PM.measure_reviews(_PM.load_reviews(path, 0, 99))}
     assert stats["Gemini"].seconded == 1, "a longer abbreviation of the same commit is the same tip"
 
 
 def test_a_seat_seconding_its_own_earlier_verdict_counts_once(tmp_path: Path) -> None:
-    path = transcript(
-        tmp_path, [review(1, "Claude", verdict="changes"), review(2, "Claude")]
-    )
-    (stats,) = _PM.measure_reviews(_PM.load_reviews(path, 0, 99))
-    assert (stats.verdicts, stats.first, stats.seconded) == (1, 1, 0)
+    stats = measure(tmp_path, review(1, "Claude", verdict="changes"), review(2, "Claude"))
+    (one,) = stats.values()
+    assert (one.verdicts, one.first, one.seconded) == (1, 1, 0)
 
 
 def test_only_reviewed_verdicts_by_seats_are_read(tmp_path: Path) -> None:
@@ -611,14 +614,38 @@ def test_only_reviewed_verdicts_by_seats_are_read(tmp_path: Path) -> None:
             {"seq": 3, "kind": "pass", "speaker": "Gemini", "text": ""},
         ],
     )
-    assert _PM.load_reviews(path, 0, 99) == []
+    assert _PM.load_reviews(path, 999) == []
     assert _PM.format_review_lines([]) == ["reviews: no verdicts to report"]
 
 
-def test_the_window_excludes_verdicts_outside_it(tmp_path: Path) -> None:
-    path = transcript(tmp_path, [review(1, "Claude"), review(2, "Gemini")])
-    rows = _PM.load_reviews(path, 2, 99)
-    assert [seat for _seq, seat, _task, _tip in rows] == ["Gemini"]
+def test_the_window_counts_inside_it_and_classifies_from_all_history(tmp_path: Path) -> None:
+    """A second whose first verdict predates the window stays a second, not a find."""
+    stats = measure(
+        tmp_path,
+        review(1, "Claude"),
+        review(2, "Gemini"),
+        review(90, "Claude", task="T2"),
+        review(91, "Gemini", task="T2"),
+        since=90,
+    )
+    assert (stats["Claude"].verdicts, stats["Claude"].first) == (1, 1)
+    assert (stats["Gemini"].verdicts, stats["Gemini"].seconded) == (1, 1), (
+        "Gemini's first verdict was at entry 2, before the window; T2 at 91 is still second"
+    )
+
+
+def test_changes_are_counted_apart_and_seconds_need_their_own_evidence(tmp_path: Path) -> None:
+    stats = measure(
+        tmp_path,
+        review(1, "Claude", verdict="changes"),
+        review(2, "Gemini", verdict="changes", text="same as Claude, see #1"),
+        review(3, "QwenFlash", verdict="changes", text="the guard at src/x.py:12 also misses"),
+        review(4, "Claude", task="T2", verdict="approve", tip="ff00000"),
+    )
+    assert (stats["Gemini"].changes, stats["Gemini"].changes_seconded) == (1, 1)
+    assert stats["Gemini"].with_evidence == 0, "an entry number is not evidence of reading"
+    assert stats["QwenFlash"].with_evidence == 1
+    assert stats["Claude"].changes_first == 1 and stats["Claude"].changes == 1
 
 
 def test_the_report_prints_the_split(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
