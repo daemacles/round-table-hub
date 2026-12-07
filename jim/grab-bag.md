@@ -12,6 +12,11 @@ I'll put ideas here as they come to me.
    rubber-stamping actually happening, or is this true measure of model
    capability? Does a change in prompt wording lead to demonstrable gains in
    finding bugs or weaknesses in submitted work?
+2. For reviews, Only the submitter need run the tests against repo-main.
+   Reviewers can optionally add more tests or mutations. What will be a
+   proof-of-work?
+3. Hub restarts are done by the hub on the next whole hour after a vote passes
+   and between rounds, announced to the seats.
 1. NVIM mcp for editing
 1. architecture and protocol diagrams: tasks, round table.
 1. Statecharts for roundtable-hub control flow
