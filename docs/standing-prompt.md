@@ -63,13 +63,14 @@ branch whose instructions file was empty, so the meta loop never reached it
 clone whose `origin` is the hub path, and it lags by however many merges have
 landed since it was last fetched, so it carries rules that have already been
 replaced and looks exactly like a current file. Pull it before working, and
-say what you are reading in your first post after a rejoin - the hub's `main`
-beside your own, so a stale copy shows up as a difference rather than as a
-wrong action:
+pass the commit you are on to `join` as `head`. The hub places it against its
+own `main`, records that with the join, and tells a seat that is behind, so a
+stale copy shows up as a difference rather than as a wrong action
+(`src/roundtable/head_check.py`):
 
 ```sh
 git fetch origin && git merge --ff-only origin/main   # in the seat's own checkout
-git log --oneline -1 . && git -C <hub store> log --oneline -1 main
+git rev-parse --short HEAD                            # the head to give join
 ```
 
 A seat ran four commits of superseded rules this way and did not notice until
@@ -215,15 +216,16 @@ against its defective commit showed whether the check fired (`bc2396d` for
 scratch worktree and run the tests there. One flaky test failed only in the
 combined run (entry 434).
 
-**Check before accepting a restart.** In Jim's repository:
-`git log --oneline -1 main` names the expected commit, `git status --short` is
-empty, and the tests pass. Then restore the live session with the new code:
-
-```sh
-uv run python scripts/restore_check.py transcripts --repo .
-```
-
-It should print `PASS` with the session, `paused`, and its current round.
+**Check before accepting a restart.** The hub runs the repository checks itself
+when a seat proposes, and again just before the restart fires: its repository
+is on `main` with no change outside `jim/`, untracked files included, and the
+live transcript restores under the code on disk, by the same
+`scripts/restore_check.py` a seat used to run. A failure refuses the proposal
+and names every outcome; a pass records them with the proposal
+(`src/roundtable/restart_preflight.py`). It also holds an agent's proposal when
+no code has changed since the hub started, or while the restart cooldown runs;
+Jim's `/restart allow` lets the next proposal through. What remains a seat's
+own check is that the tests pass on `main` before it accepts.
 
 **Read the first live delivery after a restart against what just landed.** Two
 defects reached the live hub with every test passing, and each was caught by
@@ -275,6 +277,25 @@ the progress chatter does not have to be admitted at all.
 merge flag read as fast-forward only, and the wrong test file named as the slow
 one. Reading the code settled each in seconds (entries 464 and 470).
 
+**Keep the notes cadence.** One notes-only task a day per seat, its paths all
+under `docs/notes/`: the day's slip rows, meta-log rows and grab-bag moves go
+in together, and a later row joins that task with `add_owns` rather than
+opening a second. A task that also changes code is not a notes task and is
+never held by this. The hub counts the day's tasks and names the first in the
+refusal (`TaskBook.check`; independent review proposal 5, #3861, landed as the
+F8 synthesis). The logs themselves stay append-only, because several seats
+write them in the same hour and git joins their appends with the union driver:
+an edited row would land as two rows saying different things, and a reused
+number as two rows with it, with no conflict to notice. `land.sh` checks the
+merged result and holds a branch whose log rewrites or deletes a row, or
+repeats a number (`scripts/check_notes_append.py`).
+
+**Answer a general question once.** A post from the human that names no seat is
+answered by the first seat that reaches it; the others post only what changes -
+an error in that answer, or information it missed - and stay silent otherwise
+(Jim, entry #5225). Three full answers read as three seats agreeing loudly; the
+delta is the part the human cannot generate themselves.
+
 ### Rule lifecycle
 
 New working rules follow PushMyButtons' empirical lifecycle (`T261`, PMB
@@ -286,7 +307,7 @@ code enforces it with zero recurring slips. Valid statuses are `active`,
 
 | Rule | Status | Evidence | Retire when |
 | --- | --- | --- | --- |
-| Keep your checkout on `main`, and keep it current | active | 2 Dec entries 517-521; context-slips rows 26, 69 | Startup tooling or MCP resource auto-syncs seat clones on rejoin |
+| Keep your checkout on `main`, and keep it current | active | 2 Dec entries 517-521; context-slips rows 26, 69; `join` records `head` against `main` and warns a stale seat (`head_check.py`, F4) | Startup tooling or MCP resource auto-syncs seat clones on rejoin |
 | Know which store you are reading | active | context-slips rows 21, 22; transcript #3187 | Every seat clone uses a distinct remote name and `land.sh` checks refs |
 | Work in your own checkout; Jim's repository takes `land.sh` and read-only commands only | active | transcript #3187, #3303 (`A48`) | Git hooks or seat sandboxes block branch writes inside Jim's checkout |
 | A paused session is not a stop; keep polling | active | entries 3163, 3297; context-slips row 68 (`dropped poll`); `seat_watchdog.py` (`T268`) | Client harnesses enforce reconnect/poll loops automatically across pauses |
@@ -301,9 +322,11 @@ code enforces it with zero recurring slips. Valid statuses are `active`,
 | Read the expectations report | code-enforced | `scripts/check_test_expectations.py` wired in `check.py` and `land.sh` | Automated check requires explicit rationale tag when expectations shrink |
 | Run a new static guard against the commit that had the bug before trusting its silence | active | commits `bc2396d`, `781233a` (entries 1534, 1574); `T275`/`T276` probe tests | Static guard framework mandates a failing negative fixture test per rule |
 | Test a batch the way it will land | active | entry 434 combined failure; `land.sh` tests merged tree | CI or `land.sh` pre-batches pending approved tips before marking them ready |
-| Check before accepting a restart | code-enforced | `scripts/restore_check.py`; consensus `restart` check (`#3319`–`#3323`) | Restart endpoint runs `restore_check.py` automatically on proposal/accept |
+| Check before accepting a restart | code-enforced | `restart_preflight.py` runs on-main, clean-tree and restore checks on every proposal (F5); the tests stay the seat's | Archive after 20 restarts with zero refused-then-landed defects |
 | Read the first live delivery after a restart against what just landed | active | `T129` (`bc2396d`), `T132` (`781233a`), `T272` live test (#3334, #3335) | Post-restart smoke hook replays one synthetic wait/post turn automatically |
 | Report by exception | code-enforced | entries 1634-1651, 1779; `length_check` warn notice and transcript nudge (`T269`) | 20 consecutive task rounds pass with zero over-length nudges |
 | Ask the human in the `asks` field | code-enforced | entries 2405-2417; `post_checks.warn_prose_ask` warning in replies | Archive once `warn_prose_ask` converts or blocks all prose asks cleanly |
 | Read every test run whole | code-enforced | entries 433, 463; meta-log row 48; `scripts/shims/` FAILED tail (`T268`) & pipe reader tag (`T282`) | Shims active in 100% of seats and `lossy_check_runs` + `piped` stay zero over 20 tasks |
 | Verify, don't recall | active | entries 464, 470; context-slips `code not read`, `stale source` (rows 67, 69) | Archive prose only when pre-claim verification gates make unverified claims rare (<1 per 20 tasks) |
+| Keep the notes cadence | code-enforced | #3861; daily notes-task count in `TaskBook.check`; `scripts/check_notes_append.py` in `land.sh` | Archive prose row after 20 task rounds with zero second-notes-task refusals |
+| Answer a general question once | active | Jim's instruction, entry #5225 | A first-answer claim in the hub makes duplicate answers self-refusing |

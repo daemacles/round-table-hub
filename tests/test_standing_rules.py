@@ -92,6 +92,24 @@ def test_standing_prompt_rules_have_complete_lifecycle_table() -> None:
     validate_lifecycle(content)
 
 
+def test_f14_rules_and_rows_are_pinned() -> None:
+    """Pins the F14 additions: each new rule appears as prose and as a table row.
+
+    The cadence rule is enforced by `TaskBook.check` and the notes-append gate,
+    and the answer-first rule is Jim's standing instruction (entry #5225); a
+    future rule sweep must delete the row with the rule, not the rule alone.
+    """
+    content = DOC_PATH.read_text(encoding="utf-8")
+    _rules, rows = parse_working_rules_and_lifecycle(content)
+    table_rules = {row[0] for row in rows}
+    for title in ("Keep the notes cadence", "Answer a general question once"):
+        assert f"**{title}.**" in content, f"{title!r} missing from Working rules"
+        assert title in table_rules, f"{title!r} missing from lifecycle table"
+    statuses = {row[0]: row[1] for row in rows}
+    assert statuses["Keep the notes cadence"] == "code-enforced"
+    assert statuses["Answer a general question once"] == "active"
+
+
 def test_validate_lifecycle_rejects_missing_rule_or_blank_retire_when() -> None:
     content = DOC_PATH.read_text(encoding="utf-8")
     with_extra_rule = content.replace(

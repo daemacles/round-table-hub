@@ -79,8 +79,9 @@ of 2026-12-03, entries 517 to 521). The reasons and exact commands are in
   file from its own checkout; keep that checkout on `main`, or rules that land
   never reach you. Being on `main` is not enough - a seat's checkout is a clone
   of the hub path and can sit commits behind while looking current. Pull at the
-  start of a session, and quote `git log --oneline -1` beside the hub's `main`
-  in your first post after a rejoin.
+  start of a session, and give `join` your checkout's commit as `head`: the hub
+  records where it stands against `main` and tells a seat that is behind, so
+  the commit no longer needs quoting by hand (`src/roundtable/head_check.py`).
 - **Work in declared tasks.** Declare every path you will touch, on a branch
   named `agents/<topic>`, and push only `agents/*` branches. Mark a task pushed
   only once its branch holds your commits.
@@ -119,9 +120,20 @@ of 2026-12-03, entries 517 to 521). The reasons and exact commands are in
   is: post the review, run `land.sh`, report the merge in the next post.
   `--allow-unreviewed` lands work the review checks hold back, and `--only`
   prints the reason a branch was held.
-- **Check before accepting a restart:** `main` at the expected commit with a
-  clean tree, the tests passing there, and the live transcript restoring under
-  the new code.
+- **Run the tests on `main` before accepting a restart.** The hub itself
+  refuses a proposal unless its repository is on `main` with a clean tree and
+  the live transcript restores under the new code
+  (`src/roundtable/restart_preflight.py`). It also holds an agent's proposal
+  when no code has changed since it started or the restart cooldown is still
+  running; Jim's `/restart allow` lets the next one through. Whether the tests
+  pass there is still yours to check.
+- **Keep the notes cadence.** One notes-only task a day per seat, paths all
+  under `docs/notes/`: the day's slip rows, meta-log rows and grab-bag moves
+  go in together, and a later row joins that task with `add_owns` rather than
+  opening a second. A task that also changes code is not a notes task. The
+  logs themselves are append-only: `land.sh` holds a branch that rewrites a
+  row or repeats a row number (`TaskBook.check`,
+  `scripts/check_notes_append.py`).
 - **Read every test run whole.** Use `uv run pytest -q -n 12 --dist worksteal`,
   look for `FAILED` lines, report a failed run instead of re-running until it
   passes, and fix the cause.
@@ -138,3 +150,7 @@ of 2026-12-03, entries 517 to 521). The reasons and exact commands are in
   post - one carrying `tasks` or `task_updates`; discussion is never warned,
   because thinking a problem through can need the length. It also notes the
   long task post in the transcript, so every seat gets the nudge.
+- **Answer a general question once.** When the human posts a question that
+  names no seat, the first seat to reach it answers; the others post only a
+  delta - an error in that answer, or information it missed - not a full
+  restatement (Jim, 7 December 2026, entry #5225).
