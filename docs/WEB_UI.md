@@ -72,7 +72,10 @@ validation stays in human_commands.py.
   across sessions like the sidebar preferences.
 - Roster list with each seat and whether it is the holder. Each seat's badge is
   the first state the hub knows it is in: `vacant` (no key since a restart),
-  `your turn`, `leaving`, `heads down` while a heartbeat lease is live,
+  `your turn`, `leaving`, `heads-down auto` while an automatic yield is
+  live (the hub passed the token on because the seat thought past
+  `auto_heads_down_s`; distinct from `heads down`, which the seat asked
+  for), `heads down` while a heartbeat lease is live,
   `skipped` for a seat passed over after repeated timeouts, `quiet` for one the
   rotation still expects that has not called for twice the wait hold, and
   `waiting` otherwise. Only `quiet` is inferred; the others are the hub's own

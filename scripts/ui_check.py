@@ -131,6 +131,22 @@ def assert_roster_badges(
     }
 
 
+def assert_auto_yield_badge(actual: dict[str, str | None], holder: str) -> None:
+    """Verify the yielded seat's roster badge reads as an automatic yield.
+
+    Args:
+        actual: Observed seat-to-badge mapping collected from the roster DOM.
+        holder: The seat name the hub reports as the holder that yielded.
+
+    Raises:
+        AssertionError: The badge is missing or reads as an ordinary heads-down lease.
+    """
+    assert actual.get(holder) == "heads-down auto", {
+        "expected": f"heads-down auto for {holder}",
+        "actual": actual,
+    }
+
+
 def assert_hub_entry_whitespace(hub_entry: dict[str, Any] | None) -> None:
     """Verify a hub transcript entry keeps line breaks via `pre-wrap`.
 
@@ -1173,6 +1189,100 @@ async def run_cdp_assertions(
             timeout_s=60.0,
         )
         print(f"PASS roster badge states and precedence: {roster_badges}")
+
+        # Automatic heads down (T290, Jim entry 3476): a seat that thinks past the
+        # threshold must read differently from one that asked for a lease. The main hub
+        # runs with the yield switched off, because mock seats idle for minutes between
+        # scenarios; this scenario's own hub runs a 2 s threshold so the yield happens
+        # for real, then the page is pointed back at the main hub for what follows.
+        yield_port = free_port()
+        yield_base = f"http://127.0.0.1:{yield_port}"
+        with tempfile.TemporaryDirectory() as ytd:
+            yield_hub = start_hub(
+                [
+                    "--port",
+                    str(yield_port),
+                    "--transcript-dir",
+                    ytd,
+                    "--auto-heads-down-s",
+                    "2",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                wait_for_http(f"{yield_base}/status")
+                async with (
+                    streamable_http_client(f"{yield_base}/mcp") as (yr1, yw1),
+                    ClientSession(yr1, yw1) as slow_agent,
+                    streamable_http_client(f"{yield_base}/mcp") as (yr2, yw2),
+                    ClientSession(yr2, yw2) as quick_agent,
+                ):
+                    await slow_agent.initialize()
+                    await quick_agent.initialize()
+                    await slow_agent.call_tool(
+                        "join", {"name": "slow", "description": "thinks long"}
+                    )
+                    await quick_agent.call_tool(
+                        "join", {"name": "quick", "description": "waits"}
+                    )
+                    started_yield = (
+                        await client.post(
+                            f"{yield_base}/human/line",
+                            json={"line": "/start auto yield ui test"},
+                        )
+                    ).json()
+                    assert started_yield["ok"], started_yield
+                    holder = (await client.get(f"{yield_base}/status")).json()["holder"]
+                    # Nobody posts, so the hub must put the holder heads down by itself.
+                    yielded = False
+                    for _ in range(50):
+                        rows = (await client.get(f"{yield_base}/status")).json()["roster"]
+                        if any(
+                            s["name"] == holder and s.get("heads_down_auto") for s in rows
+                        ):
+                            yielded = True
+                            break
+                        await asyncio.sleep(0.2)
+                    assert yielded, f"{holder} never went automatically heads down"
+                    await cdp.call("Page.navigate", {"url": f"{yield_base}/ui/"})
+                    badges = await cdp.wait_until(
+                        """(() => {
+                          const b = {};
+                          document.querySelectorAll('#roster-list li').forEach((r) => {
+                            const n = r.querySelector('.font-semibold')?.textContent || '?';
+                            const c = r.querySelector('[data-seat-state]');
+                            b[n] = c ? c.dataset.seatState : null;
+                          });
+                          return b.slow && b.quick ? b : null;
+                        })()"""
+                    )
+                    assert_auto_yield_badge(badges, holder)
+                    event_line = await cdp.wait_until(
+                        r"""(() => {
+                          const m = document.body.innerText.match(
+                            /took more than 2s to reply[^\n]*/
+                          );
+                          return m ? m[0] : null;
+                        })()"""
+                    )
+                    assert event_line, "the transcript never showed the automatic yield"
+                    print(
+                        "PASS automatic heads-down chip and transcript line: "
+                        f"{badges} / {event_line!r}"
+                    )
+            finally:
+                stop_hub(yield_hub, wait_s=5)
+        await cdp.call("Page.navigate", {"url": f"{base}/ui/"})
+        # Wait for the main hub's page, not merely for any hydrated page: hub2's
+        # placeholder text is identical, and a wait that passes there lets the next
+        # scenario click Pause on the wrong page. Seat `a` exists only on the main
+        # hub, and a roster that has rendered implies the button handlers are bound.
+        await cdp.wait_until(
+            """(() => Array.from(
+              document.querySelectorAll('#roster-list .font-semibold')
+            ).some((n) => n.textContent === 'a'))()"""
+        )
 
         # The control buttons are how a human pauses without typing, and no scenario had
         # clicked one: replacing the Pause handler with a no-op still passed the run
@@ -2750,6 +2860,15 @@ def _browser_fixture_html(path: str) -> str | None:
             for name, state in badges.items()
         )
         return f'<!doctype html><html><body><ul id="roster-list">{rows}</ul></body></html>'
+    if path == "/broken/roster-auto":
+        return (
+            '<!doctype html><html><body><ul id="roster-list">'
+            '<li><span class="font-semibold">slow</span>'
+            '<span data-seat-state="heads down">heads down</span></li>'
+            '<li><span class="font-semibold">quick</span>'
+            '<span data-seat-state="your turn">your turn</span></li>'
+            "</ul></body></html>"
+        )
     if path == "/broken/css":
         return (
             "<!doctype html><html><body>"
@@ -2828,6 +2947,16 @@ async def _run_browser_calibration(base: str, ws_url: str) -> list[str]:
             badges = await cdp.eval(ROSTER_BADGES_PROBE_JS)
             assert_roster_badges(badges)
 
+        async def check_auto_yield() -> None:
+            cdp.guard = BrowserGuard()
+            await cdp.call("Page.navigate", {"url": f"{base}/broken/roster-auto"})
+            await cdp.wait_until(
+                "document.querySelectorAll('#roster-list [data-seat-state]').length === 2",
+                timeout_s=5.0,
+            )
+            badges = await cdp.eval(ROSTER_BADGES_PROBE_JS)
+            assert_auto_yield_badge(badges, "slow")
+
         async def check_css() -> None:
             cdp.guard = BrowserGuard()
             await cdp.call("Page.navigate", {"url": f"{base}/broken/css"})
@@ -2847,6 +2976,9 @@ async def _run_browser_calibration(base: str, ws_url: str) -> list[str]:
 
         results.append(await _expect_async_failure("xss_unsanitized", "XSS executed", check_xss))
         results.append(await _expect_async_failure("wrong_roster_badge", "Token-Holder", check_roster))
+        results.append(
+            await _expect_async_failure("auto_yield_badge", "heads-down auto", check_auto_yield)
+        )
         results.append(await _expect_async_failure("broken_hub_css_whitespace", "normal", check_css))
         results.append(
             await _expect_async_failure("browser_console_error", "browser guards failed", check_runtime)
@@ -2909,8 +3041,18 @@ def run_checks(screenshot_path: Path | None) -> None:
     with tempfile.TemporaryDirectory() as td, tempfile.TemporaryDirectory() as cdir:
         # A hard kill of this script skips the `finally` below; `start_hub` makes the hub die
         # with it anyway (transcript entry 3288).
+        # The mock seats idle for minutes between scenarios, which the default
+        # 30 s automatic yield would read as thinking; the yield is switched off
+        # here and exercised for real by its own scenario (entry 3483).
         hub = start_hub(
-            ["--port", str(hub_port), "--transcript-dir", td],
+            [
+                "--port",
+                str(hub_port),
+                "--transcript-dir",
+                td,
+                "--auto-heads-down-s",
+                "0",
+            ],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
         )
