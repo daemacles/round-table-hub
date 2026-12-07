@@ -67,6 +67,12 @@ wraps it when it is started with `python3`. Started through a shim, as
 `uv run python scripts/check.py` is, it writes none: the shim's record already
 counts the run (`ROUNDTABLE_IN_SHIM`), so a run is never counted twice.
 
+The `uv` shim records a repository gate by the gate's own name, not as `uv`:
+`uv run python scripts/ui_check.py` is logged and filtered as `ui_check`, and
+likewise `restore_check` and `check` (`GATE_SCRIPTS` in
+`scripts/tool_filters.py`). A gate run with `--json` stays `uv`, so its
+machine-readable output is never filtered.
+
 ## Daily and weekly noise report
 
 Inspect `.tool-noise.jsonl` with:
