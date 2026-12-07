@@ -19,12 +19,13 @@ import pytest
 
 _ROOT = Path(__file__).resolve().parent.parent
 
-# The nine gates a finish run must attempt, named as `check.py` names them. Changing this
+# The ten gates a finish run must attempt, named as `check.py` names them. Changing this
 # list without changing `check.py`, or the other way round, is the failure this pins.
 EXPECTED = [
     "portable-paths",
     "md-wrap",
     "md-tables",
+    "citations",
     "test-expectations",
     "ruff",
     "ruff-doc",
@@ -71,7 +72,7 @@ def _gate_names(
 def test_a_finish_run_attempts_every_expected_gate(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Nine gates, by name, in the order the summary prints them."""
+    """Ten gates, by name, in the order the summary prints them."""
     assert [name for name, _ok in _gate_names(monkeypatch, tmp_path, False)] == EXPECTED
 
 

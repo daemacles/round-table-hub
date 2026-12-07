@@ -45,9 +45,14 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-# The separator row, `|---|---|`. A table is only a table with it, which is also what GitHub
-# requires, so a stray line of pipes in prose is not a finding.
-_SEPARATOR = re.compile(r"^\|?[\s:|-]+\|[\s:|-]*$")
+# The separator row, `|---|---|`, requiring dashes and a pipe with optional outer pipes.
+_SEPARATOR = re.compile(r"^\s*\|?(?=.*-)[\s:|-]+\|[\s:|-]*$")
+
+# An unescaped pipe character that opens or separates pipe-table cells.
+_UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
+
+# Line prefixes starting a new block such as headings, quotes, lists, or HTML, ending a table.
+_BLOCK_START = re.compile(r"^\s{0,3}(#{1,6}\s|>|[-*+]\s|\d+[.)]\s|<)")
 
 # A line that opens or closes a fenced block: the same shape the width checker uses, so the two
 # scripts agree about what counts as code.
@@ -149,10 +154,13 @@ def _iter_rows(
     fenced = False
     in_comment = False
     managed = False
+    # Tracks whether a separator line has started a table since the last blank or block line.
+    in_table = False
     for number, raw_line in enumerate(text.splitlines(), start=1):
         stripped = raw_line.rstrip()
         if _FENCE.match(stripped):
             fenced = not fenced
+            in_table = False
             yield number, stripped, False, False
             continue
         if stripped.startswith(_MANAGED_BEGIN):
@@ -161,13 +169,24 @@ def _iter_rows(
             managed = False
         report = only is None or number in only
         if fenced or managed or not stripped.strip():
+            in_table = False
             yield number, stripped, False, False
             continue
         if in_comment or stripped.lstrip().startswith("<!--"):
             in_comment = not stripped.lstrip().endswith("-->")
+            in_table = False
             yield number, stripped, False, False
             continue
-        is_row = stripped.startswith("|")
+        has_pipe = bool(_UNESCAPED_PIPE.search(stripped))
+        if _BLOCK_START.match(stripped):
+            in_table = False
+            is_row = False
+        elif in_table:
+            is_row = True
+        else:
+            is_row = has_pipe
+        if is_row and not in_table and _SEPARATOR.match(stripped):
+            in_table = True
         yield number, stripped, is_row, is_row and report and ALLOW_MARK not in stripped
 
 
@@ -195,7 +214,23 @@ def check_text(path: str, text: str, only: set[int] | None = None) -> list[Findi
             continue
         if header is None:
             if _SEPARATOR.match(line) and previous is not None:
-                header = (previous[0], cell_count(previous[1]))
+                header_line = previous[0]
+                header_cells = cell_count(previous[1])
+                header = (header_line, header_cells)
+                if reportable:
+                    sep_cells = cell_count(line)
+                    if sep_cells != header_cells:
+                        findings.append(
+                            Finding(
+                                path=path,
+                                line=number,
+                                reason=(
+                                    f"separator has {sep_cells} cells, its header on line "
+                                    f"{header_line} has {header_cells} - match the separator "
+                                    "columns to the header"
+                                ),
+                            )
+                        )
             previous = (number, line)
             continue
         header_line, header_cells = header
