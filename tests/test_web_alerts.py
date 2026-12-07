@@ -73,3 +73,154 @@ def test_format_new_ask_alert_handles_single_and_multiple_asks() -> None:
     )
     assert single == {"title": "New ask A7", "body": "A7: check queue"}
     assert multi == {"title": "2 new asks", "body": "A7: first\nA8: second"}
+
+
+def test_parse_phone_notify_normalizes_missing_and_invalid_inputs() -> None:
+    cases = _call_alerts_helper(
+        "["
+        "mod.parsePhoneNotify(null),"
+        "mod.parsePhoneNotify('bad'),"
+        "mod.parsePhoneNotify({ enabled: 1, device: 'abc' }),"
+        "mod.parsePhoneNotify({ enabled: true, device: '  dev_123  ' }),"
+        "mod.parsePhoneNotify({ enabled: false, device: 42 })"
+        "]"
+    )
+    assert cases == [
+        {"enabled": False, "device": ""},
+        {"enabled": False, "device": ""},
+        {"enabled": False, "device": "abc"},
+        {"enabled": True, "device": "dev_123"},
+        {"enabled": False, "device": ""},
+    ]
+
+
+def test_phone_notify_note_text_covers_all_states() -> None:
+    notes = _call_alerts_helper(
+        "["
+        "mod.phoneNotifyNoteText({ enabled: false, device: '' }, { error: 'bad id' }),"
+        "mod.phoneNotifyNoteText({ enabled: false, device: '' }, { unavailable: true }),"
+        "mod.phoneNotifyNoteText({ enabled: false, device: '' }, { saving: true }),"
+        "mod.phoneNotifyNoteText({ enabled: false, device: '' }, { loading: true }),"
+        "mod.phoneNotifyNoteText({ enabled: true, device: '' }),"
+        "mod.phoneNotifyNoteText({ enabled: true, device: 'abc' }),"
+        "mod.phoneNotifyNoteText({ enabled: false, device: 'abc' }),"
+        "mod.phoneNotifyNoteText({ enabled: false, device: '' })"
+        "]"
+    )
+    assert notes[0] == "bad id"
+    assert "turned off" in notes[1].lower()
+    assert "saving" in notes[2].lower()
+    assert "loading" in notes[3].lower()
+    assert "enter a kde connect device id" in notes[4].lower()
+    assert "no heads-down work" in notes[5].lower()
+    assert "outside git" in notes[6].lower()
+    assert "never committed" in notes[7].lower()
+
+
+def test_phone_notify_controller_loads_saves_and_reverts_on_400() -> None:
+    script = (
+        'import { pathToFileURL } from "node:url";'
+        f"const mod = await import(pathToFileURL({json.dumps(str(_ALERTS_JS))}).href);"
+        """
+        const makeInput = () => ({
+          checked: false,
+          disabled: false,
+          value: '',
+          listeners: {},
+          addEventListener(ev, fn) { this.listeners[ev] = fn; },
+        });
+        const makeEl = () => ({
+          disabled: false,
+          textContent: '',
+          listeners: {},
+          classList: {
+            classes: new Set(),
+            toggle(cls, on) { if (on) this.classes.add(cls); else this.classes.delete(cls); },
+          },
+          addEventListener(ev, fn) { this.listeners[ev] = fn; },
+        });
+        const els = {
+          alertsChime: makeInput(),
+          alertsNotify: makeInput(),
+          alertsNotifyNote: makeEl(),
+          alertsPhoneEnabled: makeInput(),
+          alertsPhoneForm: makeEl(),
+          alertsPhoneDevice: makeInput(),
+          alertsPhoneSave: makeEl(),
+          alertsPhoneNote: makeEl(),
+        };
+        const requests = [];
+        let nextResp = { status: 200, ok: true, json: async () => ({ enabled: true, device: 'phone_1' }) };
+        globalThis.window = {
+          addEventListener() {},
+          removeEventListener() {},
+        };
+        globalThis.document = { activeElement: null };
+        const ctrl = mod.createAlertsController({
+          els,
+          fetchImpl: async (url, init) => {
+            requests.push({ url, init: init || null });
+            return nextResp;
+          },
+        });
+        ctrl.bindEvents();
+        await ctrl.loadPhoneNotify();
+        const afterLoad = {
+          checked: els.alertsPhoneEnabled.checked,
+          device: els.alertsPhoneDevice.value,
+          disabled: els.alertsPhoneEnabled.disabled,
+        };
+        els.alertsPhoneDevice.value = '  phone_2  ';
+        els.alertsPhoneEnabled.checked = false;
+        nextResp = { status: 200, ok: true, json: async () => ({ enabled: false, device: 'phone_2' }) };
+        await els.alertsPhoneEnabled.listeners.change();
+        const afterSave = {
+          checked: els.alertsPhoneEnabled.checked,
+          device: els.alertsPhoneDevice.value,
+          reqBody: JSON.parse(requests[1].init.body),
+          reqMethod: requests[1].init.method,
+        };
+        els.alertsPhoneDevice.value = '-bad';
+        els.alertsPhoneEnabled.checked = true;
+        nextResp = { status: 400, ok: false, json: async () => ({ ok: false, text: "A device ID cannot start with `-`." }) };
+        let prevented = false;
+        await els.alertsPhoneForm.listeners.submit({ preventDefault() { prevented = true; } });
+        const afterErr = {
+          prevented,
+          revertedChecked: els.alertsPhoneEnabled.checked,
+          keptTypedDevice: els.alertsPhoneDevice.value,
+          note: els.alertsPhoneNote.textContent,
+          errorStyled: els.alertsPhoneNote.classList.classes.has('text-rose-400'),
+        };
+        nextResp = { status: 404, ok: false, json: async () => ({ ok: false, text: 'missing' }) };
+        await ctrl.loadPhoneNotify();
+        const after404 = {
+          disabled: els.alertsPhoneEnabled.disabled && els.alertsPhoneDevice.disabled && els.alertsPhoneSave.disabled,
+          note: els.alertsPhoneNote.textContent,
+        };
+        process.stdout.write(JSON.stringify({ afterLoad, afterSave, afterErr, after404 }));
+        """
+    )
+    out = subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    data = json.loads(out.stdout)
+    assert data["afterLoad"] == {"checked": True, "device": "phone_1", "disabled": False}
+    assert data["afterSave"] == {
+        "checked": False,
+        "device": "phone_2",
+        "reqBody": {"enabled": False, "device": "phone_2"},
+        "reqMethod": "PUT",
+    }
+    assert data["afterErr"] == {
+        "prevented": True,
+        "revertedChecked": False,
+        "keptTypedDevice": "-bad",
+        "note": "A device ID cannot start with `-`.",
+        "errorStyled": True,
+    }
+    assert data["after404"]["disabled"] is True
+    assert "turned off" in data["after404"]["note"].lower()

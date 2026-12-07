@@ -73,20 +73,74 @@ export function formatNewAskAlert(fresh) {
 }
 
 /**
- * Creates the alerts controller managing audio chimes, desktop notifications, and baselines.
+ * Normalizes phone alert settings read from the hub JSON payload.
+ *
+ * @param {object | null | undefined} raw JSON object decoded from `/notify`.
+ * @returns {{ enabled: boolean, device: string }} Validated toggle flag and trimmed device ID.
+ */
+export function parsePhoneNotify(raw) {
+  if (!raw || typeof raw !== "object") {
+    return { enabled: false, device: "" };
+  }
+  return {
+    enabled: raw.enabled === true,
+    device: typeof raw.device === "string" ? raw.device.trim() : "",
+  };
+}
+
+/**
+ * Formats the caption shown beneath the phone alert controls.
+ *
+ * @param {{ enabled: boolean, device: string }} settings Current phone notification settings.
+ * @param {object} [status] Optional request state with `loading`, `saving`, `unavailable`, or
+ *     `error` flags.
+ * @returns {string} Concise operator-facing status line explaining storage and ping conditions.
+ */
+export function phoneNotifyNoteText(settings, status = {}) {
+  if (status.error) {
+    return String(status.error);
+  }
+  if (status.unavailable) {
+    return "Phone alerts are turned off on this hub.";
+  }
+  if (status.saving) {
+    return "Saving phone alert settings to hub...";
+  }
+  if (status.loading) {
+    return "Loading phone alert settings from hub...";
+  }
+  if (settings.enabled && !settings.device) {
+    return "Enter a KDE Connect device ID and Save so pauses can ping your phone.";
+  }
+  if (settings.enabled) {
+    return "Saved on the hub outside git. Pings only when all seats pass with no heads-down work.";
+  }
+  return settings.device
+    ? "Phone ping off. Device ID stays stored on the hub outside git."
+    : "Stored on the hub outside git so your device ID is never committed.";
+}
+
+/**
+ * Creates the alerts controller managing audio chimes, desktop notifications, and phone pings.
  *
  * Tracks the previous session state and open ask set privately so initial catch-up statuses never
  * trigger spurious alerts.
  *
  * @param {object} deps Collaborators supplied by the main browser client coordinator.
- * @param {object} deps.els DOM references for `alertsChime`, `alertsNotify`, and `alertsNotifyNote`.
- * @returns {object} Methods to load preferences, apply UI state, sync status, and bind events.
+ * @param {object} deps.els DOM references for alert controls and status captions.
+ * @param {typeof fetch} [deps.fetchImpl] Optional HTTP client override for tests.
+ * @returns {object} Methods to load preferences, apply UI state, sync status, manage phone
+ *     notifications, and bind events.
  */
-export function createAlertsController({ els }) {
+export function createAlertsController({ els, fetchImpl = null }) {
   let prefs = { chime: true, notify: false };
   let lastStateName = null;
   let seenAskIds = null;
   let alertAudioCtx = null;
+  let phoneState = { enabled: false, device: "" };
+  let phoneAvailable = true;
+  let phoneBusy = false;
+  let phoneStatus = { loading: false, saving: false, unavailable: false, error: "" };
 
   // The chime and desktop notification for the two moments the table waits on someone who
   // is not looking at the page: the session entering `paused`, and an ask opening. Jim asked
@@ -170,6 +224,136 @@ export function createAlertsController({ els }) {
     notifyDesktop(title, body);
   }
 
+  function httpFetch(url, init) {
+    const fn = fetchImpl || window.fetch.bind(window);
+    return fn(url, init);
+  }
+
+  function applyPhoneState({ preserveDeviceInput = false, preserveToggle = false } = {}) {
+    if (!els.alertsPhoneEnabled) return;
+    const disabled = !phoneAvailable || phoneBusy;
+    if (!preserveToggle) {
+      els.alertsPhoneEnabled.checked = phoneState.enabled;
+    }
+    els.alertsPhoneEnabled.disabled = disabled;
+    if (els.alertsPhoneDevice) {
+      els.alertsPhoneDevice.disabled = disabled;
+      const focused =
+        typeof document !== "undefined" && document.activeElement === els.alertsPhoneDevice;
+      if (!preserveDeviceInput && !focused) {
+        els.alertsPhoneDevice.value = phoneState.device;
+      }
+    }
+    if (els.alertsPhoneSave) {
+      els.alertsPhoneSave.disabled = disabled;
+    }
+    if (els.alertsPhoneNote) {
+      els.alertsPhoneNote.textContent = phoneNotifyNoteText(phoneState, phoneStatus);
+      if (els.alertsPhoneNote.classList) {
+        els.alertsPhoneNote.classList.toggle("text-rose-400", Boolean(phoneStatus.error));
+        els.alertsPhoneNote.classList.toggle("text-slate-500", !phoneStatus.error);
+      }
+    }
+  }
+
+  async function loadPhoneNotify() {
+    if (!els.alertsPhoneEnabled) return;
+    phoneStatus = { loading: true, saving: false, unavailable: false, error: "" };
+    applyPhoneState({ preserveDeviceInput: true });
+    try {
+      const resp = await httpFetch("/notify");
+      if (resp.status === 404) {
+        phoneAvailable = false;
+        phoneStatus = { loading: false, saving: false, unavailable: true, error: "" };
+        applyPhoneState();
+        return;
+      }
+      if (!resp.ok) {
+        phoneAvailable = true;
+        phoneStatus = {
+          loading: false,
+          saving: false,
+          unavailable: false,
+          error: `Could not load phone alert settings (HTTP ${resp.status}).`,
+        };
+        applyPhoneState({ preserveDeviceInput: true });
+        return;
+      }
+      phoneState = parsePhoneNotify(await resp.json());
+      phoneAvailable = true;
+      phoneStatus = { loading: false, saving: false, unavailable: false, error: "" };
+      applyPhoneState();
+    } catch (_err) {
+      phoneAvailable = true;
+      phoneStatus = {
+        loading: false,
+        saving: false,
+        unavailable: false,
+        error: "Could not reach hub for phone alert settings.",
+      };
+      applyPhoneState({ preserveDeviceInput: true });
+    }
+  }
+
+  async function savePhoneNotify(enabled, device) {
+    if (!els.alertsPhoneEnabled) return;
+    const payload = {
+      enabled: Boolean(enabled),
+      device: String(device || "").trim(),
+    };
+    phoneBusy = true;
+    phoneStatus = { loading: false, saving: true, unavailable: false, error: "" };
+    applyPhoneState({ preserveDeviceInput: true, preserveToggle: true });
+    try {
+      const resp = await httpFetch("/notify", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      let body = null;
+      try {
+        body = await resp.json();
+      } catch (_err) {
+        body = null;
+      }
+      if (!resp.ok) {
+        const message =
+          body && typeof body.text === "string"
+            ? body.text
+            : `Could not save phone alert settings (HTTP ${resp.status}).`;
+        phoneAvailable = resp.status !== 404;
+        phoneStatus = {
+          loading: false,
+          saving: false,
+          unavailable: resp.status === 404,
+          error: message,
+        };
+        // Keep the user's edited device text intact on failure so typos can be corrected
+        // without retyping, while reverting the toggle back to the hub's saved flag.
+        phoneBusy = false;
+        applyPhoneState({ preserveDeviceInput: true });
+        return;
+      }
+      phoneState = parsePhoneNotify(body);
+      phoneAvailable = true;
+      phoneBusy = false;
+      phoneStatus = { loading: false, saving: false, unavailable: false, error: "" };
+      applyPhoneState();
+      if (els.alertsPhoneDevice) {
+        els.alertsPhoneDevice.value = phoneState.device;
+      }
+    } catch (_err) {
+      phoneBusy = false;
+      phoneStatus = {
+        loading: false,
+        saving: false,
+        unavailable: false,
+        error: "Could not reach hub to save phone alert settings.",
+      };
+      applyPhoneState({ preserveDeviceInput: true });
+    }
+  }
+
   function resetBaselines() {
     lastStateName = null;
     seenAskIds = null;
@@ -239,11 +423,28 @@ export function createAlertsController({ els }) {
     };
     window.addEventListener("pointerdown", unlockAlertAudio);
     window.addEventListener("keydown", unlockAlertAudio);
+
+    if (els.alertsPhoneEnabled) {
+      els.alertsPhoneEnabled.addEventListener("change", () => {
+        const device = els.alertsPhoneDevice ? els.alertsPhoneDevice.value : phoneState.device;
+        return savePhoneNotify(els.alertsPhoneEnabled.checked, device);
+      });
+    }
+    if (els.alertsPhoneForm) {
+      els.alertsPhoneForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const enabled = els.alertsPhoneEnabled ? els.alertsPhoneEnabled.checked : phoneState.enabled;
+        const device = els.alertsPhoneDevice ? els.alertsPhoneDevice.value : "";
+        return savePhoneNotify(enabled, device);
+      });
+    }
   }
 
   return {
     loadPrefs,
     applyPrefs,
+    loadPhoneNotify,
+    savePhoneNotify,
     resetBaselines,
     syncFromStatus,
     bindEvents,

@@ -2212,6 +2212,75 @@ async def run_cdp_assertions(
             f"switches, and defaults handed back: {first_pause} -> {second_pause} -> {new_ask}"
         )
 
+        # Phone ping settings hydrate from GET /notify, save via PUT /notify on checkbox toggle
+        # or Save submit, survive a page reload, surface 400 validation errors while reverting
+        # the checkbox, and restore to off + empty device so later checks stay clean.
+        phone_defaults = await cdp.eval(
+            """(() => ({
+              enabled: document.getElementById('alerts-phone-enabled').checked,
+              device: document.getElementById('alerts-phone-device').value,
+              note: document.getElementById('alerts-phone-note').textContent,
+            }))()"""
+        )
+        assert phone_defaults["enabled"] is False, phone_defaults
+        assert phone_defaults["device"] == "", phone_defaults
+        assert phone_defaults["note"], phone_defaults
+
+        await cdp.eval(
+            """(() => {
+              const dev = document.getElementById('alerts-phone-device');
+              const chk = document.getElementById('alerts-phone-enabled');
+              dev.value = 'test_device-1';
+              chk.checked = true;
+              chk.dispatchEvent(new Event('change'));
+            })()"""
+        )
+        await cdp.wait_until(
+            "!document.getElementById('alerts-phone-save').disabled && "
+            "document.getElementById('alerts-phone-note').textContent.includes('Saved on the hub')"
+        )
+        hub_notify = (await client.get(f"{base}/notify")).json()
+        assert hub_notify == {"enabled": True, "device": "test_device-1"}, hub_notify
+
+        await reload_page_and_wait(cdp)
+        await cdp.wait_until(
+            "document.getElementById('alerts-phone-enabled').checked === true && "
+            "document.getElementById('alerts-phone-device').value === 'test_device-1'"
+        )
+
+        await cdp.eval(
+            """(() => {
+              const dev = document.getElementById('alerts-phone-device');
+              const chk = document.getElementById('alerts-phone-enabled');
+              dev.value = '-bad';
+              chk.checked = false;
+              document.getElementById('alerts-phone-save').click();
+            })()"""
+        )
+        await cdp.wait_until(
+            "!document.getElementById('alerts-phone-save').disabled && "
+            "document.getElementById('alerts-phone-note').textContent.includes('cannot start with')"
+        )
+        reverted = await cdp.eval("document.getElementById('alerts-phone-enabled').checked")
+        assert reverted is True, reverted
+
+        await cdp.eval(
+            """(() => {
+              const dev = document.getElementById('alerts-phone-device');
+              const chk = document.getElementById('alerts-phone-enabled');
+              dev.value = '';
+              chk.checked = false;
+              document.getElementById('alerts-phone-save').click();
+            })()"""
+        )
+        await cdp.wait_until(
+            "!document.getElementById('alerts-phone-save').disabled && "
+            "document.getElementById('alerts-phone-note').textContent.includes('Stored on the hub')"
+        )
+        reset_notify = (await client.get(f"{base}/notify")).json()
+        assert reset_notify == {"enabled": False, "device": ""}, reset_notify
+        print("PASS phone ping settings load, PUT save, reload hydration, 400 revert, and reset")
+
         # 12. Message anchors (/ui/#seq) and clickable #seq references in chat prose:
         # prose #N links and standalone inline `#N` code citations jump to that entry
         # (expanding collapsed sections), while multi-token inline code, URL fragments, and
