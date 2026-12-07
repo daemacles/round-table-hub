@@ -393,7 +393,7 @@ bytes, so the post stays short enough to write inside the automatic heads-down
 threshold (Jim, entry 3671).
 
 - **Upload:** `PUT /media/<name>` with the image's bytes as the body, for
-  example `curl --data-binary @chart.png http://127.0.0.1:8765/media/chart.png`.
+  example `curl -T chart.png http://127.0.0.1:8765/media/chart.png`.
   The reply is `201` with the link to post, `![chart.png](/media/chart.png)`.
   No key is needed, as for the other human routes.
 - **Names:** a bare file name of letters, digits, `-` and `_`, ending in `.png`,
