@@ -400,3 +400,37 @@ def test_a_seat_working_heads_down_keeps_the_others_passing_from_a_catch_up() ->
     assert engine.status().state == "paused"
     assert engine.status().pause_reason != messages.reason_all_passed()
     assert catchups(stored) == []
+
+
+def test_task_heads_down_pause_does_not_truncate_later_catchup() -> None:
+    """A pause waiting on a task lease is transient too, so a later catch-up
+    still covers the work that came before it."""
+    from roundtable import messages
+
+    engine, stored, clock, keys = seated(3)
+    engine.start("goal")
+    by_name = dict(zip(("a", "b", "c"), keys, strict=True))
+    say(engine, by_name, "opened task work", tasks=[{"title": "fix it", "owns": ["w/"]}])
+
+    # Seat b takes the task heads down; c and a pass -> a waiting pause, no catch-up.
+    assert engine.status().holder == "b"
+    say(
+        engine,
+        by_name,
+        "taking it heads down",
+        task_updates=[{"id": "T1", "claim": True, "heads_down": True}],
+    )
+    all_pass(engine, by_name)
+    assert engine.status().state == "paused"
+    assert engine.status().pause_reason == messages.reason_waiting_for_heads_down()
+    assert catchups(stored) == []
+
+    # The lease lapses; the table settles again and the catch-up still names the
+    # work that came before the pause.
+    clock.advance(engine.limits.lease_s)
+    engine.tick()
+    engine.status_for(by_name["b"])
+    writer = to_writer(engine, by_name)
+    engine.post(by_name[writer], "", kind="pass")
+    [entry] = catchups(stored)
+    assert "Opened: T1 fix it" in entry.text
