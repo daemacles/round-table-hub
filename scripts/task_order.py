@@ -176,6 +176,12 @@ def _group_by_branch(by_id: dict[str, dict]) -> dict[str, list[dict]]:
     return grouped
 
 
+# A planted-defect drill (`docs/protocols/planted-defects.md`) carries a deliberate
+# fault, so it never lands - whatever verdicts it collected, and whether or not a
+# task names it yet: Jim plants the branch before the carrier opens the task.
+DRILL_HOLD = "drill branches carry planted faults and never land"
+
+
 def _branch_hold(
     tasks: list[dict], branch: str, main_ref: str, repo: Path
 ) -> str | None:
@@ -394,6 +400,9 @@ def order(
     decisions: list[tuple[str, str | None]] = []
     eligible: list[str] = []
     for branch, _date in rows:
+        if branch.startswith("agents/drill-"):
+            decisions.append((branch, DRILL_HOLD))
+            continue
         tasks = by_branch.get(branch)
         if not tasks:
             # A review attaches to a task, so a branch no task names cannot carry an approval and
