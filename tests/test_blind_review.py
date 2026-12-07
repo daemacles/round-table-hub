@@ -120,12 +120,30 @@ def test_a_followup_prose_entry_from_the_reviewer_is_withheld_too() -> None:
     assert any("the guard at the top holds" in e.text for e in entries)
 
 
-def test_a_followup_about_another_task_travels_normally() -> None:
+def test_prose_from_a_seat_that_judged_nothing_travels_normally() -> None:
+    """The author rule reaches only seats that judged a task the reader owes."""
     engine, _stored, _clock, keys = pushed_task()
-    to_turn(engine, keys, "b")
-    engine.post(keys["b"], "unrelated: the CSS token rename reads well")
+    to_turn(engine, keys, "a")
+    engine.post(keys["a"], "unrelated: the CSS token rename reads well")
     to_turn(engine, keys, "c")
-    assert "CSS token rename" in text_for(engine, keys["c"], "b")
+    assert "CSS token rename" in text_for(engine, keys["c"], "a")
+
+
+def test_a_judged_seat_s_plain_prose_is_held_whatever_it_names() -> None:
+    """Lower case, a bare tip, or no naming at all: reasoning from the judge stays shut."""
+    engine, _stored, _clock, keys = pushed_task()
+    for text in (
+        "re t1: the guard is fine if you squint",
+        "on abc1234: ship it",
+        "the whole thing reads well, honestly",
+    ):
+        to_turn(engine, keys, "b")
+        engine.post(keys["b"], text)
+    to_turn(engine, keys, "c")
+    page = engine.take_new(keys["c"])
+    texts = [e.text for e in page if e.speaker == "b"]
+    assert not any("squint" in x or "ship it" in x or "honestly" in x for x in texts)
+    assert any("withheld" in x for x in texts)
 
 
 def test_a_mixed_review_entry_is_held_while_any_verdict_is_outstanding() -> None:
@@ -152,17 +170,41 @@ def test_a_mixed_review_entry_is_held_while_any_verdict_is_outstanding() -> None
     assert "T2 approved too" not in text_for(engine, keys["c"], "b")
 
 
-def test_a_ledger_update_naming_the_task_is_not_withheld() -> None:
-    """Status workflow stays visible: only pure-prose follow-ups step aside."""
+def test_a_ledger_entry_naming_the_task_loses_its_text_but_keeps_its_fields() -> None:
+    """A status change is workflow; the reasoning pasted beside it is not."""
     engine, _stored, _clock, keys = pushed_task()
     to_turn(engine, keys, "b")
     engine.post(
         keys["b"],
-        "T1 note taken; opening my follow-up",
+        "T1 note taken; my reasoning is that the guard holds either way",
         tasks=[{"title": "two", "owns": ["two"], "claim": True}],
-    )  # a task-creating entry is workflow, not a verdict smuggled through prose
+    )
     to_turn(engine, keys, "c")
-    assert "opening my follow-up" in text_for(engine, keys["c"], "b")
+    page = engine.take_new(keys["c"])
+    entry = next(e for e in reversed(page) if e.speaker == "b")
+    assert "guard holds either way" not in entry.text
+    assert entry.tasks, "the new task must still be visible as a ledger fact"
+
+
+def test_a_catchup_shaped_quotation_from_the_judge_is_held() -> None:
+    """Catch-up text quotes the very reviews the blind exists to withhold.
+
+    The entry reaches the reader as plain text from its author either way.
+    """
+    engine, _stored, _clock, keys = pushed_task()
+    to_turn(engine, keys, "b")
+    engine.post(
+        keys["b"],
+        "* my review: read it line by line, the guard at the top holds, ship it @jim",
+    )
+    to_turn(engine, keys, "c")
+    assert "guard at the top holds" not in text_for(engine, keys["c"], "b")
+
+
+def test_lookahead_delivery_blinds_the_same_way() -> None:
+    engine, _stored, _clock, keys = pushed_task()
+    page = engine.take_lookahead(keys["c"])
+    assert all(PROSE not in e.text for e in page if e.speaker == "b")
 
 
 def test_a_finished_task_reveals_its_reviews() -> None:

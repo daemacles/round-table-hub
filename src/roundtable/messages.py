@@ -356,8 +356,8 @@ def warn_second_review(task_ids: Sequence[str]) -> str:
     return (
         f"Your verdict on {', '.join(task_ids)} seconds an earlier verdict on the same tip "
         "and cites nothing: name what you read - a file and line such as "
-        "src/roundtable/engine.py:612, a repository path, or the entry you checked - so a "
-        "second hand is worth having."
+        "src/roundtable/engine.py:612, or a repository path - an entry number says where "
+        "the first verdict lives, not what you checked - so a second hand is worth having."
     )
 
 

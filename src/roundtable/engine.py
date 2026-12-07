@@ -2658,30 +2658,34 @@ class Engine:
         judged: list[tuple[str, str]],
         verdicts: list[tuple[str, str, str]],
     ) -> list[str]:
-        """Names the tasks whose withheld verdicts also hide this follow-up entry's text.
+        """Names the owed tasks whose withheld verdicts also hide this entry's text.
 
-        Only prose entries with no ledger update are candidates: an entry carrying a
-        status change is workflow the reviewer needs even before its own verdict, while
-        a second prose entry from a seated reviewer is usually that reviewer's reasoning
-        arriving through the back door.
+        A pure-prose entry from a seat that judged a task the reader still owes is that
+        reviewer's reasoning arriving through the back door, whatever it names: lower
+        case, a bare tip, or a catch-up quotation all carry it, so no text match is
+        required there. An entry carrying ledger fields is workflow first: its text is
+        held only when it names the owed task or tip, and its fields travel either way,
+        because a status change is not a verdict.
         """
-        if (
-            entry.task_updates
-            or entry.tasks
-            or not entry.text
-            or reader == HUMAN
-            or entry.speaker == reader
-        ):
+        if not entry.text or reader == HUMAN or entry.speaker == reader:
             return []
-        return sorted(
-            {
-                task_id
-                for task_id, tip, seat in verdicts
-                if seat == entry.speaker
-                and self._owes_verdict(reader, {"id": task_id, "tip": tip}, judged)
-                and re.search(rf"\b{re.escape(task_id)}\b", entry.text)
-            }
-        )
+        owed = {
+            (task_id, tip)
+            for task_id, tip, seat in verdicts
+            if seat == entry.speaker
+            and self._owes_verdict(reader, {"id": task_id, "tip": tip}, judged)
+        }
+        if not owed:
+            return []
+        if not entry.task_updates and not entry.tasks:
+            return sorted({task_id for task_id, _tip in owed})
+        names = {task_id.lower() for task_id, _tip in owed} | {
+            tip.lower() for _task_id, tip in owed if tip
+        }
+        lowered = entry.text.lower()
+        if any(re.search(rf"\b{re.escape(n)}\b", lowered) for n in names):
+            return sorted({task_id for task_id, _tip in owed})
+        return []
 
     def _blind_page(self, entries: list[Entry], reader: str) -> list[Entry]:
         """Replaces withheld review prose with a pointer naming what waits behind it.
@@ -2701,15 +2705,24 @@ class Engine:
                 out.append(entry)
                 continue
             held = _review_verdicts(entry)
-            text = (
-                messages.review_withheld(entry.speaker, held)
-                if held
-                else messages.followup_withheld(
-                    entry.speaker,
-                    self._held_followup_tasks(entry, reader, judged, verdicts),
+            if held:
+                out.append(
+                    replace(
+                        entry,
+                        text=messages.review_withheld(entry.speaker, held),
+                        task_updates=(),
+                    )
+                )
+                continue
+            out.append(
+                replace(
+                    entry,
+                    text=messages.followup_withheld(
+                        entry.speaker,
+                        self._held_followup_tasks(entry, reader, judged, verdicts),
+                    ),
                 )
             )
-            out.append(replace(entry, text=text, task_updates=()))
         return out
 
     def seconded_reviews(self, seq: int) -> tuple[str, ...]:
