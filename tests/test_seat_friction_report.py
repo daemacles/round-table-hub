@@ -227,7 +227,7 @@ def test_noise_counts_are_bounded_and_honest(tmp_path: Path) -> None:
     log = tmp_path / ".tool-noise.jsonl"
     rows = [
         {"ts": "2026-12-06T10:00:00Z", "ok": True, "empty": True, "piped": True,
-         "stdout_reader": "tail"},
+         "stdout_reader": "tail", "seat": "Claude"},
         {"ts": "2026-12-06T11:00:00Z", "ok": False, "retry": True, "refused": True},
         {"ts": "2026-12-07T11:00:00Z", "ok": True},
         {"ts": "garbage"},
@@ -239,4 +239,6 @@ def test_noise_counts_are_bounded_and_honest(tmp_path: Path) -> None:
     assert counts == {
         "runs": 2, "empty": 1, "piped": 1, "retried": 1, "refused": 1,
         "failed": 1, "piped_by": {"tail": 1},
+        # Records written before the seat field, or without ROUNDTABLE_SEAT, are unnamed.
+        "by_seat": {"Claude": 1, "unnamed": 1},
     }

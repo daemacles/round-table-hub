@@ -179,6 +179,39 @@ KNOWN_FILTERS: dict[str, Callable[[str, int], tuple[str, tuple[str, ...]]]] = {
 }
 
 
+# The repository's own gate scripts, by file name, and the tool each is logged and filtered
+# as when run through `uv run`. Without this a gate run under the `uv` shim was logged as
+# `uv`, so its own filter never applied and the telemetry could not count it (gold-list F6,
+# "gates routed through wrappers"; the mapping is gemini/f6's, folded into the synthesis).
+GATE_SCRIPTS: dict[str, str] = {
+    "ui_check.py": "ui_check",
+    "restore_check.py": "restore_check",
+    "check.py": "check",
+}
+
+
+def gate_tool(tool: str, args: Sequence[str]) -> str:
+    """Returns the name a shimmed command is logged and filtered as.
+
+    Args:
+        tool: The command the shim caught, such as `uv`.
+        args: Its arguments.
+
+    Returns:
+        The gate's own name when `uv` runs one of `GATE_SCRIPTS` from `scripts/`, else
+        `tool`. A gate asked for `--json` keeps `uv`, so its machine-readable output is
+        never filtered.
+    """
+    if tool != "uv" or "--json" in args:
+        return tool
+    for arg in args:
+        path = arg.replace("\\", "/")
+        name = path.rsplit("/", 1)[-1]
+        if name in GATE_SCRIPTS and (path == name or path.endswith("scripts/" + name)):
+            return GATE_SCRIPTS[name]
+    return tool
+
+
 def build_report(tool: str, output: str, code: int, argv: str = "") -> ToolReport:
     """Apply any registered filter to raw output and measure byte and line savings.
 
@@ -330,6 +363,9 @@ def append_noise_log(
         "piped": reader not in (None, "tty", "file"),
         "refused": report.code in (126, 127),
         "retry": _seen_recently(log_path, report, stamp, retry_window_s),
+        # Which seat ran the command, so a report can count friction per seat; `None`
+        # when the environment does not name one (docs/output-filters.md).
+        "seat": os.environ.get("ROUNDTABLE_SEAT", "").strip() or None,
     }
     try:
         log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -591,25 +627,26 @@ def run_shim(
     clean_path = strip_dir_from_path(clean_env.get("PATH", ""), shim_dir)
     clean_env["PATH"] = clean_path
     clean_env["ROUNDTABLE_IN_SHIM"] = "1"
+    logged = gate_tool(tool, args)
     real_bin = shutil.which(tool, path=clean_path)
     if real_bin is None:
         err_text = f"{tool}: command not found\n"
         if stream_err is not None:
             stream_err.write(err_text.encode("utf-8"))
             stream_err.flush()
-        report = build_report(tool, err_text, 127, argv=" ".join([tool, *args]))
+        report = build_report(logged, err_text, 127, argv=" ".join([tool, *args]))
         append_noise_log(log_path, report, now=now)
         return report, "", "" if stream_err is not None else err_text
     cmd = [real_bin, *args]
-    if tool in KNOWN_FILTERS:
-        report = run_wrapped(tool, cmd, log_path, cwd=cwd, now=now, env=clean_env)
+    if logged in KNOWN_FILTERS:
+        report = run_wrapped(logged, cmd, log_path, cwd=cwd, now=now, env=clean_env)
         return report, format_text(report), ""
     out_text, err_text, code = _run_passthrough_streaming(
         cmd, cwd=cwd, env=clean_env, stream_out=stream_out, stream_err=stream_err
     )
     gap = "\n" if out_text and err_text and not out_text.endswith("\n") else ""
     output = out_text + gap + err_text
-    report = build_report(tool, output, code, argv=" ".join(cmd))
+    report = build_report(logged, output, code, argv=" ".join(cmd))
     append_noise_log(log_path, report, now=now)
     # The footer goes to stdout after everything else, so it is the last line
     # a caller sees whether or not it merged stderr into stdout.
