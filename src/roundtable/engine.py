@@ -1446,6 +1446,7 @@ class Engine:
         pass_pause_reasons = (
             messages.reason_all_passed(),
             messages.reason_waiting_for_auto_heads_down(),
+            messages.reason_waiting_for_heads_down(),
         )
         paused_on_pass = False
         for entry in reversed(self._entries):

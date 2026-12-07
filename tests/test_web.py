@@ -132,6 +132,21 @@ def test_roster_passed_flag_tracks_passes_and_survives_round_end_pause() -> None
         "c": False,
     }
 
+    # Waiting for a seat working heads down on a task keeps passing seats marked passed.
+    holder = engine.status().holder
+    assert holder == "a"
+    engine.post(
+        by_name["a"],
+        "taking T1 heads down",
+        tasks=[{"title": "work", "owns": ["w/"], "claim": True, "heads_down": True}],
+    )
+    for _ in range(2):
+        h = engine.status().holder
+        assert h is not None
+        engine.post(by_name[h], "", kind="pass")
+    assert engine.status().state == "paused"
+    assert passed_map() == {"a": False, "b": True, "c": True}
+
 
 def test_status_json_exposes_roster_passed_over_http(tmp_path) -> None:
     """Live `/status` endpoint carries `passed` for a seat that passed on a real hub."""
