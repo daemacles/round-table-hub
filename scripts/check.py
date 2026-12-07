@@ -844,8 +844,66 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
-    print(format_report_json(report) if args.json else format_report_text(report))
-    return 0 if report.ok else 1
+    shown = format_report_json(report) if args.json else format_report_text(report)
+    print(shown)
+    code = 0 if report.ok else 1
+    log_own_run(args.repo.resolve(), code, shown, argv)
+    return code
+
+
+def log_own_run(
+    repo: Path, code: int, shown: str, argv: Sequence[str] | None, env: dict | None = None
+) -> bool:
+    """Writes one telemetry record for this run, unless a shim already writes one.
+
+    Seats ran the gates through `check.py`, which no shim wrapped, so the telemetry log
+    held a handful of the runs seats reported (independent review, proposal 5; gold-list
+    task F6, transcript entries 3927 and 3941). Under a shim, `ROUNDTABLE_IN_SHIM` is set
+    and the shim's record already counts this run, so a second would count it twice.
+
+    Args:
+        repo: Repository whose telemetry log, or `ROUNDTABLE_NOISE_LOG`, takes the record.
+        code: This run's exit status.
+        shown: The text this run printed, measured as both raw and emitted output.
+        argv: The arguments the run was given, or `None` for the process's own.
+        env: The environment to read, or `None` for the process's own.
+
+    Returns:
+        True when a record was written. Writing fails open, as the shims' does.
+    """
+    env = os.environ if env is None else env
+    if env.get("ROUNDTABLE_IN_SHIM") == "1":
+        return False
+    filters = _load_tool_filters()
+    lines = len(shown.splitlines())
+    size = len(shown.encode("utf-8"))
+    args = list(argv) if argv is not None else sys.argv[1:]
+    report = filters.ToolReport(
+        tool="check",
+        ok=code == 0,
+        code=code,
+        summary="",
+        details=(),
+        raw_lines=lines,
+        raw_bytes=size,
+        emitted_lines=lines,
+        emitted_bytes=size,
+        filtered=True,
+        argv=" ".join(["check.py", *args])[:200],
+    )
+    filters.append_noise_log(filters.default_log_path(repo), report)
+    return True
+
+
+def _load_tool_filters():
+    """Returns `scripts/tool_filters.py`, loaded from beside this script."""
+    path = Path(__file__).resolve().parent / "tool_filters.py"
+    spec = importlib.util.spec_from_file_location("tool_filters", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault("tool_filters", module)
+    spec.loader.exec_module(module)
+    return module
 
 
 if __name__ == "__main__":

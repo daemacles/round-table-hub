@@ -330,6 +330,9 @@ def append_noise_log(
         "piped": reader not in (None, "tty", "file"),
         "refused": report.code in (126, 127),
         "retry": _seen_recently(log_path, report, stamp, retry_window_s),
+        # Which seat ran the command, so a report can count friction per seat; `None`
+        # when the environment does not name one (docs/output-filters.md).
+        "seat": os.environ.get("ROUNDTABLE_SEAT", "").strip() or None,
     }
     try:
         log_path.parent.mkdir(parents=True, exist_ok=True)

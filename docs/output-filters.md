@@ -56,6 +56,17 @@ seconds), and `refused` (the command never started, exit 126 or 127).
 match. Records written before the tags existed count as runs only, so old
 telemetry cannot fake a tag.
 
+Each record also carries `seat`, the seat that ran the command, read from
+`ROUNDTABLE_SEAT` in its environment, or `null` when that is unset. Export it
+in each seat's harness, the same variable the compaction hooks read
+(`docs/compaction-hooks.md`); the friction report then prints runs by seat,
+counting a record without one as `unnamed`.
+
+`scripts/check.py` writes one record per run, as tool `check`, because no shim
+wraps it when it is started with `python3`. Started through a shim, as
+`uv run python scripts/check.py` is, it writes none: the shim's record already
+counts the run (`ROUNDTABLE_IN_SHIM`), so a run is never counted twice.
+
 ## Daily and weekly noise report
 
 Inspect `.tool-noise.jsonl` with:
