@@ -56,6 +56,17 @@ export function seatBadge(seat, s, nowMs, quietAfterMs) {
     };
   }
   if (Number.isFinite(headsDownMs) && headsDownMs > nowMs) {
+    // An automatic yield is the hub saying "still thinking, token moved on"
+    // (docs/SPEC.md, automatic heads down); a reader should see it differs from a
+    // seat that asked for the lease to work a task elsewhere.
+    if (seat.heads_down_auto === true) {
+      return {
+        label: "heads-down auto",
+        cls: "bg-cyan-950/70 border-cyan-700/70 text-cyan-300",
+        title: `Thinking on its turn; the hub passed the token on. Back in rotation after ${formatTime(seat.heads_down_until)}`,
+        dim: true,
+      };
+    }
     return {
       label: "heads down",
       cls: "bg-cyan-950/70 border-cyan-700/70 text-cyan-200",
