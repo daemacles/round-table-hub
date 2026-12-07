@@ -8,6 +8,7 @@ instructions in the Closed section.
 
 I'll put ideas here as they come to me.
 
+1. passed indicated in roster
 1. compact the transcript + full archive.
 1. Separate channels for work coordination and discussion
 1. Why is there not as much pushback for reviews of Claude's work? Is
