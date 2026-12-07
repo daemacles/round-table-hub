@@ -106,6 +106,7 @@ import { createTranscriptView } from "./transcript.js";
     alertsPhoneForm: document.getElementById("alerts-phone-form"),
     alertsPhoneDevice: document.getElementById("alerts-phone-device"),
     alertsPhoneSave: document.getElementById("alerts-phone-save"),
+    alertsPhoneTest: document.getElementById("alerts-phone-test"),
     alertsPhoneNote: document.getElementById("alerts-phone-note"),
     limitsList: document.getElementById("limits-list"),
   };
