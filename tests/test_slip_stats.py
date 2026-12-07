@@ -142,8 +142,12 @@ def test_live_log_caught_by_matrix_matches_verified_counts() -> None:
     assert slip_stats.catchers(by_num["57"]["caught"], names, ["QwenFlash"]) == ["check"]
     assert slip_stats.catchers(by_num["76"]["caught"], names, ["QwenFlash"]) == ["check"]
 
-    matrix = slip_stats.caught_by_matrix(rows)
+    # Pin exact counts to the historical prefix through row 88 so appending new
+    # entries to the live append-only slip log does not break historical assertions.
+    through_88 = [r for r in rows if r["#"].isdigit() and int(r["#"]) <= 88]
+    matrix = slip_stats.caught_by_matrix(through_88)
     assert "Jim" not in matrix["columns"]
+    assert "Jim" not in slip_stats.caught_by_matrix(rows)["columns"]
     assert matrix["counts"]["QwenFlash"]["check"] == 3
     assert matrix["counts"]["Claude"]["check"] == 2
     assert matrix["self_caught"]["Gemini"] == 3
