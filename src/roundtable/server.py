@@ -371,6 +371,7 @@ class Hub:
                 vote_open=vote_open,
                 has_asks=bool(asks),
                 seconded=self.engine.seconded_reviews(seq),
+                unnamed_reviews=self.engine.unnamed_claimants(seq),
                 human=HUMAN,
             )
             notes = messages.ReplyNotes(

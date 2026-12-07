@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from conftest import Agent, start_hub, stop_hub
+from test_blind_review import pushed_branch
 from test_tasks import started
 
 from roundtable import length_check as lc
@@ -100,7 +101,7 @@ def test_a_hub_runs_the_checks_it_was_given_and_the_defaults_otherwise(
 
     assert [check(one) for check in hub.post_checks] == ["noted"]
     assert seen == ["a post"]
-    assert len(Hub(engine, Console(tmp_path / "other.log"), port=0, web=False).post_checks) == 6
+    assert len(Hub(engine, Console(tmp_path / "other.log"), port=0, web=False).post_checks) == 7
 
 
 # ----- A restart vote written in prose ----------------------------------------------------------
@@ -247,5 +248,87 @@ async def test_a_hub_warns_on_prose_ask_but_stays_quiet_for_asks_and_info(
             ok, reply = await a.post("@Jim: main is at 305b1a6 with 653 passed.")
             assert ok, reply
             assert "asks field" not in reply
+    finally:
+        stop_hub(hub)
+
+
+# ----- A review post that names no claimant ------------------------------------------------------
+
+
+def review(unnamed: tuple[tuple[str, str], ...]) -> pc.PostFacts:
+    """Builds the facts for a post carrying verdicts whose claimants went unnamed."""
+    return pc.PostFacts(seq=10, text="reads clean", task_post=True, unnamed_reviews=unnamed)
+
+
+def test_a_verdict_that_named_no_claimant_is_told_whom_it_missed() -> None:
+    check = pc.review_claimant_warnings()
+    warning = check(review((("T7", "claude"),)))
+    assert warning is not None
+    assert "T7" in warning and "claude" in warning and "@-name" in warning
+
+
+def test_a_review_that_named_its_claimant_says_nothing() -> None:
+    assert pc.review_claimant_warnings()(review(())) is None
+
+
+def test_the_engine_names_the_claimant_a_verdict_post_left_out() -> None:
+    engine, _stored, _clock, keys = started(3)
+    a, b, c = keys
+    engine.post(a, "work", tasks=[{"title": "one", "owns": ["one"], "claim": True}])
+    engine.post(b, "", kind="pass")
+    engine.post(c, "", kind="pass")
+    engine.post(
+        a, "pushed", task_updates=[{"id": "T1", "status": "pushed", "branch": "agents/one"}]
+    )
+    seq = engine.post(
+        b, "reads clean", task_updates=[{"id": "T1", "review": "approve", "tip": "abc1234"}]
+    )
+    assert engine.unnamed_claimants(seq) == (("T1", "a"),)
+    seq_named = engine.post(
+        c,
+        "I second that, @a",
+        task_updates=[{"id": "T1", "review": "approve", "tip": "abc1234"}],
+    )
+    assert engine.unnamed_claimants(seq_named) == ()
+
+
+@pytest.mark.anyio
+async def test_a_live_hub_warns_a_review_that_names_no_claimant(tmp_path: Path) -> None:
+    """The wiring half through a real hub: the engine's pairs must reach the reply."""
+    hub = start_hub(tmp_path, "--wait-hold-s", "2")
+    pushed_branch(tmp_path / "hub-repo")
+    try:
+        async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
+            await a.join()
+            await b.join()
+            assert hub.human("/start claimant warning")["ok"]
+            await a.wait_until("your_turn")
+            ok, reply = await a.call(
+                "post",
+                key=a.key,
+                text="work",
+                tasks=[{"title": "one", "owns": ["one"], "claim": True}],
+            )
+            assert ok, reply
+            await b.wait_until("your_turn")
+            assert (await b.post("", kind="pass"))[0]
+            await a.wait_until("your_turn")
+            ok, reply = await a.call(
+                "post",
+                key=a.key,
+                text="pushed",
+                task_updates=[{"id": "T1", "status": "pushed", "branch": "agents/one"}],
+            )
+            assert ok, reply
+            await b.wait_until("your_turn")
+            ok, reply = await b.call(
+                "post",
+                key=b.key,
+                text="reads clean, ship it",
+                task_updates=[{"id": "T1", "review": "approve", "tip": "abc1234"}],
+            )
+            assert ok, reply
+            assert "does not @-name the claimant" in reply
+            assert "T1" in reply and "(a)" in reply
     finally:
         stop_hub(hub)

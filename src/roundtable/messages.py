@@ -361,6 +361,16 @@ def warn_second_review(task_ids: Sequence[str]) -> str:
     )
 
 
+def warn_unnamed_claimant(pairs: Sequence[tuple[str, str]]) -> str:
+    """Returns the reply note for a verdict whose post does not @-name the claimant."""
+    named = ", ".join(f"{task_id} ({claimant})" for task_id, claimant in pairs)
+    return (
+        f"Your verdict on {named} does not @-name the claimant, so the seat whose work "
+        "you judged gets no signal: mentions are the hub's delivery and a name in "
+        "prose is not one - write @<claimant> in the post."
+    )
+
+
 def task_title_withheld(speaker: str, task_ids: Sequence[str]) -> str:
     """Returns the stand-in for a task title opened inside a withheld entry.
 

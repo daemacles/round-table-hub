@@ -2858,6 +2858,38 @@ class Engine:
                 seconded.append(task_id)
         return tuple(seconded)
 
+    def unnamed_claimants(self, seq: int) -> tuple[tuple[str, str], ...]:
+        """Returns the (task, claimant) pairs the post at `seq` reviewed without naming.
+
+        A verdict that does not @-name the claimant reaches that seat as nothing: a
+        mention is the hub's only delivery signal, and a name written in prose is not
+        one (docs/notes/meta-log.md, row 75). A post with no verdicts, a task with no
+        claimant, the claimant's own verdict, and a claimant already mentioned are all
+        silent.
+
+        Args:
+            seq: Entry number of an accepted post.
+
+        Returns:
+            One pair per distinct unmentioned claimant, in the order the post's
+            verdicts name their tasks.
+        """
+        if not 1 <= seq <= len(self._entries):
+            return ()
+        entry = self._entries[seq - 1]
+        named = {str(m.get("name", "")) for m in entry.mentions}
+        pairs: list[tuple[str, str]] = []
+        for update in _review_verdicts(entry):
+            task = self._tasks.get(str(update.get("id", "")))
+            if task is None or not task.claimed_by or task.claimed_by == entry.speaker:
+                continue
+            if task.claimed_by in named:
+                continue
+            pair = (task.id, task.claimed_by)
+            if pair not in pairs:
+                pairs.append(pair)
+        return tuple(pairs)
+
     def _append(
         self,
         speaker: str,
