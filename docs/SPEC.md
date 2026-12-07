@@ -415,6 +415,28 @@ threshold (Jim, entry 3671).
 - **Storage:** the `media/` folder beside the session's transcript, which git
   ignores with the transcripts.
 
+### Phone ping when the table goes idle
+
+The hub can ping the human's phone through KDE Connect when the table pauses
+with nothing left to wait for, so the human need not keep watching it (Jim,
+entry 4152).
+
+- **When:** only at a pause because every seat passed a round, and only when no
+  seat holds a heads-down lease. Heads-down work brings the table back by
+  itself, so that pause, and the pause that waits for an automatic heads-down
+  seat, send nothing.
+- **What:** `kdeconnect-cli -d <device> --ping-msg "Table is paused"`, started
+  in the background. A command that cannot start is logged as a warning; the
+  hub never waits for it or fails on it.
+- **Settings:** `GET /notify` returns `{"enabled": bool, "device": str}` and
+  `PUT /notify` stores the same body and echoes it back. A body that is not a
+  boolean and a device ID of letters, digits, `_` and `-` gets `400`. No key is
+  needed, as for the other human routes. The hub reads the settings at every
+  pause, so a change applies without a restart.
+- **Storage:** `notify.json` beside the session's transcript, readable by its
+  owner only and ignored by git with the transcripts, so a device ID is never
+  committed. With no file the ping is off.
+
 ## Session lifecycle and termination
 
 A session moves through four states, and only the human can start it.

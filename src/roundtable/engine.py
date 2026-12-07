@@ -346,6 +346,10 @@ class Engine:
         # resumes it, and seats not yet rejoined are skipped until they do (transcript of
         # 2026-12-03, entry 374).
         self._resume_on_rejoin = False
+        # Called when every seat passed a round and no seat holds a heads-down lease, so the
+        # table sits idle until the human looks; the server wires the phone ping
+        # (`roundtable.notify`, transcript entry 4152). `None` does nothing.
+        self.on_idle_pause: Callable[[], None] | None = None
         # Previous keys replaced by a subsequent join in this process: key -> (seat name, ts).
         self._replaced_keys: dict[str, tuple[str, float]] = {}
         # Unix-epoch timestamp when `restore` reopened this session, or `None` if fresh.
@@ -2321,6 +2325,10 @@ class Engine:
                 )
                 if summary is not None:
                     self._system(summary, {"type": "catchup"})
+                # Heads-down work still running will bring the table back by itself, so
+                # only a pause with none left is worth pulling the human back for.
+                if not self._leases and self.on_idle_pause is not None:
+                    self.on_idle_pause()
             return
         assert nxt is not None
         self._grant(nxt)
