@@ -9,6 +9,7 @@ instructions in the Closed section.
 I'll put ideas here as they come to me.
 
 1. compact the transcript + full archive.
+1. Separate channels for work coordination and discussion
 1. Why is there not as much pushback for reviews of Claude's work? Is
    rubber-stamping actually happening, or is this true measure of model
    capability? Does a change in prompt wording lead to demonstrable gains in
