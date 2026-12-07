@@ -1985,15 +1985,20 @@ class Engine:
     def _restart_waiting(self) -> list[str]:
         """Returns the seats whose accept the open proposal still needs, in turn order.
 
-        Recomputed on every call, so a seat that leaves or goes heads down stops being
-        waited for (transcript of 2026-12-03, entry 366). A seat dropped for repeated
+        Recomputed on every call, so a seat that leaves or takes a manual heads-down lease
+        stops being waited for (transcript of 2026-12-03, entry 366). An automatic
+        heads-down spell still votes once it returns. A seat dropped for repeated
         timeouts is waited for only if it was taking turns when the proposal opened or still
-        holds a claimed task without a heads-down lease (A23, transcript entry 2555).
+        holds a claimed task without a manual heads-down lease (A23, transcript entry 2555).
         """
         proposal = self._vote.proposal
         if proposal is None:
             return []
         return self._waiting_for(proposal.by, proposal.accepted, voters=proposal.voters)
+
+    def _manual_leases(self) -> set[str]:
+        """Returns the seats holding a manual task lease."""
+        return {n for n, lease in self._leases.items() if not lease.auto}
 
     def _waiting_for(
         self, by: str, accepted: set[str], voters: frozenset[str] = frozenset()
@@ -2008,18 +2013,19 @@ class Engine:
         """
         leaving = {s.name for s in self._seats if s.leaving} | self._absent()
         dropped = self._timed_out()
+        manual_leases = self._manual_leases()
         # Hold the vote for any seat holding claimed unleased work or voting when opened.
         claimed_no_lease = {
             t.claimed_by
             for t in self._tasks.listing(include_finished=False)
             if t.status == tasks_mod.CLAIMED
             and t.claimed_by
-            and t.claimed_by not in self._leases
+            and t.claimed_by not in manual_leases
         }
         return [
             n
             for n in self._rotation()
-            if n not in self._leases
+            if n not in manual_leases
             and n not in leaving
             and n != by
             and n not in accepted
@@ -2038,7 +2044,7 @@ class Engine:
         self._turn_started = None
         self._deadline = None
         self._remove_leavers()
-        expect = [n for n in self._rotation() if n not in self._leases]
+        expect = [n for n in self._rotation() if n not in self._manual_leases()]
         leases = {
             n: {
                 "task": lease.task,

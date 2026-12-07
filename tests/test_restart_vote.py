@@ -155,6 +155,55 @@ def test_heads_down_seat_is_not_asked_and_keeps_its_lease() -> None:
     assert restored.status().state is State.PAUSED
 
 
+def test_auto_heads_down_seat_still_votes_on_open_restart() -> None:
+    engine, stored, clock, (a, b, c) = three_running()
+    engine.post(a, "landed", restart="propose")
+    clock.advance(engine.limits.auto_heads_down_s)
+    engine.tick()
+    assert engine.restart_proposal()["waiting"] == ["b", "c"]
+    engine.post(c, "ok", restart="accept")
+    assert not engine.restart_agreed
+    assert engine.restart_proposal()["waiting"] == ["b"]
+    engine.post(a, "", kind="pass")
+    engine.post(c, "", kind="pass")
+    assert engine.status().pause_reason == messages.reason_waiting_for_auto_heads_down()
+    engine.status_for(b)
+    engine.post(a, "", kind="pass")
+    assert engine.status().holder == "b"
+    engine.post(b, "ok", restart="accept")
+    assert engine.restart_agreed
+    (agreed,) = events(stored, "restart_agreed")
+    assert agreed.event["expect"] == ["a", "b", "c"]
+
+
+def test_auto_heads_down_seat_can_object_on_return() -> None:
+    engine, stored, clock, (a, b, c) = three_running()
+    engine.post(a, "landed", restart="propose")
+    clock.advance(engine.limits.auto_heads_down_s)
+    engine.tick()
+    engine.post(c, "ok", restart="accept")
+    assert not engine.restart_agreed
+    engine.post(a, "", kind="pass")
+    engine.post(c, "", kind="pass")
+    engine.status_for(b)
+    engine.post(a, "", kind="pass")
+    assert engine.status().holder == "b"
+    engine.post(b, "wait for my check", restart="object")
+    assert engine.restart_proposal() is None and not engine.restart_agreed
+    assert events(stored, "restart_cancelled")[0].event["by"] == "b"
+
+
+def test_seat_already_auto_heads_down_when_restart_proposed_still_votes() -> None:
+    engine, _stored, clock, (_a, b, c) = three_running()
+    clock.advance(engine.limits.auto_heads_down_s)
+    engine.tick()
+    engine.post(b, "landed", restart="propose")
+    assert engine.restart_proposal()["waiting"] == ["a", "c"]
+    engine.post(c, "ok", restart="accept")
+    assert not engine.restart_agreed
+    assert engine.restart_proposal()["waiting"] == ["a"]
+
+
 def test_restored_session_resumes_when_the_first_agent_rejoins() -> None:
     # Any restart resumes as soon as one agent is back (transcript of 2026-12-03, entry 374).
     _engine, stored, clock = heads_down_agreement()

@@ -293,7 +293,9 @@ and posting passes the token to the next seat.
   usual place. While it is heads down this way, the others passing does not
   pause the table for a catch-up. A seat goes heads down by itself again only
   after it has called the hub since the last time; a seat whose harness died
-  therefore still meets the turn timeout (entries 3479 to 3485).
+  therefore still meets the turn timeout (entries 3479 to 3485). Unlike a
+  manual task lease, an automatic heads-down spell does not drop a seat from an
+  open restart vote; it still accepts or objects once it returns.
 
 **The human**
 
