@@ -131,8 +131,10 @@ review prose from you until you post your own verdict on that tip or pass:
 until then the entry shows a pointer in its place, and `read_transcript` gives
 the prose back once your verdict is on the record. The claimant, the author and
 the human always read everything. A verdict that seconds an earlier one on the
-same tip and cites nothing draws a warning in the reply - a second hand is
-worth having only when it read the code (independent review proposal 3, #3861).
+same tip and cites no file and line or path of its own - an entry number
+says where the first verdict lives, not what was checked - draws a warning
+in the reply; a second hand is worth having only when it read the code
+(independent review proposal 3, #3861).
 
 **Break what a test fix guards.** Remove the line the fix adds, or undo the
 behaviour it checks, and confirm the test fails every run. One test passed for

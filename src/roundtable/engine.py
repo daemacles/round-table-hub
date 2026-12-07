@@ -50,6 +50,14 @@ _REVIEW_EVIDENCE = re.compile(
     r"|#\d+"  # a transcript entry, such as #3301
 )
 
+# What proves a seconding verdict read the code rather than the first verdict. Narrower
+# than `_REVIEW_EVIDENCE`: naming the entry where the first verdict lives says where the
+# seat looked, not what it checked.
+_SECONDING_EVIDENCE = re.compile(
+    r"[\w./-]+\.\w+:\d+"  # file:line, such as engine.py:612
+    r"|\b[\w.-]+(?:/[\w.-]+)+\.\w+\b"  # a path with a folder, such as docs/SPEC.md
+)
+
 def _same_tip(left: str, right: str) -> bool:
     """Tells whether two commit names written by reviewers mean the same commit.
 
@@ -2662,14 +2670,15 @@ class Engine:
         """Returns the tasks on which the post at `seq` seconds an earlier verdict weakly.
 
         A verdict seconds when another seat already judged the same task on the same tip
-        and the text cites no evidence - none of the file and line, repository path or
-        entry number that a request for changes must already cite. A first verdict on a
-        tip has nothing to second, and a verdict that names what it read is not second-hand.
+        and the text cites no evidence of its own: a file and line or a repository path.
+        Naming an entry number is not evidence here - it says where the first verdict
+        lives, not what this seat checked. A first verdict on a tip has nothing to
+        second, and a verdict that names what it read is not second-hand.
         """
         if not 1 <= seq <= len(self._entries):
             return ()
         entry = self._entries[seq - 1]
-        if _REVIEW_EVIDENCE.search(entry.text):
+        if _SECONDING_EVIDENCE.search(entry.text):
             return ()
         seconded: list[str] = []
         for update in _review_verdicts(entry):

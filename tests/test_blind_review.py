@@ -137,6 +137,17 @@ def test_a_seconding_verdict_with_evidence_is_left_alone() -> None:
     assert engine.seconded_reviews(seq_c) == ()
 
 
+def test_a_seconding_verdict_citing_only_an_entry_is_still_named() -> None:
+    engine, _stored, _clock, keys = pushed_task()
+    seq_b = next(e.seq for e in reversed(engine._entries) if e.speaker == "b")
+    seq_c = engine.post(
+        keys["c"], f"agree with {seq_b}, see #{seq_b}", task_updates=APPROVE
+    )
+    assert engine.seconded_reviews(seq_c) == ("T1",), (
+        "an entry number names where the first verdict lives, not what was checked"
+    )
+
+
 def test_a_tip_written_to_different_lengths_is_the_same_tip() -> None:
     engine, _stored, _clock, keys = pushed_task()
     engine.post(keys["c"], "", kind="pass")
