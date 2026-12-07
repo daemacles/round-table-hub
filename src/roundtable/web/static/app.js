@@ -102,6 +102,11 @@ import { createTranscriptView } from "./transcript.js";
     alertsChime: document.getElementById("alerts-chime"),
     alertsNotify: document.getElementById("alerts-notify"),
     alertsNotifyNote: document.getElementById("alerts-notify-note"),
+    alertsPhoneEnabled: document.getElementById("alerts-phone-enabled"),
+    alertsPhoneForm: document.getElementById("alerts-phone-form"),
+    alertsPhoneDevice: document.getElementById("alerts-phone-device"),
+    alertsPhoneSave: document.getElementById("alerts-phone-save"),
+    alertsPhoneNote: document.getElementById("alerts-phone-note"),
     limitsList: document.getElementById("limits-list"),
   };
 
@@ -359,6 +364,7 @@ import { createTranscriptView } from "./transcript.js";
         const wasDisconnected = hadDisconnect;
         if (hadDisconnect) {
           hadDisconnect = false;
+          alerts.loadPhoneNotify();
           await loadMeta();
         }
         if (
@@ -488,6 +494,7 @@ import { createTranscriptView } from "./transcript.js";
         tasksDrawer.render();
       }
     }, 30000);
+    alerts.loadPhoneNotify();
     await Promise.all([loadMeta(), refreshStatus()]);
     followLoop();
   }
