@@ -15,6 +15,7 @@ from roundtable import reconcile
 from roundtable import restart_vote as rv
 from roundtable.console import Console
 from roundtable.engine import Engine, Refusal
+from roundtable.head_check import head_checker
 from roundtable.reconcile import pushed_branch_checker, pushed_scope_checker
 
 
@@ -58,8 +59,9 @@ class GitMergeWatcher:
         """Binds engine merge guards to the configured git store and returns repo accessors.
 
         Args:
-            engine: Engine whose `merge_running`, `branch_check`, and `scope_check` callbacks are
-                wired against the repository or failed closed on a bad override.
+            engine: Engine whose `merge_running`, `branch_check`, `scope_check` and
+                `head_check` callbacks are wired against the repository, or failed closed on
+                a bad override, where `head_check` stays unset.
             console: Console receiving startup warnings when configuration is invalid.
 
         Returns:
@@ -87,6 +89,7 @@ class GitMergeWatcher:
         if lock is None:
             return None, None
         engine.branch_check = pushed_branch_checker(repo)
+        engine.head_check = head_checker(repo)
         engine.scope_check = pushed_scope_checker(
             repo, warn=lambda line: console.warn(f"warning: {line}")
         )

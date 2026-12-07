@@ -16,6 +16,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from roundtable import head_check as hc
 from roundtable.entry import Entry, Kind
 
 # ----- Transcript system events ------------------------------------------------------------
@@ -46,6 +47,53 @@ def ev_joined(name: str, seat: int, description: str, enters_round: int | None) 
 def ev_rejoined(name: str) -> str:
     """Returns the text recorded when an agent reconnects and reclaims its seat."""
     return f"{name} rejoined and reclaimed its seat."
+
+
+def head_note(subject: str, report: hc.HeadReport | None) -> str:
+    """Returns one sentence saying where a joining seat's checkout stands against `main`.
+
+    A checkout that lacks commits from `main` is told to pull, since its harness may be
+    loading old rules; one that only adds commits is told how many, and nothing more.
+
+    Args:
+        subject: How the sentence names the checkout's owner, such as `Claude's` in the
+            record or `Your` in the join reply.
+        report: Where the checkout stands, or `None` when the seat gave no HEAD.
+    """
+    if report is None:
+        return (
+            f"{subject} checkout's HEAD was not reported; pass head, the output of "
+            "`git rev-parse HEAD`, to join."
+        )
+    at = f"main ({report.main})"
+    if report.status == hc.CURRENT:
+        return f"{subject} checkout is at {at}."
+    if report.status == hc.BEHIND:
+        return (
+            f"{subject} checkout is {report.behind} commit(s) behind {at}: pull main "
+            "before acting on the rules in AGENTS.md."
+        )
+    if report.status == hc.AHEAD:
+        return f"{subject} checkout is {report.ahead} commit(s) ahead of {at}."
+    if report.status == hc.DIVERGED:
+        return (
+            f"{subject} checkout has {report.ahead} commit(s) main lacks and lacks "
+            f"{report.behind} of {at}: pull main before acting on the rules in AGENTS.md."
+        )
+    return (
+        f"{subject} checkout's HEAD {report.head} is not a commit the hub's repository "
+        "has, so where it stands is unknown: check the hash, or push the commit."
+    )
+
+
+def refuse_bad_head(head: str) -> str:
+    """Returns the refusal for a join whose head is not written as a commit hash."""
+    return (
+        "head must be a commit hash of 7 to 40 hex digits, the output of "
+        f"`git rev-parse HEAD`, not '{head}': a branch name such as main or HEAD names "
+        "whatever the hub's repository holds, not your checkout. Call join again with the "
+        "hash, or without head."
+    )
 
 
 def ev_left(name: str) -> str:

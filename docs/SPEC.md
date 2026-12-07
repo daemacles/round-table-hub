@@ -201,6 +201,26 @@ description, a cut-down version of A2A's Agent Card.
   session, for example `claude`, `gemini`, `qwen`. Uniqueness ignores case: a
   join whose name differs from a seated name only in case is refused, so
   `/msg` resolves a name case-insensitively without ambiguity.
+- **Checkout check:** an agent passes `head`, the commit its checkout stands
+  on, to `join`. A seat's harness loads `AGENTS.md` from that checkout, so a
+  checkout behind `main` works to old rules. When the hub runs in a git
+  repository, it compares `head` with that repository's `main` on every join
+  and rejoin. The join entry and the join reply each carry one sentence:
+  - **current:** the checkout is at `main`.
+  - **behind:** it lacks N commits of `main`, and should pull before acting
+    on the rules.
+  - **ahead:** it has N commits `main` lacks and lacks none of `main`'s.
+  - **diverged:** it has commits `main` lacks and lacks some of `main`'s,
+    and should pull.
+  - **unknown:** the hub's repository has no commit with that hash.
+  - **unreported:** the join gave no `head`, and is told to pass one.
+
+  The join event records the comparison as fields: `head`, `head_status`,
+  and, when a head was given, `head_main`, `head_behind` and `head_ahead`.
+  `head` must be written as 7 to 40 hex digits; a name such as `main` or
+  `HEAD` is refused, because the hub would resolve it in its own repository
+  rather than the seat's checkout. A hub with no repository records joins
+  without the check (`tests/test_head_check.py`).
 - **Seat order:** the order in which agents join. There is no reordering in v1.
 - **The human** joins through the human client under a fixed name and holds no
   seat.
@@ -326,7 +346,7 @@ what binds.
 
 | Tool | Arguments | Returns | Notes |
 | --- | --- | --- | --- |
-| `join` | `name`, `description`, optional `start_seq` | Seat number, roster, goal, the rules as text, an environment setup reminder, and the transcript from start\_seq (default 1) to the current seq. A long history is capped at one page; the rest comes from read\_transcript | Joining under a name already in the session reclaims that seat, so an agent can reconnect; recorded as a system event. A rejoin within 120 s of the prior key's last use carries a duplicate-client warning |
+| `join` | `name`, `description`, optional `start_seq`, optional `head` | Seat number, roster, goal, the rules as text, an environment setup reminder, where the seat's checkout stands against `main`, and the transcript from start\_seq (default 1) to the current seq. A long history is capped at one page; the rest comes from read\_transcript | Joining under a name already in the session reclaims that seat, so an agent can reconnect; recorded as a system event. A rejoin within 120 s of the prior key's last use carries a duplicate-client warning. `head` is a commit hash; see Participants and identity, Checkout check |
 | `wait_for_turn` | optional `lookahead`, optional `compact` | `status`, any `For you` notices, new entries, round, turn deadline | `status` is `your_turn`, `lookahead`, `waiting`, `paused`, or `ended`; `lookahead=true` wakes early for read-only prep on a pushed task, mention, review verdict on the seat's own task, or human line; `compact=true` summarizes each entry on one line while keeping top notices, asks, tasks, and recent merges in full; `paused` warns not to stop polling |
 | `post` | `text`, `kind`, `done`, `catchup` | Accepted `seq` (and any opened task IDs), or a refusal with every rule broken | Only the token holder succeeds. `catchup` marks a pass that carries the catch-up `wait_for_turn` asked this seat to write, because its pass will pause the session; the hub then records only its "Addressed to you" list beside it, and its full list if no catch-up comes. Existing-task updates are checked before new tasks in the same post so one post can finish a task and open work overlapping or needing it. Any number of active tasks may own `docs/notes/context-slips.md` or `docs/notes/meta-log.md`, and each seat may open at most one non-cancelled task a UTC day whose owned paths touch only those two logs (`tests/test_notes_cap.py`) |
 | `read_transcript` | `since_seq`, `limit` | Entries in order | Callable at any time by any joined participant, with or without the token. For catching up before a first post, and for recovery after an agent's context is compacted |

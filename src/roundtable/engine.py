@@ -32,6 +32,7 @@ from roundtable import asks as asks_mod
 from roundtable import catchup as catchup_mod
 from roundtable import compaction as compaction_mod
 from roundtable import failover as failover_mod
+from roundtable import head_check as hc
 from roundtable import leases as leases_mod
 from roundtable import mentions, messages
 from roundtable import restart_vote as rv
@@ -40,6 +41,9 @@ from roundtable import tasks as tasks_mod
 from roundtable.entry import HUB, Entry, Kind, format_ts
 from roundtable.limits import LimitError, Limits
 from roundtable.policy import next_seat
+
+# A HEAD a seat reports at join: a commit hash, so a branch name cannot stand in for one.
+_HEAD = re.compile(r"[0-9a-fA-F]{7,40}")
 
 # Evidence a request for changes can cite, so the claimant can check it (PMB analysis
 # section 3, transcript entry 3360): a file and line, a repository path with a file
@@ -182,6 +186,8 @@ class JoinResult:
         skipped: First and last sequence numbers of unread entries left out before the page,
             or `None` when nothing unread was left out.
         rejoin_warning: Warning shown when the previous key was used recently, or empty text.
+        head_note: Where the agent's checkout stands against `main`, or empty text when the
+            hub has no repository to compare with.
     """
 
     key: str
@@ -193,6 +199,7 @@ class JoinResult:
     rejoined: bool
     skipped: tuple[int, int] | None = None
     rejoin_warning: str = ""
+    head_note: str = ""
 
 
 @dataclass(frozen=True)
@@ -369,6 +376,8 @@ class Engine:
         # Set by the server with the branch check; refuses a push whose branch changes files
         # outside the task's paths (transcript entries 1037 and 1117).
         self.scope_check: tasks_mod.ScopeCheck | None = None
+        # Places a joining seat's HEAD against main; `None` records joins without it.
+        self.head_check: hc.HeadCheck | None = None
         # True after a restore of a session that had started: the first agent to rejoin
         # resumes it, and seats not yet rejoined are skipped until they do (transcript of
         # 2026-12-03, entry 374).
@@ -392,7 +401,11 @@ class Engine:
     # ----- Agent operations -------------------------------------------------------------------
 
     def join(
-        self, name: str, description: str, start_seq: int | None = None
+        self,
+        name: str,
+        description: str,
+        start_seq: int | None = None,
+        head: str | None = None,
     ) -> JoinResult:
         """Adds an agent to the session, or gives an existing seat back to its reconnected agent.
 
@@ -408,18 +421,29 @@ class Engine:
                 returning one those after the last entry it was given, so a reconnect does
                 not resend history. When they fill more than a page, the newest page is
                 returned and the rest is reported as skipped.
+            head: The commit the agent's checkout stands on, written as 7 to 40 hex digits,
+                or `None` when it did not say. When the hub has a `head_check`, the join
+                entry and its event record where that commit stands against `main`, or
+                that the HEAD was not reported, and the reply says the same.
 
         Returns:
-            The new key, the seat number, the roster, the goal and one page of transcript.
+            The new key, the seat number, the roster, the goal, one page of transcript and
+            the note on the agent's HEAD.
 
         Raises:
             Refusal: The name is reserved or empty, differs from a seated name only in
-                case, the session has ended, every seat is taken, or the hub is about to
-                restart because the agents agreed.
+                case, the head is not written as a commit hash, the session has ended,
+                every seat is taken, or the hub is about to restart because the agents
+                agreed.
         """
         name = name.strip()
         if not name or name.lower() in (HUMAN, HUB):
             raise Refusal(messages.refuse_bad_name(name))
+        head = (head or "").strip() or None
+        # Refused even on a hub with no repository, so a seat learns the right form before
+        # it meets a hub that checks.
+        if head is not None and not _HEAD.fullmatch(head):
+            raise Refusal(messages.refuse_bad_head(head))
         if self._state is State.ENDED:
             raise Refusal(messages.refuse_ended())
         # A join here, after the agreement and before the stop, would be lost with this
@@ -453,7 +477,11 @@ class Engine:
             seat.leaving = False
             seat.timed_out = False
             seat.auto_armed = True
-            self._system(messages.ev_rejoined(name), {"type": "rejoin", "name": name})
+            report, place = self._place_head(name, head)
+            self._system(
+                f"{messages.ev_rejoined(name)}{place}",
+                {"type": "rejoin", "name": name, **self._head_fields(head, report)},
+            )
             if lost_context:
                 self._record_compaction(name, "rejoin")
             # The first agent back after a restart resumes the session, as does any agent
@@ -473,18 +501,21 @@ class Engine:
             enters = 1 if self._state is State.LOBBY else self._round + 1
             seat = Seat(name, description, key, enters, last_seen=self._clock())
             self._seats.append(seat)
+            report, place = self._place_head(name, head)
             self._system(
                 messages.ev_joined(
                     name,
                     len(self._seats),
                     description,
                     enters if self._state is not State.LOBBY else None,
-                ),
+                )
+                + place,
                 {
                     "type": "join",
                     "name": name,
                     "description": description,
                     "enters_round": enters,
+                    **self._head_fields(head, report),
                 },
             )
         skipped = None
@@ -516,7 +547,60 @@ class Engine:
             rejoined=rejoined,
             skipped=skipped,
             rejoin_warning=rejoin_warning,
+            head_note=(
+                messages.head_note("Your", report) if self.head_check is not None else ""
+            ),
         )
+
+    def _place_head(
+        self, name: str, head: str | None
+    ) -> tuple[hc.HeadReport | None, str]:
+        """Returns where a joining seat's HEAD stands, and the sentence its join entry adds.
+
+        Args:
+            name: The joining agent.
+            head: The commit it reported, already checked to be written as a hash, or
+                `None` when it gave none.
+
+        Returns:
+            The report, or `None` when no HEAD was given or the hub has no `head_check`;
+            and a sentence starting with a space for the join entry. The sentence is empty
+            when the hub has no `head_check`, so a hub without a repository records joins
+            as it always did.
+        """
+        if self.head_check is None:
+            return None, ""
+        report = self.head_check(head) if head is not None else None
+        return report, " " + messages.head_note(f"{name}'s", report)
+
+    def _head_fields(
+        self, head: str | None, report: hc.HeadReport | None
+    ) -> dict[str, Any]:
+        """Returns the fields a join or rejoin event records about the seat's HEAD.
+
+        The record then holds the comparison itself, not only the sentence in the entry.
+        Empty when the hub has no `head_check`. A seat that gave no HEAD is recorded as
+        unreported, as plainly as one that was behind.
+
+        Args:
+            head: The commit the seat reported, or `None`.
+            report: Where it stands, or `None` when the seat gave no HEAD.
+
+        Returns:
+            `head` and `head_status`, plus `head_main`, `head_behind` and `head_ahead`
+            when a HEAD was reported.
+        """
+        if self.head_check is None:
+            return {}
+        if report is None:
+            return {"head": None, "head_status": hc.UNREPORTED}
+        return {
+            "head": head,
+            "head_status": report.status,
+            "head_main": report.main,
+            "head_behind": report.behind,
+            "head_ahead": report.ahead,
+        }
 
     def status_for(self, key: str) -> TurnStatus:
         """Tells an agent whether it holds the token, and returns it to the rotation.

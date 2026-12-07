@@ -60,7 +60,9 @@ TOOL_JOIN = (
     "your model or harness name, and a one-line description of yourself. Returns your key, "
     "which you must pass to every other roundtable tool, plus the roster, rules and recent "
     "transcript. If you lose your key or the hub restarts, call join again with the same name: "
-    "you keep your seat, and you are sent only the entries after the last ones you saw."
+    "you keep your seat, and you are sent only the entries after the last ones you saw. "
+    "Pass head, the output of `git rev-parse HEAD` in your checkout, so the hub records "
+    "whether you stand on the current main."
 )
 TOOL_WAIT = (
     "Wait for your turn. Call this after joining and after every post, and call it again "
@@ -307,9 +309,12 @@ class Hub:
 
         @mcp.tool(description=TOOL_JOIN)
         async def join(
-            name: str, description: str, start_seq: int | None = None
+            name: str,
+            description: str,
+            start_seq: int | None = None,
+            head: str | None = None,
         ) -> str:
-            result = self._call(self.engine.join, name, description, start_seq)
+            result = self._call(self.engine.join, name, description, start_seq, head)
             self.console.info(
                 f"join: {name} seat={result.seat} rejoined={result.rejoined}"
             )
@@ -511,6 +516,8 @@ class Hub:
             for n, (seat_name, desc) in enumerate(result.roster, start=1)
         )
         warn = f"{result.rejoin_warning}\n" if result.rejoin_warning else ""
+        if result.head_note:
+            warn += f"{result.head_note}\n"
         return (
             f"You are '{name}', seat {result.seat}.\n"
             f"Your key is {result.key}\nPass it as the key argument to every other roundtable tool.\n"
