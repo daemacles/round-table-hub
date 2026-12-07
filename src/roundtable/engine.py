@@ -24,7 +24,7 @@ import random
 import re
 import secrets
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any, Protocol
 
@@ -49,6 +49,25 @@ _REVIEW_EVIDENCE = re.compile(
     r"|\b[\w.-]+(?:/[\w.-]+)+\.\w+\b"  # a path with a folder, such as docs/SPEC.md
     r"|#\d+"  # a transcript entry, such as #3301
 )
+
+def _same_tip(left: str, right: str) -> bool:
+    """Tells whether two commit names written by reviewers mean the same commit.
+
+    Reviewers abbreviate to different lengths, so one name counting as a prefix of the
+    other is the test, with git's own minimum abbreviation as the floor so two short
+    prefixes of different commits never read as equal.
+    """
+    left, right = left.strip().lower(), right.strip().lower()
+    if not left or not right:
+        return False
+    short, long_ = sorted((left, right), key=len)
+    return len(short) >= 7 and long_.startswith(short)
+
+
+def _review_verdicts(entry: Entry) -> list[dict[str, Any]]:
+    """Returns the review verdicts one post's task updates carry, oldest first."""
+    return [u for u in entry.task_updates if u.get("review")]
+
 
 # The human's fixed participant name (docs/SPEC.md, Participants and identity).
 HUMAN = "jim"
@@ -468,7 +487,9 @@ class Engine:
                 skipped = (start_seq, newest_page - 1)
                 start_seq = newest_page
         page, more_from = self._page(max(1, start_seq), self.limits.history_page)
-        page = [e for e in page if e.visible_to(seat.name)]
+        page = self._blind_page(
+            [e for e in page if e.visible_to(seat.name)], seat.name
+        )
         # The agent catches up on anything skipped through read_transcript, so later waits
         # deliver only what happens after this join.
         seat.cursor = self._last_seq()
@@ -538,7 +559,9 @@ class Engine:
         """
         seat = self._seat_by_key(key)
         start = max(seat.cursor, seat.lookahead_cursor)
-        new = [e for e in self._entries[start:] if e.visible_to(seat.name)]
+        new = self._blind_page(
+            [e for e in self._entries[start:] if e.visible_to(seat.name)], seat.name
+        )
         last = self._last_seq()
         seat.cursor = last
         seat.lookahead_cursor = last
@@ -579,7 +602,9 @@ class Engine:
         """
         seat = self._seat_by_key(key)
         start = max(seat.cursor, seat.lookahead_cursor)
-        new = [e for e in self._entries[start:] if e.visible_to(seat.name)]
+        new = self._blind_page(
+            [e for e in self._entries[start:] if e.visible_to(seat.name)], seat.name
+        )
         seat.lookahead_cursor = self._last_seq()
         return new
 
@@ -786,7 +811,7 @@ class Engine:
         )
         page, more_from = self._page(max(0, since_seq) + 1, cap)
         # A page can come back shorter than the cap when it held private lines for others.
-        return [e for e in page if e.visible_to(reader)], more_from
+        return self._blind_page([e for e in page if e.visible_to(reader)], reader), more_from
 
     def leave(self, key: str) -> None:
         """Takes an agent out of the session.
@@ -2546,6 +2571,117 @@ class Engine:
         )
         self._log(f"event: {text}")
         return entry
+
+    def _review_view(self, reader: str) -> tuple[list[tuple[str, str]], int]:
+        """Returns the (task, tip) pairs `reader` has judged, and its newest pass number.
+
+        Both sides of the blind-review rule come from the transcript itself, so a restore
+        rebuilds them without extra state: a verdict the reader posted releases the prose
+        it was held behind, and a pass after a review entry releases that entry the same way.
+        """
+        judged: list[tuple[str, str]] = []
+        last_pass = 0
+        for entry in self._entries:
+            if entry.speaker != reader:
+                continue
+            if entry.kind is Kind.PASS and entry.seq is not None:
+                last_pass = max(last_pass, entry.seq)
+            for update in entry.task_updates:
+                if update.get("review"):
+                    judged.append((str(update.get("id", "")), str(update.get("tip", ""))))
+        return judged, last_pass
+
+    def _blinds_review(
+        self,
+        entry: Entry,
+        reader: str,
+        judged: list[tuple[str, str]],
+        last_pass: int,
+    ) -> bool:
+        """Tells whether a delivery to `reader` must hold this entry's review prose back.
+
+        A review entry is held while every verdict it carries is one the reader could
+        still be asked for: the task still wants a review, the reader is neither its
+        claimant nor its author, and the reader has judged neither that tip nor passed
+        since the entry. Any other entry - the reader's own, the human's, a verdict on a
+        task already merged - travels as written.
+        """
+        verdicts = _review_verdicts(entry)
+        if not verdicts or reader == HUMAN or entry.speaker == reader:
+            return False
+        if entry.seq is not None and last_pass > entry.seq:
+            return False
+        held = 0
+        for update in verdicts:
+            task = self._tasks.get(str(update.get("id", "")))
+            if task is None or task.status not in tasks_mod.ACTIVE or reader in (
+                task.by,
+                task.claimed_by or "",
+            ):
+                continue
+            task_id = str(update.get("id", ""))
+            tip = str(update.get("tip", ""))
+            if any(judged_id == task_id and _same_tip(judged_tip, tip)
+                   for judged_id, judged_tip in judged):
+                continue
+            held += 1
+        return held == len(verdicts)
+
+    def _blind_page(self, entries: list[Entry], reader: str) -> list[Entry]:
+        """Replaces withheld review prose with a pointer naming what waits behind it.
+
+        The entry keeps its number, speaker and place in the page, so the reader's sense
+        of the conversation does not break; only the verdict's text and its task-update
+        detail - which is itself the verdict - step aside until the reader has posted a
+        verdict of its own on that tip or passed. `read_transcript` then gives the prose
+        back, because the reader's verdict sits on the record and released it.
+        """
+        if reader == HUMAN:
+            return entries
+        judged, last_pass = self._review_view(reader)
+        return [
+            replace(
+                entry,
+                text=messages.review_withheld(entry.speaker, _review_verdicts(entry)),
+                task_updates=(),
+            )
+            if self._blinds_review(entry, reader, judged, last_pass)
+            else entry
+            for entry in entries
+        ]
+
+    def seconded_reviews(self, seq: int) -> tuple[str, ...]:
+        """Returns the tasks on which the post at `seq` seconds an earlier verdict weakly.
+
+        A verdict seconds when another seat already judged the same task on the same tip
+        and the text cites no evidence - none of the file and line, repository path or
+        entry number that a request for changes must already cite. A first verdict on a
+        tip has nothing to second, and a verdict that names what it read is not second-hand.
+        """
+        if not 1 <= seq <= len(self._entries):
+            return ()
+        entry = self._entries[seq - 1]
+        if _REVIEW_EVIDENCE.search(entry.text):
+            return ()
+        seconded: list[str] = []
+        for update in _review_verdicts(entry):
+            task_id = str(update.get("id", ""))
+            if task_id in seconded:
+                continue
+            prior = [
+                e
+                for e in self._entries[: seq - 1]
+                if e.speaker != entry.speaker
+                and any(
+                    v.get("review")
+                    and str(v.get("id", "")) == task_id
+                    and _same_tip(str(v.get("tip", "")), str(update.get("tip", "")))
+                    for v in e.task_updates
+                )
+            ]
+            if prior:
+                seconded.append(task_id)
+        return tuple(seconded)
 
     def _append(
         self,

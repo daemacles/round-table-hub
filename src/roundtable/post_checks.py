@@ -43,6 +43,8 @@ class PostFacts:
         vote_open: Whether a restart proposal was open when the post arrived, read before
             the post was applied, since the post that completes a vote also closes it.
         has_asks: Whether the post carried any entries in its `asks` field.
+        seconded: Tasks whose verdict in this post seconds an earlier seat's verdict on
+            the same tip while citing no evidence, as the engine found them.
         human: Configured participant name of the human moderator.
     """
 
@@ -52,6 +54,7 @@ class PostFacts:
     restart: str | None = None
     vote_open: bool = False
     has_asks: bool = False
+    seconded: tuple[str, ...] = ()
     human: str = "jim"
 
 
@@ -174,6 +177,21 @@ def prose_ask_warnings() -> PostCheck:
     return check
 
 
+def review_seconding_warnings() -> PostCheck:
+    """Returns the check that flags a verdict seconding an earlier one without evidence.
+
+    A second review is worth having only when it read the code, not the first review;
+    with the prose blind, a seat can still write what it believed from the first seat's
+    reputation. The warning says what a cited verdict looks like instead. It warns rather
+    than refuses because the verdict itself stands - the hub records what it records.
+    """
+
+    def check(facts: PostFacts) -> str | None:
+        return messages.warn_second_review(facts.seconded) if facts.seconded else None
+
+    return check
+
+
 def length_warnings() -> PostCheck:
     """Returns the check that tells the author how long the post is and what to cut."""
 
@@ -200,6 +218,7 @@ def default_checks(
         entry_warnings(),
         restart_vote_warnings(),
         prose_ask_warnings(),
+        review_seconding_warnings(),
         length_warnings(),
     )
 

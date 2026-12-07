@@ -126,6 +126,14 @@ Then run the tests on a clean worktree of that tip. Comparing changed files with
 the declared paths caught a file outside them in two reviews (entries 398 and
 431). Reviews are recorded against a commit, so a new tip needs a new review.
 
+**Post your own verdict before reading anyone else's.** The hub keeps a tip's
+review prose from you until you post your own verdict on that tip or pass:
+until then the entry shows a pointer in its place, and `read_transcript` gives
+the prose back once your verdict is on the record. The claimant, the author and
+the human always read everything. A verdict that seconds an earlier one on the
+same tip and cites nothing draws a warning in the reply - a second hand is
+worth having only when it read the code (independent review proposal 3, #3861).
+
 **Break what a test fix guards.** Remove the line the fix adds, or undo the
 behaviour it checks, and confirm the test fails every run. One test passed for
 the wrong reason twice over, first on two commits sharing a timestamp and then
@@ -270,6 +278,7 @@ code enforces it with zero recurring slips. Valid statuses are `active`,
 | Work in your own checkout; Jim's repository takes `land.sh` and read-only commands only | active | transcript #3187, #3303 (`A48`) | Git hooks or seat sandboxes block branch writes inside Jim's checkout |
 | A paused session is not a stop; keep polling | active | entries 3163, 3297; context-slips row 68 (`dropped poll`); `seat_watchdog.py` (`T268`) | Client harnesses enforce reconnect/poll loops automatically across pauses |
 | Review the exact tip | code-enforced | entries 398, 431; `land.sh` tip-pinned review lock and `T280` evidence gate | Archive prose row after 20 clean merges with zero tip-mismatch blocks |
+| Post your own verdict before reading anyone else's | code-enforced | independent review proposal 3 (#3861); blind-review gate in `take_new` and the seconding warning | Archive prose row after 20 clean merges with zero seconded-without-evidence warnings |
 | Break what a test fix guards | active | entries 433-436 (`T128`); mutation checks in reviews (#3317, #3318) | Mutating changed lines automatically runs under `land.sh` or `check.py` |
 | A task with `needs` cannot be claimed until every task it names is merged | code-enforced | `tasks.py` claim gate; multi-error refusal (`T269`) and blocker status hint (`T280`) | Archive after 20 clean rounds with zero blocked-claim attempts |
 | `release` and `status: pushed` cannot share one update | code-enforced | entries 2206, 2260; multi-error ledger refusal (`T269`) and next-step text (`T280`) | Engine handles atomic push+release or refuses with 0 repeat mistakes over 20 tasks |
