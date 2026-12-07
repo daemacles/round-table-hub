@@ -27,6 +27,16 @@ sees, so these numbers speak to the hub's half of the cost. The first turn of a 
 window's first entry, so a window boundary can hide a few entries of one delivery - compare windows
 that start at a round boundary, where every seat is between turns.
 
+Who found what first is counted too (`--reviews`), because a review that seconds the
+first verdict on a tip is worth less than one that read the code again, and the table
+could not say which of the two it was getting. A review is a transcript entry whose
+`task_updates` carry a `review` verdict; a verdict on a task-and-tip pair that nobody
+has judged yet is a **find**, and one that follows another seat's verdict on the same
+pair is a **second**. A pair is keyed by task id and the first seven characters of the
+tip, so two reviewers abbreviating to different lengths still mean one commit. The
+same seat judging the same pair twice counts once, at its first verdict: it changed its
+mind, it did not second itself.
+
 Corrections the board logged against itself are counted the same way (`--slips`), because
 a density read out of `docs/notes/context-slips.md` by hand came out three ways in one
 night: the window had grown between counts, a row credited to two seats was counted for one
@@ -44,13 +54,17 @@ Usage:
     --slips PATH       count rows of a corrections log per hundred posts, rather than posts
                        (default path when given without a value:
                         `docs/notes/context-slips.md`)
+    --reviews          count each reviewer's verdicts as finds or seconds instead
+                       of posts
     --transcript PATH  the hub's transcript (default: the newest file under `transcripts/`)
     --baseline PATH    recorded numbers to compare against
                        (default: `docs/notes/verbosity-baseline.md`)
     --json             emit the numbers as JSON instead of one line per seat and kind
 
 Prints one line per seat and kind, comparing with the baseline where it names that pair; with
-`--slips`, one line per seat with the logged rows and the three densities. Exit codes: 0
+`--slips`, one line per seat with the logged rows and the three densities; with
+`--reviews`, one line per seat that judged anything, with its finds, its seconds and the
+share. Exit codes: 0
 counted; 2 a path is missing, the transcript cannot be read, or the hub's warning mark could
 not be read.
 """
@@ -445,6 +459,128 @@ def format_slips_lines(
     return lines
 
 
+@dataclass
+class ReviewStats:
+    """One reviewer's verdicts, split into finds and seconds over one window.
+
+    `verdicts` counts distinct task-and-tip pairs judged, so a seat that reviewed the same
+    tip twice after a nudge still counts once there. `second_pct` divides `seconded` by
+    `verdicts`: a high share says the reviewer usually arrives after someone else.
+    """
+
+    seat: str
+    verdicts: int
+    first: int
+    seconded: int
+    second_pct: int
+
+
+def load_reviews(
+    path: Path, since: int, until: int
+) -> list[tuple[int, str, str, str]]:
+    """Returns `(seq, seat, task_id, tip)` for each review verdict in the range.
+
+    Args:
+        path: The hub's transcript file, one JSON entry per line.
+        since: First entry number to count, inclusive.
+        until: Last entry number to count, exclusive.
+
+    Returns:
+        Verdicts oldest first, from entries whose `task_updates` carry a `review`. The tip is
+        lower-cased and cut to seven characters, the shortest name git will abbreviate to, so
+        one commit read by two reviewers of different abbreviating habits is one pair.
+
+    Raises:
+        OSError: The transcript cannot be read.
+    """
+    rows: list[tuple[int, str, str, str]] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict) or entry.get("kind") != "message":
+            continue
+        seq = entry.get("seq", 0)
+        if not since <= seq < until:
+            continue
+        seat = entry.get("speaker")
+        if seat not in SEATS:
+            continue
+        for update in entry.get("task_updates") or []:
+            if isinstance(update, dict) and update.get("review"):
+                tip = str(update.get("tip") or "").lower()[:7]
+                rows.append((seq, str(seat), str(update.get("id") or ""), tip))
+    rows.sort()
+    return rows
+
+
+def measure_reviews(reviews: list[tuple[int, str, str, str]]) -> list[ReviewStats]:
+    """Splits each reviewer's verdicts into finds and seconds, oldest verdict first.
+
+    Args:
+        reviews: From `load_reviews`, any order.
+
+    Returns:
+        One `ReviewStats` per seat that judged anything, in `SEATS` order. A seat that posted
+        no verdict is left out rather than reported as zero: absence is not a perfect record.
+    """
+    judged: dict[tuple[str, str], str] = {}
+    counts: dict[str, dict[str, int]] = {}
+    for _seq, seat, task_id, tip in sorted(reviews):
+        pair = (task_id, tip)
+        owner = judged.get(pair)
+        if owner == seat:
+            continue
+        found = counts.setdefault(seat, {"first": 0, "seconded": 0})
+        if owner is None:
+            judged[pair] = seat
+            found["first"] += 1
+        else:
+            found["seconded"] += 1
+    out: list[ReviewStats] = []
+    for seat in SEATS:
+        found = counts.get(seat)
+        if found is None:
+            continue
+        verdicts = found["first"] + found["seconded"]
+        out.append(
+            ReviewStats(
+                seat=seat,
+                verdicts=verdicts,
+                first=found["first"],
+                seconded=found["seconded"],
+                second_pct=round(100 * found["seconded"] / verdicts),
+            )
+        )
+    return out
+
+
+def format_review_lines(stats: list[ReviewStats]) -> list[str]:
+    """Returns the find-and-second split, in the voice of `scripts/check.py`.
+
+    Args:
+        stats: From `measure_reviews`.
+
+    Returns:
+        A header naming what a find and a second are, then `seat key=value` lines; one line
+        saying nothing was judged when the window holds no verdicts.
+    """
+    if not stats:
+        return ["reviews: no verdicts to report"]
+    lines = [
+        "reviews: a find is the first verdict on a task and tip, a second follows another's"
+    ]
+    for s in stats:
+        lines.append(
+            f"  {s.seat:10} verdicts={s.verdicts} first={s.first} seconded={s.seconded}"
+            f" second={s.second_pct}%"
+        )
+    return lines
+
+
 def read_baseline(path: Path) -> dict[str, dict[str, dict[str, int]]]:
     """Returns the recorded numbers by seat and kind, empty when there is no baseline file.
 
@@ -585,6 +721,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--deliveries", action="store_true")
     parser.add_argument("--slips", nargs="?", type=Path, default=None, const=Path(
         "docs/notes/context-slips.md"))
+    parser.add_argument("--reviews", action="store_true")
     parser.add_argument("--transcript", type=Path)
     parser.add_argument("--baseline", type=Path)
     parser.add_argument("--record", action="store_true")
@@ -624,6 +761,20 @@ def main(argv: list[str]) -> int:
             file=sys.stderr,
         )
         return 2
+    if opts.reviews:
+        # From the transcript alone, like deliveries: no warning mark is consulted.
+        try:
+            reviews = load_reviews(transcript, opts.since, opts.until)
+        except OSError as exc:
+            print(f"post metrics: cannot read: {exc}", file=sys.stderr)
+            return 2
+        stats = measure_reviews(reviews)
+        if opts.as_json:
+            print(json.dumps([asdict(s) for s in stats]))
+            return 0
+        print("\n".join(format_review_lines(stats)))
+        return 0
+
     if opts.slips is not None:
         # Before `_rules` for the same reason deliveries are: a corrections count needs the
         # transcript and the notes file, and nothing the warning module holds.
