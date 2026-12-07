@@ -622,15 +622,16 @@ def test_the_window_counts_inside_it_and_classifies_from_all_history(tmp_path: P
     """A second whose first verdict predates the window stays a second, not a find."""
     stats = measure(
         tmp_path,
-        review(1, "Claude"),
-        review(2, "Gemini"),
-        review(90, "Claude", task="T2"),
-        review(91, "Gemini", task="T2"),
+        review(1, "Claude", task="T1"),
+        review(90, "Gemini", task="T1"),
+        review(91, "Claude", task="T2"),
         since=90,
     )
-    assert (stats["Claude"].verdicts, stats["Claude"].first) == (1, 1)
-    assert (stats["Gemini"].verdicts, stats["Gemini"].seconded) == (1, 1), (
-        "Gemini's first verdict was at entry 2, before the window; T2 at 91 is still second"
+    assert (stats["Gemini"].verdicts, stats["Gemini"].first, stats["Gemini"].seconded) == (
+        1, 0, 1,
+    ), "Claude judged T1 at entry 1, before the window; Gemini's 90 is still a second"
+    assert (stats["Claude"].verdicts, stats["Claude"].first) == (1, 1), (
+        "Claude's entry-1 verdict sits outside the window and is not counted"
     )
 
 
