@@ -511,8 +511,14 @@ class Hub:
         """Formats a join result for the model."""
         status = self.engine.status()
         name = result.roster[result.seat - 1][0]
+        lost = dict(self.engine.disconnected_seats())
         roster = "\n".join(
             f"  {n}. {seat_name}: {desc}"
+            + (
+                f" [{messages.roster_disconnected(lost[seat_name])}]"
+                if seat_name in lost
+                else ""
+            )
             for n, (seat_name, desc) in enumerate(result.roster, start=1)
         )
         warn = f"{result.rejoin_warning}\n" if result.rejoin_warning else ""
@@ -580,6 +586,9 @@ class Hub:
         # polling is still the seat that lost tasks, and it must not re-claim blind.
         hint += self.engine.failover_note(ctx["name"])
         hint += self.engine.take_auto_return_note(ctx["name"])
+        # Waiting seats see who the rotation is passing over for silence, so a seat
+        # wondering why a peer never speaks is told rather than left to guess.
+        hint += messages.disconnected_note(self.engine.disconnected_seats())
         # A leased seat never gets a turn, so these replies are the only place it can learn
         # why; its own turn carries the lease in the tasks block instead.
         if (

@@ -149,8 +149,6 @@ class Seat:
         last_seen: When the agent last made a call with its key, in Unix-epoch seconds; `None`
             since a restart until it calls again. A seat holding a key with no `last_seen`
             kept that key through a planned restart and has not used it yet.
-        auto_armed: Whether the seat can go heads down automatically on a slow turn; cleared
-            when an auto-yield fires and set again on any authenticated hub call.
         auto_return_seq: Sequence number of an unacknowledged automatic heads-down event,
             cleared once delivered or once `post` refuses with that entry number.
     """
@@ -168,7 +166,6 @@ class Seat:
     slip_review_owed: bool = False
     timed_out: bool = False
     last_seen: float | None = None
-    auto_armed: bool = True
     auto_return_seq: int | None = None
 
 
@@ -363,6 +360,9 @@ class Engine:
         # Tasks released from silent seats that have not yet been told, derived the same
         # way, so a restored hub still owes the note it owed (grab-bag plan item 3).
         self._releases = failover_mod.ReleaseBook()
+        # Seats the hub marked disconnected and that have not called since, derived from
+        # the disconnect and return events like the asks, so a restore keeps the marks.
+        self._disconnected: set[str] = set()
         # True while paused because everyone still taking turns passed, or no one was left
         # to take one, while some agent was heads down or had not yet rejoined after a
         # restart; that agent finishing or rejoining resumes the session, since the seats
@@ -499,7 +499,6 @@ class Engine:
             seat.description = description or seat.description
             seat.leaving = False
             seat.timed_out = False
-            seat.auto_armed = True
             report, place = self._place_head(name, head)
             self._system(
                 f"{messages.ev_rejoined(name)}{place}",
@@ -1461,11 +1460,17 @@ class Engine:
     # ----- Time ------------------------------------------------------------------------------
 
     def next_deadline(self) -> float | None:
-        """Returns when `tick` next has work: a timeout, auto-yield, lease lapse, or release.
+        """Returns when `tick` next has work: a timeout, yield, lapse, release or disconnect.
 
         In Unix-epoch seconds, or `None` when nothing is due.
         """
         due = [lease.until for _name, lease in self._leases.items()]
+        threshold = self.liveness_threshold()
+        due.extend(
+            seat.last_seen + threshold
+            for seat in self._liveness_candidates()
+            if seat.last_seen is not None
+        )
         if self._deadline is not None:
             due.append(self._deadline)
         auto_at = self._auto_heads_down_at()
@@ -1479,6 +1484,92 @@ class Engine:
                 due.append(seat.last_seen + grace)
         return min(due) if due else None
 
+    def liveness_threshold(self) -> int:
+        """Returns how long a seat may go without calling before it counts as disconnected.
+
+        The larger of the `liveness_s` limit and a floor worked out from the current
+        limits each time, so raising the turn timeout, the heads-down lease or the hold
+        with `/set` can never leave a working seat marked disconnected.
+
+        Returns:
+            The threshold in seconds.
+        """
+        lim = self.limits
+        # The longest a working seat goes without calling is its own turn: it may work
+        # until the turn timeout, or, when the hub yields for it, until the yield plus
+        # one whole automatic heads-down spell, which lasts one lease. While the spell
+        # runs the seat is exempt, but a lapse sends it back still silent.
+        turn = lim.turn_timeout_s
+        if lim.auto_heads_down_s > 0:
+            turn = max(turn, lim.auto_heads_down_s + lim.lease_s)
+        # Plus one hold for the time between the hub's answer and the seat's next call,
+        # which the hub does not bound.
+        # RATIONALE-UNKNOWN: whether one hold is the right slack; it is a judgement
+        # (T337), and `liveness_s` raises the threshold where it is too short.
+        floor = turn + lim.wait_hold_s
+        return max(lim.liveness_s, floor)
+
+    def _liveness_candidates(self) -> list[Seat]:
+        """Returns the seats the liveness check watches, in seat order.
+
+        A seat qualifies while the session is running or paused, it holds a key it has
+        used, it is not leaving, not heads down and not already disconnected. A heads-down
+        seat is exempt because it goes quiet by design; it is checked again once its
+        lease ends.
+        """
+        if self._state not in (State.RUNNING, State.PAUSED):
+            return []
+        return [
+            s
+            for s in self._seats
+            if s.key
+            and s.last_seen is not None
+            and not s.leaving
+            and s.name not in self._leases
+            and s.name not in self._disconnected
+        ]
+
+    def _disconnect_silent_seats(self, now: float) -> str | None:
+        """Marks every seat silent past the liveness threshold as disconnected, and says so.
+
+        Called from `tick`. Each mark is one system entry, so a restore rebuilds the set
+        and the mark is never written twice for one silence.
+
+        Args:
+            now: The tick's clock reading, in Unix-epoch seconds.
+
+        Returns:
+            The token holder's name when it was among the seats marked, so the caller ends
+            its turn; otherwise `None`.
+        """
+        threshold = self.liveness_threshold()
+        lost_holder = None
+        for seat in self._liveness_candidates():
+            assert seat.last_seen is not None
+            silent_s = now - seat.last_seen
+            if silent_s < threshold:
+                continue
+            self._system(
+                messages.ev_disconnected(seat.name, int(silent_s)),
+                {"type": "disconnected", "name": seat.name, "silent_s": int(silent_s)},
+            )
+            if seat.name == self._holder:
+                lost_holder = seat.name
+        return lost_holder
+
+    def disconnected_seats(self) -> list[tuple[str, str | None]]:
+        """Returns each disconnected seat and when it last called, in seat order.
+
+        Returns:
+            Pairs of seat name and last-call transcript timestamp; the timestamp is `None`
+            for a seat the hub has not seen since it restarted.
+        """
+        return [
+            (s.name, format_ts(s.last_seen) if s.last_seen else None)
+            for s in self._seats
+            if s.name in self._disconnected
+        ]
+
     def _active_other_seats(self, name: str) -> list[str]:
         """Returns active seats in the current rotation besides the named seat."""
         rotation = self._rotation()
@@ -1487,7 +1578,13 @@ class Engine:
         return [n for n in rotation if n != name and n not in away]
 
     def _auto_heads_down_at(self) -> float | None:
-        """Returns when the token holder yields automatically, or `None` when not armed."""
+        """Returns when the token holder yields automatically, or `None` when it will not.
+
+        A holder yields whether or not it has called the hub since its turn began: a seat
+        whose agent went offline must not hold the token for the whole turn timeout
+        (transcript entry 5434). A seat that never calls again is ended by the liveness
+        check instead; see `liveness_threshold`.
+        """
         if (
             self._state is not State.RUNNING
             or self._holder is None
@@ -1496,8 +1593,7 @@ class Engine:
             or self._holder in self._leases
         ):
             return None
-        seat = self._seat_by_name(self._holder)
-        if seat is None or not seat.auto_armed:
+        if self._seat_by_name(self._holder) is None:
             return None
         if not self._active_other_seats(self._holder):
             return None
@@ -1518,13 +1614,15 @@ class Engine:
             self._resume_on_rejoin = rejoin_pending
 
     def tick(self) -> None:
-        """Applies turn timeouts, automatic heads-down yields, lease lapses and releases.
+        """Applies turn timeouts, automatic heads-down yields, lease lapses, releases and disconnects.
 
         Side effects:
             On a hard timeout, records the event, counts a stumble and moves the token on.
-            When a busy armed seat passes `auto_heads_down_s` while another seat is active,
-            moves the token on without counting a timeout or stumble. Records lapsed leases
+            When the holder passes `auto_heads_down_s` while another seat is active, moves
+            the token on without counting a timeout or stumble. Records lapsed leases
             and returns those seats to rotation, resuming an idle pause when ready.
+            Records each seat silent past `liveness_threshold` as disconnected, and ends
+            the turn of a holder so marked.
         """
         now = self._clock()
         lapsed = False
@@ -1536,11 +1634,18 @@ class Engine:
                     messages.ev_lease_expired(name, lease.task),
                     {"type": "lease_expired", "name": name, "task": lease.task},
                 )
+        # Marked before an idle pause can resume, so a seat whose lease lapsed with no
+        # call for too long is not handed the token on the way back.
+        lost_holder = self._disconnect_silent_seats(now)
         # A lapse returns a seat just as finishing does, so it wakes an idle pause the same
         # way; otherwise the table sits paused with nobody due to speak (meta-log row 31).
         if lapsed:
             self._resume_if_idle_paused()
         self._release_silent_seats(now)
+        if lost_holder is not None and self._holder == lost_holder:
+            # A disconnected seat never keeps the token; its turn ends with no timeout.
+            self._boundary()
+            return
         now = self._clock()
         if (
             self._deadline is not None
@@ -1566,11 +1671,7 @@ class Engine:
             return
         auto_at = self._auto_heads_down_at()
         if auto_at is not None and now >= auto_at and self._holder is not None:
-            name = self._holder
-            seat = self._seat_by_name(name)
-            assert seat is not None
-            seat.auto_armed = False
-            self._start_auto_lease(name)
+            self._start_auto_lease(self._holder)
             self._boundary()
 
     # ----- Read-only views -------------------------------------------------------------------
@@ -1665,6 +1766,8 @@ class Engine:
                     # A dropped seat is passed over until it asks again, which a client cannot tell
                     # from one whose agent has simply stopped calling, so the page says which.
                     "timed_out": s.timed_out,
+                    # Skipped until its next call because it stopped calling the hub.
+                    "disconnected": s.name in self._disconnected,
                     "passed": s.name in passed,
                     "heads_down_until": (
                         format_ts(lease.until)
@@ -2740,8 +2843,13 @@ class Engine:
             ]
             nxt = present[0] if present else None
             if nxt is None and rotation:
+                lost = [
+                    n for n in rotation if n in self._disconnected and n not in leaving
+                ]
                 if dropped and dropped >= set(rotation) - leaving:
                     pause_reason = pause_reason or messages.reason_all_timed_out()
+                elif lost:
+                    pause_reason = pause_reason or messages.reason_disconnected(lost)
                 else:
                     pause_reason = pause_reason or messages.reason_all_heads_down()
                 idle = True
@@ -2888,13 +2996,17 @@ class Engine:
             )
 
     def _absent(self) -> set[str]:
-        """Returns the seats restored from the transcript whose agents have not come back.
+        """Returns the seats whose agents are not there to take a turn.
 
         A restored seat has no key until its agent joins again, and one whose key was kept
-        through a planned restart is away until its agent first uses it. Neither can take
-        a turn before then.
+        through a planned restart is away until its agent first uses it. A seat marked
+        disconnected is away until its next call. None of them can take a turn before then.
         """
-        return {s.name for s in self._seats if not s.key or s.last_seen is None}
+        return {
+            s.name
+            for s in self._seats
+            if not s.key or s.last_seen is None or s.name in self._disconnected
+        }
 
     def _store_keys(self) -> None:
         """Hands every staying seat's key to the key sink, when the command line set one.
@@ -3372,6 +3484,23 @@ class Engine:
         self._leases.apply(entry, self.limits.lease_s)
         self._vote.apply(entry)
         self._tally.apply(entry)
+        self._apply_liveness(entry)
+
+    def _apply_liveness(self, entry: Entry) -> None:
+        """Updates the set of disconnected seats from one table-wide entry.
+
+        A seat joins the set on its disconnect event and leaves it on any event that shows
+        it present again: a return after silence, a rejoin, a first call with a kept key,
+        or leaving the session.
+        """
+        ev = entry.event or {}
+        name = ev.get("name")
+        if not isinstance(name, str):
+            return
+        if ev.get("type") == "disconnected":
+            self._disconnected.add(name)
+        elif ev.get("type") in ("reconnected", "rejoin", "key_kept", "join", "leave"):
+            self._disconnected.discard(name)
 
     def _touch(self) -> None:
         """Marks that state changed, so the server wakes waiting callers."""
@@ -3402,8 +3531,9 @@ class Engine:
 
         Side effects:
             Records the time as the seat's `last_seen`, since every agent call passes here.
-            The first call with a key kept through a planned restart records the seat as
-            back and resumes a session paused for want of a speaker.
+            The first call with a key kept through a planned restart, or the first call of a
+            seat marked disconnected, records the seat as back and resumes a session paused
+            for want of a speaker.
 
         Raises:
             Refusal: No seat has this key; names a replacing join timestamp from this
@@ -3412,8 +3542,20 @@ class Engine:
         for seat in self._seats:
             if seat.key and secrets.compare_digest(seat.key, key):
                 returning = seat.last_seen is None
+                previous = seat.last_seen
                 seat.last_seen = self._clock()
-                seat.auto_armed = True
+                if not returning and seat.name in self._disconnected:
+                    # The seat's next call after it was marked disconnected; the event
+                    # takes it out of the set, and its return may be the speaker a
+                    # pause was waiting for.
+                    assert previous is not None
+                    self._system(
+                        messages.ev_reconnected(
+                            seat.name, max(0, int(seat.last_seen - previous))
+                        ),
+                        {"type": "reconnected", "name": seat.name},
+                    )
+                    self._resume_if_idle_paused()
                 if returning:
                     # The first call with a key kept through a planned restart: the seat is
                     # back without joining, so record that and resume as a rejoin would.

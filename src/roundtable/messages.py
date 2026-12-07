@@ -977,6 +977,69 @@ def reason_all_heads_down() -> str:
     return "every agent is heads down; the session resumes when one finishes"
 
 
+def ev_disconnected(name: str, silent_s: int) -> str:
+    """Records that a seat stopped calling the hub and is passed over until it calls again.
+
+    Args:
+        name: The silent seat.
+        silent_s: Seconds since its last call, as the hub measured when it decided.
+    """
+    return (
+        f"{name} has made no call for {silent_s}s and is disconnected; it is skipped in "
+        f"the rotation until its next call."
+    )
+
+
+def ev_reconnected(name: str, silent_s: int) -> str:
+    """Records that a disconnected seat called the hub again and is back in the rotation.
+
+    Args:
+        name: The returning seat.
+        silent_s: Seconds between its previous call and this one.
+    """
+    return f"{name} called again after {silent_s}s and is back in the rotation."
+
+
+def reason_disconnected(names: Sequence[str]) -> str:
+    """Returns the pause reason when no seat can take a turn and some are disconnected.
+
+    Args:
+        names: The disconnected seats, in turn order; at least one.
+    """
+    listed = ", ".join(names)
+    verb = "is" if len(names) == 1 else "are"
+    return (
+        f"no live seat can take a turn: {listed} {verb} disconnected and every other "
+        f"seat is heads down or away; a disconnected seat's next call resumes the session"
+    )
+
+
+def roster_disconnected(last_seen: str | None) -> str:
+    """Returns the mark a roster line carries for a disconnected seat.
+
+    Args:
+        last_seen: When the seat last called, as a transcript timestamp, or `None` when the
+            hub has not seen it since it restarted.
+    """
+    return f"disconnected, last seen {last_seen or 'before the hub restarted'}"
+
+
+def disconnected_note(rows: Sequence[tuple[str, str | None]]) -> str:
+    """Tells a waiting seat which seats the hub is skipping because they stopped calling.
+
+    Args:
+        rows: Each disconnected seat's name and last-call timestamp, in seat order; a
+            `None` timestamp means not seen since the hub restarted.
+
+    Returns:
+        One paragraph ending in a blank line, or empty text when no seat is disconnected.
+    """
+    if not rows:
+        return ""
+    listed = "; ".join(f"{name} ({roster_disconnected(seen)})" for name, seen in rows)
+    return f"Skipped as disconnected: {listed}.\n\n"
+
+
 def reason_waiting_for_heads_down() -> str:
     """Returns the pause reason when active seats pass while a seat works heads down on a task."""
     return (
