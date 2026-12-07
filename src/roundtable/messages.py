@@ -18,6 +18,7 @@ from typing import Any
 
 from roundtable import head_check as hc
 from roundtable.entry import Entry, Kind
+from roundtable.tasks import RELEASE_VOTE_QUORUM
 
 # ----- Transcript system events ------------------------------------------------------------
 
@@ -1306,7 +1307,9 @@ def render_entry(entry: Entry) -> str:
             f"(owns {', '.join(spec.get('owns') or ['nothing'])}{needs}{taken})]"
         )
     for update in entry.task_updates:
-        parts = [k for k in ("claim", "release") if update.get(k)]
+        parts = [k for k in ("claim", "release", "vote_release") if update.get(k)]
+        if update.get("assign"):
+            parts.append(f"assign {update['assign']}")
         if update.get("add_owns"):
             parts.append(f"add_owns {', '.join(update['add_owns'])}")
         parts += [f"{k} {update[k]}" for k in ("status", "branch") if update.get(k)]
@@ -1408,6 +1411,9 @@ def _task_line(task: dict[str, Any]) -> str:
         state += f" by {task['claimed_by']}"
     if task.get("heads_down_until"):
         state += f", heads down until {task['heads_down_until']}"
+    votes = task.get("release_votes") or []
+    if votes:
+        state += f", release votes: {len(votes)}/{RELEASE_VOTE_QUORUM} ({', '.join(votes)})"
     if task["status"] == "open":
         state += ", runnable" if task.get("runnable") else ", blocked"
     needs = f"; needs {', '.join(task['needs'])}" if task["needs"] else ""
@@ -1512,7 +1518,13 @@ def _compact_ledger_notes(entry: Entry) -> str:
     for spec in entry.tasks:
         parts.append(f"[opens {spec.get('id', 'task')}: {spec['title']}]")
     for update in entry.task_updates:
-        bits = [k for k in ("claim", "release", "heads_down") if update.get(k)]
+        bits = [
+            k
+            for k in ("claim", "release", "vote_release", "heads_down")
+            if update.get(k)
+        ]
+        if update.get("assign"):
+            bits.append(f"assign {update['assign']}")
         bits += [f"{k} {update[k]}" for k in ("status", "branch") if update.get(k)]
         if update.get("add_owns"):
             bits.append(f"add_owns {', '.join(update['add_owns'])}")
@@ -1758,6 +1770,16 @@ def refuse_msg_no_seat(name: str) -> str:
     return f"No seat is named {name!r}. Use the name the seat joined with."
 
 
+def refuse_unknown_task(raw: str) -> str:
+    """Returns the refusal when a task reference does not match a task identifier."""
+    return f"{raw!r} is not a task name like T3. /tasks lists them."
+
+
+def refuse_assign_leaving(name: str) -> str:
+    """Returns the refusal when assigning work to a seat that is leaving the session."""
+    return f"{name} is leaving the session, so it cannot be assigned work. /who lists seats."
+
+
 def refuse_msg_blank() -> str:
     """Returns the refusal for a private line with no text."""
     return "A private line needs text: /msg <seat> <text>."
@@ -1853,6 +1875,87 @@ def note_tasks_released(task_ids: list[str], seq: int) -> str:
         f"While you were silent the hub released your task{'' if one else 's'} {listed} to "
         f"open at #{seq}. Nothing was lost - claim {listed} again if you are still working "
         f"on {it}, and start from the branch's last pushed commit.\n\n"
+    )
+
+
+def ev_task_released_by_human(task_id: str, prev_owner: str) -> str:
+    """Records that the human moderator returned an active task to open.
+
+    Args:
+        task_id: Task returned to open.
+        prev_owner: Seat that held the task before the release.
+
+    Returns:
+        One line for the transcript.
+    """
+    return (
+        f"The human released {task_id} from {prev_owner} to open; "
+        "the branch keeps whatever was last pushed."
+    )
+
+
+def ev_task_released_by_vote(
+    task_id: str, prev_owner: str, voters: Sequence[str]
+) -> str:
+    """Records that a seat quorum voted to release an active task back to open.
+
+    Args:
+        task_id: Task returned to open.
+        prev_owner: Seat that held the task before the vote carried.
+        voters: Seats that cast release votes, in vote order.
+
+    Returns:
+        One line for the transcript.
+    """
+    who = ", ".join(voters)
+    return (
+        f"{who} voted to release {task_id} from {prev_owner} to open "
+        f"({len(voters)}/{RELEASE_VOTE_QUORUM}); the branch keeps whatever was last pushed."
+    )
+
+
+def ev_task_assigned(task_id: str, new_owner: str, prev_owner: str | None) -> str:
+    """Records that the human moderator assigned a task to a seat.
+
+    Args:
+        task_id: Task assigned.
+        new_owner: Target seat receiving the claim.
+        prev_owner: Previous claimant, or `None` when the task was open.
+
+    Returns:
+        One line for the transcript.
+    """
+    origin = f" from {prev_owner}" if prev_owner else ""
+    return f"The human assigned {task_id}{origin} to {new_owner}."
+
+
+def note_tasks_reassigned(
+    task_ids: Sequence[str], seq: int, reason: str, new_owner: str | None
+) -> str:
+    """Builds the delivery notice for a seat whose task changed owner or reopened.
+
+    Args:
+        task_ids: Affected tasks in event order.
+        seq: Entry number of the newest event changing ownership.
+        reason: Trigger label from `ReleaseBook`.
+        new_owner: Receiving seat name when reassigned, or `None` when returned to open.
+
+    Returns:
+        One paragraph ending in a blank line for the former owner's next delivery.
+    """
+    listed = ", ".join(task_ids)
+    one = len(task_ids) == 1
+    it = "it" if one else "them"
+    noun = "task" if one else "tasks"
+    if new_owner:
+        return (
+            f"At #{seq} the human assigned your {noun} {listed} to {new_owner}; "
+            f"stop working on {it} or coordinate before pushing.\n\n"
+        )
+    cause = "the table voted to release" if reason == "vote" else "the human released"
+    return (
+        f"At #{seq} {cause} your {noun} {listed} to open; "
+        f"claim {listed} again before pushing if you mean to keep working on {it}.\n\n"
     )
 
 

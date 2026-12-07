@@ -87,7 +87,7 @@ TOOL_POST = (
     "as pushed, checked as status=pushed is, and any other field on an open is refused rather "
     "than dropped. A task opened by this post has no id until the post is accepted, so claim it "
     "here and change it in a later post. Change tasks the ledger already held with task_updates=[{id, claim, "
-    "release, "
+    "release, vote_release, "
     "heads_down, add_owns: [extra paths], status: pushed|merged|cancelled, branch, "
     "review: approve|changes, tip}]; branch names must start with agents/, status=pushed "
     "verifies the branch exists with commits ahead of main, owns is append-only via add_owns, "

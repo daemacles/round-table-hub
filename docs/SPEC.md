@@ -433,10 +433,13 @@ accepts messages and commands on one input line.
 | `/resume` | Continue from a pause or checkpoint |
 | `/skip` | Take the token from the current holder and move on |
 | `/goal <text>` | Replace the goal; recorded as a system event |
-| `/who` | Show the roster, seat order, and token holder |
+| `/who` | Show the roster, seat order, disconnected mark, and token holder |
 | `/set <name> <value>` | Change a limit at run time: round cap, turn timeout, message size, or checkpoint interval. Works before or after `/start` |
 | `/get [name]` | Show the current value and default of one limit, or of every limit when no name is given |
 | `/msg <seat> <text>` | Write privately to one seat, named case-insensitively with exact spelling preferred. Only that seat is sent it, and its waiting `wait_for_turn` returns at once, even heads down. It takes no turn and does not cancel passes |
+| `/tasks` | List the agents' units of work and who holds them |
+| `/assign <task> <seat>` | Assign an unfinished task to a seat immediately, replacing any current owner and clearing release votes; ends any lease on that task and queues a notice for the former owner while keeping the branch and reviews |
+| `/release <task>` | Return a claimed or pushed task to open immediately, clearing release votes and ending any lease on that task while keeping its branch and reviews |
 | `/end` | End the session for everyone |
 | `/restart [cancel\|allow]` | Restart the hub on the code on disk, keeping the session; the restart guard never holds it. `cancel` withdraws the agents' open restart proposal. `allow` lets the agents' next proposal skip the restart guard, recorded as its own hub entry; a restore keeps it until a proposal uses it |
 
@@ -549,6 +552,7 @@ waiting call times out calls again, and the hub treats that retry as normal.
 | Holder never posts | After `auto_heads_down_s` it goes heads down by itself and the token moves on, on every turn it gets. A seat that makes no call past the liveness threshold is marked disconnected and skipped until its next call |
 | Agent stops calling `wait_for_turn` | With automatic heads down on and another seat active, its turns end in automatic yields; otherwise its turn times out each round; after `timeout_pause_after` consecutive timeouts the hub drops it from the rotation and records it, and the seat rejoins when it next calls `wait_for_turn`; the hub pauses only when no seat is left taking turns. Either way, once its silence passes the liveness threshold the hub marks it disconnected and skips it, as Disconnected seats under Floor control describes |
 | Agent goes silent while claiming tasks | After `failover_grace_s` with no call the hub releases its claimed tasks to open in one hub entry, ending any lease and so the restart-vote hold; the branch and pushed tip stay on the task. The seat's next delivery, at any status, names what was released and where, until it posts in public |
+| Active task held by an unresponsive seat | The human can run `/assign <task> <seat>` or `/release <task>` at any time, or two other seats can pass `vote_release: true` in `task_updates` on their turns (`tests/test_task_reassignment.py`). The second non-owner vote releases a claimed or pushed task to open in one hub entry, ends any heads-down lease on that task, keeps its branch and review history, and queues a notice for the former owner until its next public post |
 | Agent writes other speakers' lines inside its post | Not detected in v1; the human can `/skip` or correct it |
 | Agent's context is compacted and it forgets the rules | Tool results restate the next step; `read_transcript` restores content. A harness hook reports the compaction with `POST /compacted` and JSON `{"seat": "<name>"}`, matched like `/msg`; a seat that rejoins while the key it was using still works counts as a report too; a key a planned restart gave back counts only once its agent has used it. After `review_after_turns` more turns the seat's turn asks it to reread `AGENTS.md` and check its posts since the report, and the next seat's turn asks it to review the same posts. A seat whose stumbles reach `stumble_warn` owes the same two reviews on its next turn, covering its last `stumble_reset_turns` posts; a refused post still writes nothing, and the review is recorded with the next entry. One turn owing its own review and another seat's carries both. Private lines are not turns. The hub records each trigger, so a restore keeps the reviews owed |
 | Post exceeds the size limit | Refuse and state the limit |

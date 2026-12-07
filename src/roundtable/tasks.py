@@ -32,6 +32,8 @@ SETTABLE = (PUSHED, MERGED, CANCELLED)
 # Anything else is refused rather than dropped, because a field the ledger silently
 # ignores is a field its author believes works (docs/notes/context-slips.md, row 17).
 OPEN_FIELDS = frozenset({"title", "owns", "needs", "claim", "heads_down", "branch"})
+# Quorum of non-owner seats required to release an active task by vote.
+RELEASE_VOTE_QUORUM = 2
 # Fields a task update reads. `tip` rides with `review`; `owns` is absent because it
 # has its own refusal below, naming the field that replaces it.
 UPDATE_FIELDS = frozenset(
@@ -39,6 +41,7 @@ UPDATE_FIELDS = frozenset(
         "id",
         "claim",
         "release",
+        "vote_release",
         "heads_down",
         "add_owns",
         "status",
@@ -103,6 +106,7 @@ class Task:
             it. A verdict covers only that tip, so a later push needs a fresh review before
             the merge gate in scripts/task_order.py counts it (transcript of 2026-12-03,
             entries 368 and 370).
+        release_votes: Names of seats that voted to release this active task, in vote order.
         day: UTC calendar date of the task's opening entry, or empty text when unknown.
     """
 
@@ -117,6 +121,7 @@ class Task:
     branch: str | None = None
     updated_seq: int = 0
     reviews: tuple[dict[str, Any], ...] = ()
+    release_votes: tuple[str, ...] = ()
     day: str = ""
 
     def to_json(self) -> dict[str, Any]:
@@ -133,6 +138,7 @@ class Task:
             "branch": self.branch,
             "updated_seq": self.updated_seq,
             "reviews": [dict(r) for r in self.reviews],
+            "release_votes": list(self.release_votes),
         }
 
 
@@ -545,21 +551,40 @@ class TaskBook:
                 return False
             return True
 
+        assign = update.get("assign")
+        if trusted and assign:
+            target.status = CLAIMED
+            target.claimed_by = str(assign)
+            target.release_votes = ()
+            changed = True
         if update.get("release"):
-            if task.status == CLAIMED and (trusted or task.claimed_by == actor):
+            if task.status in ACTIVE and (trusted or task.claimed_by == actor):
                 target.status, target.claimed_by = OPEN, None
+                target.release_votes = ()
                 changed = True
-            elif not trusted and task.status == CLAIMED:
-                rule_faults.append(f"{task.id} is claimed by {task.claimed_by}, not you.")
+            elif not trusted and task.status in ACTIVE:
+                rule_faults.append(
+                    f"{task.id} is {task.status} by {task.claimed_by}, not you."
+                )
         if update.get("claim"):
             if task.status == CLAIMED and task.claimed_by == actor:
                 pass
             elif not trusted:
                 if check_step(self._check_claim, task, actor):
                     target.status, target.claimed_by = CLAIMED, actor
+                    target.release_votes = ()
                     changed = True
             else:
                 target.status, target.claimed_by = CLAIMED, actor
+                target.release_votes = ()
+                changed = True
+        if update.get("vote_release"):
+            if trusted:
+                if target.status in ACTIVE and actor not in target.release_votes:
+                    target.release_votes = (*target.release_votes, actor)
+                    changed = True
+            elif check_step(self._check_vote_release, target, actor):
+                target.release_votes = (*target.release_votes, actor)
                 changed = True
         add_owns = update.get("add_owns") or []
         if add_owns:
@@ -585,6 +610,8 @@ class TaskBook:
             and (trusted or check_step(self._check_status, target, status, actor))
         ):
             target.status = status
+            if status in (MERGED, CANCELLED):
+                target.release_votes = ()
             changed = True
             pushed_now = status == PUSHED
         if (
@@ -649,18 +676,12 @@ class TaskBook:
                     f"Branch {branch} already carries {other.id}; use one branch per task."
                 )
 
-    def _check_claim(self, task: Task, actor: str) -> None:
-        """Refuses a claim that is not allowed now.
+    def _check_needs_and_overlap(self, task: Task) -> None:
+        """Refuses claiming or assigning when blockers are unmerged or active paths overlap.
 
         Raises:
-            TaskError: The task is not open, a task it needs is not merged, or its paths
-                overlap a claimed or pushed task.
+            TaskError: A dependency is not merged or an active task overlaps an owned path.
         """
-        if task.status != OPEN:
-            holder = f" by {task.claimed_by}" if task.claimed_by else ""
-            raise TaskError(
-                f"{task.id} is {task.status}{holder}, so it cannot be claimed."
-            )
         waiting = [
             self._tasks[n] for n in task.needs if self._tasks[n].status != MERGED
         ]
@@ -686,6 +707,61 @@ class TaskBook:
                             f"{other.id}, {other.status} by {other.claimed_by}. Wait for "
                             f"{other.id} to be merged, or open a task that needs it."
                         )
+
+    def _check_claim(self, task: Task, actor: str) -> None:
+        """Refuses a claim that is not allowed now.
+
+        Raises:
+            TaskError: The task is not open, a task it needs is not merged, or its paths
+                overlap a claimed or pushed task.
+        """
+        if task.status != OPEN:
+            holder = f" by {task.claimed_by}" if task.claimed_by else ""
+            raise TaskError(
+                f"{task.id} is {task.status}{holder}, so it cannot be claimed."
+            )
+        self._check_needs_and_overlap(task)
+
+    def check_assign(self, task_id: str, seat_name: str) -> None:
+        """Verifies that a task can be assigned to a seat by the human moderator.
+
+        Args:
+            task_id: Normalized task identifier.
+            seat_name: Resolved target seat name.
+
+        Raises:
+            TaskError: The task does not exist, is finished, already belongs to that seat,
+                or fails dependency or path-overlap checks.
+        """
+        task = self._tasks.get(task_id)
+        if task is None:
+            raise TaskError(f"There is no task named {task_id}.")
+        if task.status in (MERGED, CANCELLED):
+            raise TaskError(f"{task.id} is already {task.status}.")
+        if task.claimed_by == seat_name:
+            raise TaskError(f"{task.id} is already held by {seat_name}.")
+        self._check_needs_and_overlap(task)
+
+    def _check_vote_release(self, task: Task, actor: str) -> None:
+        """Refuses a seat's vote to release a task when not allowed.
+
+        Raises:
+            TaskError: The task is open or finished, claimed by the voter, or already voted
+                on by that voter.
+        """
+        if task.status == OPEN:
+            raise TaskError(f"{task.id} is already open; no release vote is needed.")
+        if task.status in (MERGED, CANCELLED):
+            raise TaskError(f"{task.id} is already {task.status}.")
+        if task.claimed_by == actor:
+            raise TaskError(
+                f"{task.id} is your own task; use release: true instead of voting."
+            )
+        if actor in task.release_votes:
+            raise TaskError(
+                f"You already voted to release {task.id} "
+                f"({len(task.release_votes)}/{RELEASE_VOTE_QUORUM})."
+            )
 
     def _check_review(self, task: Task, actor: str) -> None:
         """Refuses a review of a task that is not in progress, or of one's own work.
@@ -894,7 +970,7 @@ def _parse_update_spec(raw: Any) -> tuple[dict[str, Any] | None, list[str]]:
     if task_id is None:
         faults.append(f"'{raw.get('id')}' is not a task name like T3.")
     out: dict[str, Any] = {"id": task_id}
-    for flag in ("claim", "release", "heads_down"):
+    for flag in ("claim", "release", "vote_release", "heads_down"):
         if raw.get(flag):
             out[flag] = True
     named_owns = "owns" in raw and raw["owns"] is not None

@@ -86,6 +86,13 @@ class LeaseBook:
             )
         elif kind in EV_ENDS:
             self._by_name.pop(event["name"], None)
+        elif kind in ("task_released", "task_assigned"):
+            prev = event.get("from")
+            task_id = event.get("id")
+            if isinstance(prev, str) and task_id:
+                lease = self._by_name.get(prev)
+                if lease is not None and lease.task == task_id:
+                    self._by_name.pop(prev, None)
 
     def renew(self, name: str, until: float) -> None:
         """Moves a running lease's end, without a transcript entry; see the module notes.

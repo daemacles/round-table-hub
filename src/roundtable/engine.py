@@ -933,6 +933,7 @@ class Engine:
         self._log(messages.log_post(entry))
         seat.timeouts = 0
         self._note_clean_post(seat)
+        self._apply_release_votes(updates)
         if vote:
             self._record_restart_vote(seat.name, vote, entry)
         self._boundary()
@@ -1119,7 +1120,7 @@ class Engine:
         return text
 
     def failover_note(self, name: str) -> str:
-        """Returns the line telling a seat about tasks released while it was silent, if any.
+        """Returns the notice telling a seat about tasks it lost, or empty text.
 
         Args:
             name: The seat whose turn it is.
@@ -1130,7 +1131,51 @@ class Engine:
         release = self._releases.pending(name)
         if release is None:
             return ""
-        return messages.note_tasks_released(release.tasks, release.seq)
+        if release.reason == "silent":
+            return messages.note_tasks_released(release.tasks, release.seq)
+        return messages.note_tasks_reassigned(
+            release.tasks, release.seq, release.reason, release.new_owner
+        )
+
+    def _apply_release_votes(self, updates: tuple[dict[str, Any], ...]) -> None:
+        """Releases any active task whose release vote reached quorum on this post."""
+        seen: set[str] = set()
+        for update in updates:
+            if not update.get("vote_release"):
+                continue
+            task_id = update["id"]
+            if task_id in seen:
+                continue
+            seen.add(task_id)
+            task = self._tasks.get(task_id)
+            if (
+                task is None
+                or task.status not in tasks_mod.ACTIVE
+                or len(task.release_votes) < tasks_mod.RELEASE_VOTE_QUORUM
+            ):
+                continue
+            prev_owner = task.claimed_by
+            had_lease = bool(
+                prev_owner
+                and (lease := self._leases.get(prev_owner)) is not None
+                and lease.task == task.id
+            )
+            voters = list(task.release_votes)
+            self._system(
+                messages.ev_task_released_by_vote(
+                    task.id, prev_owner or "unknown", voters
+                ),
+                {
+                    "type": failover_mod.EVENT_RELEASED,
+                    "id": task.id,
+                    "from": prev_owner,
+                    "by": "vote",
+                    "voters": voters,
+                },
+                task_updates=({"id": task.id, "release": True},),
+            )
+            if had_lease:
+                self._resume_if_idle_paused()
 
     def _release_silent_seats(self, now: float) -> None:
         """Returns the claimed tasks of seats silent past the grace to open, and says so.
@@ -1386,6 +1431,103 @@ class Engine:
         self._system(messages.ev_skipped(name), {"type": "skip", "name": name})
         self._boundary()
         return messages.human_skipped(name)
+
+    def assign_task(self, task_ref: str, seat_name: str) -> str:
+        """Assigns an unfinished task to a seat immediately as the human moderator.
+
+        Args:
+            task_ref: Task name typed by the human.
+            seat_name: Target seat name matched case-insensitively with exact spelling first.
+
+        Returns:
+            One-line confirmation for the human.
+
+        Raises:
+            Refusal: The session has ended, the task or seat is unknown, the target seat
+                is leaving, the task is already finished or held by that seat, or
+                dependency or path-overlap checks fail.
+        """
+        if self._state is State.ENDED:
+            raise Refusal(messages.refuse_ended())
+        task_id = tasks_mod.normalize_id(task_ref)
+        if task_id is None:
+            raise Refusal(messages.refuse_unknown_task(task_ref))
+        seat = self._resolve_seat(seat_name)
+        if seat.leaving:
+            raise Refusal(messages.refuse_assign_leaving(seat.name))
+        try:
+            self._tasks.check_assign(task_id, seat.name)
+        except tasks_mod.TaskError as exc:
+            raise Refusal(str(exc)) from None
+        task = self._tasks.get(task_id)
+        assert task is not None
+        prev_owner = task.claimed_by
+        had_lease = bool(
+            prev_owner
+            and (lease := self._leases.get(prev_owner)) is not None
+            and lease.task == task_id
+        )
+        text = messages.ev_task_assigned(task_id, seat.name, prev_owner)
+        self._system(
+            text,
+            {
+                "type": failover_mod.EVENT_ASSIGNED,
+                "id": task_id,
+                "to": seat.name,
+                "from": prev_owner,
+                "by": HUMAN,
+            },
+            task_updates=({"id": task_id, "assign": seat.name},),
+        )
+        if had_lease:
+            self._resume_if_idle_paused()
+        return text
+
+    def release_task(self, task_ref: str) -> str:
+        """Returns an active task back to open immediately as the human moderator.
+
+        Args:
+            task_ref: Task name typed by the human.
+
+        Returns:
+            One-line confirmation for the human.
+
+        Raises:
+            Refusal: The session has ended, the task does not exist, or the task is not
+                currently claimed or pushed.
+        """
+        if self._state is State.ENDED:
+            raise Refusal(messages.refuse_ended())
+        task_id = tasks_mod.normalize_id(task_ref)
+        if task_id is None:
+            raise Refusal(messages.refuse_unknown_task(task_ref))
+        task = self._tasks.get(task_id)
+        if task is None:
+            raise Refusal(f"There is no task named {task_id}.")
+        if task.status in (tasks_mod.MERGED, tasks_mod.CANCELLED):
+            raise Refusal(f"{task.id} is already {task.status}.")
+        if task.status == tasks_mod.OPEN:
+            raise Refusal(f"{task.id} is already open.")
+        prev_owner = task.claimed_by
+        had_lease = bool(
+            prev_owner
+            and (lease := self._leases.get(prev_owner)) is not None
+            and lease.task == task_id
+        )
+        text = messages.ev_task_released_by_human(task_id, prev_owner or "unknown")
+        self._system(
+            text,
+            {
+                "type": failover_mod.EVENT_RELEASED,
+                "id": task_id,
+                "from": prev_owner,
+                "by": HUMAN,
+            },
+            task_updates=({"id": task_id, "release": True},),
+        )
+        if had_lease:
+            self._resume_if_idle_paused()
+        return text
 
     def set_limit(self, name: str, text: str) -> Any:
         """Changes a limit at run time and records the change.

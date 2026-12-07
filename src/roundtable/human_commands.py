@@ -75,6 +75,16 @@ COMMANDS: tuple[Command, ...] = (
     Command(
         "/tasks", "/tasks [all]", "List the agents' units of work and who holds them"
     ),
+    Command(
+        "/assign",
+        "/assign <task> <seat>",
+        "Assign an unfinished task to a seat immediately, replacing any current owner",
+    ),
+    Command(
+        "/release",
+        "/release <task>",
+        "Return a claimed or pushed task to open immediately, keeping its branch",
+    ),
     Command("/end", "/end", "End the session for good"),
     Command(
         "/restart",
@@ -148,6 +158,15 @@ def handle_line(engine: Engine, line: str) -> Reply:
                 include_finished = rest.lower() == "all"
                 listed = [engine.task_json(t) for t in engine.tasks(include_finished)]
                 return Reply(True, messages.human_tasks(listed, include_finished))
+            case "/assign":
+                parts = rest.split(None, 1)
+                if len(parts) < 2 or not parts[1].strip():
+                    return Reply(False, "Usage: /assign <task> <seat>.")
+                return Reply(True, engine.assign_task(parts[0], parts[1].strip()))
+            case "/release":
+                if not rest:
+                    return Reply(False, "Usage: /release <task>.")
+                return Reply(True, engine.release_task(rest))
             case "/done":
                 return done_text(engine, rest)
             case "/msg":
@@ -256,6 +275,8 @@ def who_text(engine: Engine) -> str:
             notes.append("joins next round")
         if seat["leaving"]:
             notes.append("leaving")
+        if seat.get("disconnected"):
+            notes.append(messages.roster_disconnected(seat.get("last_seen")))
         if seat["name"] == status.holder:
             notes.append("holds the token")
         suffix = f" ({', '.join(notes)})" if notes else ""
