@@ -103,11 +103,17 @@ export function phoneNotifyNoteText(settings, status = {}) {
   if (status.unavailable) {
     return "Phone alerts are turned off on this hub.";
   }
+  if (status.testing) {
+    return "Sending test ping to saved phone...";
+  }
   if (status.saving) {
     return "Saving phone alert settings to hub...";
   }
   if (status.loading) {
     return "Loading phone alert settings from hub...";
+  }
+  if (status.info) {
+    return String(status.info);
   }
   if (settings.enabled && !settings.device) {
     return "Enter a KDE Connect device ID and Save so pauses can ping your phone.";
@@ -140,7 +146,14 @@ export function createAlertsController({ els, fetchImpl = null }) {
   let phoneState = { enabled: false, device: "" };
   let phoneAvailable = true;
   let phoneBusy = false;
-  let phoneStatus = { loading: false, saving: false, unavailable: false, error: "" };
+  let phoneStatus = {
+    loading: false,
+    saving: false,
+    testing: false,
+    unavailable: false,
+    error: "",
+    info: "",
+  };
 
   // The chime and desktop notification for the two moments the table waits on someone who
   // is not looking at the page: the session entering `paused`, and an ask opening. Jim asked
@@ -246,6 +259,9 @@ export function createAlertsController({ els, fetchImpl = null }) {
     }
     if (els.alertsPhoneSave) {
       els.alertsPhoneSave.disabled = disabled;
+    }
+    if (els.alertsPhoneTest) {
+      els.alertsPhoneTest.disabled = disabled;
     }
     if (els.alertsPhoneNote) {
       els.alertsPhoneNote.textContent = phoneNotifyNoteText(phoneState, phoneStatus);
@@ -354,6 +370,81 @@ export function createAlertsController({ els, fetchImpl = null }) {
     }
   }
 
+  async function testPhoneNotify() {
+    if (!els.alertsPhoneEnabled) return;
+    phoneBusy = true;
+    phoneStatus = {
+      loading: false,
+      saving: false,
+      testing: true,
+      unavailable: false,
+      error: "",
+      info: "",
+    };
+    applyPhoneState({ preserveDeviceInput: true, preserveToggle: true });
+    try {
+      const resp = await httpFetch("/notify/test", { method: "POST" });
+      let body = null;
+      try {
+        body = await resp.json();
+      } catch (_err) {
+        body = null;
+      }
+      phoneBusy = false;
+      if (resp.status === 404) {
+        phoneAvailable = false;
+        phoneStatus = {
+          loading: false,
+          saving: false,
+          testing: false,
+          unavailable: true,
+          error: "",
+          info: "",
+        };
+        applyPhoneState({ preserveDeviceInput: true, preserveToggle: true });
+        return;
+      }
+      if (!resp.ok || !body || body.ok !== true) {
+        const message =
+          (body && typeof body.detail === "string" && body.detail) ||
+          (body && typeof body.text === "string" && body.text) ||
+          `Test ping failed (HTTP ${resp.status}).`;
+        phoneAvailable = true;
+        phoneStatus = {
+          loading: false,
+          saving: false,
+          testing: false,
+          unavailable: false,
+          error: message,
+          info: "",
+        };
+        applyPhoneState({ preserveDeviceInput: true, preserveToggle: true });
+        return;
+      }
+      phoneAvailable = true;
+      phoneStatus = {
+        loading: false,
+        saving: false,
+        testing: false,
+        unavailable: false,
+        error: "",
+        info: "Test ping delivered.",
+      };
+      applyPhoneState({ preserveDeviceInput: true, preserveToggle: true });
+    } catch (_err) {
+      phoneBusy = false;
+      phoneStatus = {
+        loading: false,
+        saving: false,
+        testing: false,
+        unavailable: false,
+        error: "Could not reach hub to send test ping.",
+        info: "",
+      };
+      applyPhoneState({ preserveDeviceInput: true, preserveToggle: true });
+    }
+  }
+
   function resetBaselines() {
     lastStateName = null;
     seenAskIds = null;
@@ -438,6 +529,11 @@ export function createAlertsController({ els, fetchImpl = null }) {
         return savePhoneNotify(enabled, device);
       });
     }
+    if (els.alertsPhoneTest) {
+      els.alertsPhoneTest.addEventListener("click", () => {
+        return testPhoneNotify();
+      });
+    }
   }
 
   return {
@@ -445,6 +541,7 @@ export function createAlertsController({ els, fetchImpl = null }) {
     applyPrefs,
     loadPhoneNotify,
     savePhoneNotify,
+    testPhoneNotify,
     resetBaselines,
     syncFromStatus,
     bindEvents,

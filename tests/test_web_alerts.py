@@ -99,8 +99,10 @@ def test_phone_notify_note_text_covers_all_states() -> None:
         "["
         "mod.phoneNotifyNoteText({ enabled: false, device: '' }, { error: 'bad id' }),"
         "mod.phoneNotifyNoteText({ enabled: false, device: '' }, { unavailable: true }),"
+        "mod.phoneNotifyNoteText({ enabled: false, device: '' }, { testing: true }),"
         "mod.phoneNotifyNoteText({ enabled: false, device: '' }, { saving: true }),"
         "mod.phoneNotifyNoteText({ enabled: false, device: '' }, { loading: true }),"
+        "mod.phoneNotifyNoteText({ enabled: false, device: 'abc' }, { info: 'Test ping delivered.' }),"
         "mod.phoneNotifyNoteText({ enabled: true, device: '' }),"
         "mod.phoneNotifyNoteText({ enabled: true, device: 'abc' }),"
         "mod.phoneNotifyNoteText({ enabled: false, device: 'abc' }),"
@@ -109,12 +111,14 @@ def test_phone_notify_note_text_covers_all_states() -> None:
     )
     assert notes[0] == "bad id"
     assert "turned off" in notes[1].lower()
-    assert "saving" in notes[2].lower()
-    assert "loading" in notes[3].lower()
-    assert "enter a kde connect device id" in notes[4].lower()
-    assert "no heads-down work" in notes[5].lower()
-    assert "outside git" in notes[6].lower()
-    assert "never committed" in notes[7].lower()
+    assert "sending test ping" in notes[2].lower()
+    assert "saving" in notes[3].lower()
+    assert "loading" in notes[4].lower()
+    assert notes[5] == "Test ping delivered."
+    assert "enter a kde connect device id" in notes[6].lower()
+    assert "no heads-down work" in notes[7].lower()
+    assert "outside git" in notes[8].lower()
+    assert "never committed" in notes[9].lower()
 
 
 def test_phone_notify_controller_loads_saves_and_reverts_on_400() -> None:
@@ -147,6 +151,7 @@ def test_phone_notify_controller_loads_saves_and_reverts_on_400() -> None:
           alertsPhoneForm: makeEl(),
           alertsPhoneDevice: makeInput(),
           alertsPhoneSave: makeEl(),
+          alertsPhoneTest: makeEl(),
           alertsPhoneNote: makeEl(),
         };
         const requests = [];
@@ -192,13 +197,27 @@ def test_phone_notify_controller_loads_saves_and_reverts_on_400() -> None:
           note: els.alertsPhoneNote.textContent,
           errorStyled: els.alertsPhoneNote.classList.classes.has('text-rose-400'),
         };
+        nextResp = { status: 200, ok: true, json: async () => ({ ok: true, code: 0, detail: '' }) };
+        await els.alertsPhoneTest.listeners.click();
+        const afterTestOk = {
+          url: requests[requests.length - 1].url,
+          method: requests[requests.length - 1].init.method,
+          note: els.alertsPhoneNote.textContent,
+          errorStyled: els.alertsPhoneNote.classList.classes.has('text-rose-400'),
+        };
+        nextResp = { status: 502, ok: false, json: async () => ({ ok: false, code: 1, detail: 'device unreachable' }) };
+        await els.alertsPhoneTest.listeners.click();
+        const afterTestFail = {
+          note: els.alertsPhoneNote.textContent,
+          errorStyled: els.alertsPhoneNote.classList.classes.has('text-rose-400'),
+        };
         nextResp = { status: 404, ok: false, json: async () => ({ ok: false, text: 'missing' }) };
         await ctrl.loadPhoneNotify();
         const after404 = {
-          disabled: els.alertsPhoneEnabled.disabled && els.alertsPhoneDevice.disabled && els.alertsPhoneSave.disabled,
+          disabled: els.alertsPhoneEnabled.disabled && els.alertsPhoneDevice.disabled && els.alertsPhoneSave.disabled && els.alertsPhoneTest.disabled,
           note: els.alertsPhoneNote.textContent,
         };
-        process.stdout.write(JSON.stringify({ afterLoad, afterSave, afterErr, after404 }));
+        process.stdout.write(JSON.stringify({ afterLoad, afterSave, afterErr, afterTestOk, afterTestFail, after404 }));
         """
     )
     out = subprocess.run(
@@ -220,6 +239,16 @@ def test_phone_notify_controller_loads_saves_and_reverts_on_400() -> None:
         "revertedChecked": False,
         "keptTypedDevice": "-bad",
         "note": "A device ID cannot start with `-`.",
+        "errorStyled": True,
+    }
+    assert data["afterTestOk"] == {
+        "url": "/notify/test",
+        "method": "POST",
+        "note": "Test ping delivered.",
+        "errorStyled": False,
+    }
+    assert data["afterTestFail"] == {
+        "note": "device unreachable",
         "errorStyled": True,
     }
     assert data["after404"]["disabled"] is True
