@@ -166,3 +166,33 @@ def test_find_completion_candidates_offers_msg_recipients() -> None:
     assert [(m["label"], m["insert"]) for m in still_commands["matches"]] == [
         ("/msg <seat> <text>", "/msg ")
     ]
+
+
+# ----- Attaching an image (Jim, entry 3713; docs/SPEC.md "Images in posts") -----
+
+
+def test_an_attached_image_gets_a_name_the_media_route_accepts() -> None:
+    assert _call_composer('composer.mediaUploadName("chart.png", "k3x")') == (
+        "chart-k3x.png"
+    )
+    assert _call_composer('composer.mediaUploadName("My Photo (1).JPEG", "k3x")') == (
+        "My-Photo-1-k3x.jpeg"
+    )
+
+
+def test_a_name_with_nothing_readable_falls_back_to_image() -> None:
+    assert (
+        _call_composer('composer.mediaUploadName("…….webp", "a1")') == "image-a1.webp"
+    )
+    assert _call_composer('composer.mediaUploadName(".gif", "a1")') == "image-a1.gif"
+
+
+def test_a_long_name_stays_inside_the_routes_length_limit() -> None:
+    name = _call_composer(f'composer.mediaUploadName("{"x" * 300}.png", "lzz9k2a")')
+    assert isinstance(name, str)
+    assert len(name.removesuffix(".png")) <= 100
+
+
+def test_a_file_that_is_not_a_stored_image_type_gets_no_name() -> None:
+    assert _call_composer('composer.mediaUploadName("chart.svg", "a1")') is None
+    assert _call_composer('composer.mediaUploadName("notes", "a1")') is None
