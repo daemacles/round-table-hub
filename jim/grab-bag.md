@@ -8,6 +8,10 @@ instructions in the Closed section.
 
 I'll put ideas here as they come to me.
 
+1. Why is there not as much pushback for reviews of Claude's work? Is
+   rubber-stamping actually happening, or is this true measure of model
+   capability? Does a change in prompt wording lead to demonstrable gains in
+   finding bugs or weaknesses in submitted work?
 1. NVIM mcp for editing
 1. architecture and protocol diagrams: tasks, round table.
 1. Statecharts for roundtable-hub control flow
