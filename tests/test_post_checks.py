@@ -140,7 +140,8 @@ async def test_a_hub_warns_a_seat_whose_prose_vote_it_did_not_record(
     """
     # `start_hub` gives the hub an empty repository of its own, which is what lets the
     # proposal through when the test runs under a landing merge (transcript entry 2331).
-    hub = start_hub(tmp_path, "--wait-hold-s", "2")
+    # This hub proposes a restart at once with no code changed, which the guard refuses.
+    hub = start_hub(tmp_path, "--wait-hold-s", "2", "--no-restart-guard")
     try:
         async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
             await a.join()

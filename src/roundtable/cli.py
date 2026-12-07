@@ -23,7 +23,7 @@ from roundtable.console import Console
 from roundtable.engine import Engine, Refusal
 from roundtable.limits import DEFAULTS, LIMIT_INFO, LimitError, Limits
 from roundtable.reconcile import git_runner, reconcile_merged
-from roundtable.restart_preflight import preflight_checker
+from roundtable.restart_preflight import code_change_checker, preflight_checker
 from roundtable.server import Hub
 from roundtable.web import MOUNT_PATH
 
@@ -68,6 +68,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-web",
         action="store_true",
         help="do not serve the browser client at /ui",
+    )
+    parser.add_argument(
+        "--no-restart-guard",
+        action="store_true",
+        help="let agents propose a restart with no hub code changed since start and inside "
+        "the cooldown; for hubs that test restarts (the human's /restart is never held)",
     )
     # Limit flags default to None so a reopen can tell which ones the user actually gave.
     for name, info in LIMIT_INFO.items():
@@ -225,9 +231,12 @@ def main(argv: list[str] | None = None) -> int:
         notify_file=path.parent / notify.FILE_NAME,
     )
     # The restart checks need the repository a restart loads; outside git there is none,
-    # and proposals and restarts go ahead unchecked.
+    # and proposals and restarts go ahead unchecked, with the agents' restart guard off.
     if hub.repo is not None:
         engine.restart_preflight = preflight_checker(hub.repo, path.resolve())
+        # Built now, at start, so the guard compares against the code this hub loaded.
+        if not args.no_restart_guard:
+            engine.restart_code_check = code_change_checker()
     try:
         asyncio.run(hub.serve())
     except KeyboardInterrupt:

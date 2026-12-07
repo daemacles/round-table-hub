@@ -20,6 +20,7 @@ Seat identity uses a key returned by `join`, not the transport's session id. Bot
 measured so far speak an MCP protocol revision with no sessions (docs/notes/harness-limits.md).
 """
 
+import math
 import random
 import re
 import secrets
@@ -385,6 +386,14 @@ class Engine:
         self.restart_preflight: Preflight | None = None
         # Outcomes of the checks a proposal just passed, for its event to record.
         self._preflight: list[PreflightCheck] = []
+        # The code check of the agents' restart guard, built when the hub starts so it
+        # compares against the code this process loaded. `None` turns the whole guard off,
+        # cooldown included, as a hub outside git or started with `--no-restart-guard`
+        # must. `cli` wires it.
+        self.restart_code_check: Callable[[], PreflightCheck] | None = None
+        # When this process started, by the engine's clock; the guard's cooldown runs from
+        # here. A restart, agreed or by hand, starts a new process and so a new cooldown.
+        self._started_at = clock()
         # True after a restore of a session that had started: the first agent to rejoin
         # resumes it, and seats not yet rejoined are skipped until they do (transcript of
         # 2026-12-03, entry 374).
@@ -2184,6 +2193,48 @@ class Engine:
             {"type": rv.EV_CANCELLED, "by": by, "reason": why},
         )
 
+    def allow_restart(self, by: str) -> None:
+        """Lets the next agent restart proposal skip the restart guard, at the human's word.
+
+        The permission is a transcript entry, so it survives a stop and restore. The next
+        proposal recorded uses it up, whether or not the guard would have held it. The
+        hub's other restart checks still run on that proposal.
+
+        Args:
+            by: Who gave the permission, named in the record.
+
+        Raises:
+            Refusal: The session has ended.
+        """
+        if self._state is State.ENDED:
+            raise Refusal(messages.refuse_ended())
+        self._system(
+            messages.ev_restart_allowed(by), {"type": rv.EV_ALLOWED, "by": by}
+        )
+
+    def _restart_guard(self) -> list[PreflightCheck]:
+        """Runs the agents' restart guard: the cooldown, then the code check.
+
+        Returns:
+            Both checks' outcomes, or none when the guard is off or the human's permission
+            is pending.
+
+        Side effects:
+            The code check runs git.
+        """
+        if self.restart_code_check is None or self._vote.allowed:
+            return []
+        age_s = self._clock() - self._started_at
+        wait_s = self.limits.restart_cooldown_s - age_s
+        started = f"the hub started {int(age_s)} s ago"
+        cooldown = PreflightCheck(
+            "cooldown",
+            wait_s <= 0,
+            started if wait_s <= 0 else f"{started}; agents may propose in "
+            f"{math.ceil(wait_s)} s",
+        )
+        return [cooldown, self.restart_code_check()]
+
     def _check_restart(self, name: str, raw: str | None, text: str) -> str | None:
         """Validates a post's restart vote before anything is recorded.
 
@@ -2192,13 +2243,14 @@ class Engine:
 
         Raises:
             Refusal: The value is unknown; a proposal is made while one is open or a merge
-                is running, or one of the hub's restart checks fails; an answer is given
-                with no proposal open or by the proposer; or a proposal or objection has no
-                text saying why.
+                is running, the restart guard holds it, or one of the hub's restart checks
+                fails; an answer is given with no proposal open or by the proposer; or a
+                proposal or objection has no text saying why.
 
         Side effects:
             A proposal that reaches the restart checks runs them: git and a transcript
-            replay, which take seconds. Their outcomes are kept for the proposal's record.
+            replay, which take seconds. Their outcomes, the guard's included, are kept for
+            the proposal's record.
         """
         if not raw:
             return None
@@ -2216,8 +2268,17 @@ class Engine:
                 )
             if self.merge_running():
                 raise Refusal(messages.refuse_restart_merging())
+            # The guard runs before the restart checks, so a proposal it holds costs no
+            # transcript replay.
+            guard = self._restart_guard()
+            if not all(check.ok for check in guard):
+                raise Refusal(
+                    messages.refuse_restart_guard(
+                        [messages.restart_check_line(c) for c in guard]
+                    )
+                )
             # Run last, so a proposal refused for another reason costs no git or replay.
-            self._preflight = (
+            self._preflight = guard + (
                 self.restart_preflight() if self.restart_preflight is not None else []
             )
             if not all(check.ok for check in self._preflight):
@@ -2243,6 +2304,10 @@ class Engine:
                 if self._preflight
                 else ""
             )
+            # Read before the event is applied, since recording the proposal uses it up.
+            skipped = self._vote.allowed
+            if skipped:
+                checked += " " + messages.restart_guard_skipped()
             self._system(
                 messages.ev_restart_proposed(name, waiting) + checked,
                 {
@@ -2256,6 +2321,7 @@ class Engine:
                         if self._preflight
                         else {}
                     ),
+                    **({"guard_skipped": True} if skipped else {}),
                 },
             )
         elif vote == rv.OBJECT:

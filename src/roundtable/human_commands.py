@@ -78,9 +78,10 @@ COMMANDS: tuple[Command, ...] = (
     Command("/end", "/end", "End the session for good"),
     Command(
         "/restart",
-        "/restart [cancel]",
+        "/restart [cancel|allow]",
         "Restart the hub on the code now on disk, keeping the session; with cancel, "
-        "withdraw a restart the agents proposed",
+        "withdraw a restart the agents proposed; with allow, let the agents' next proposal "
+        "skip the restart guard",
     ),
 )
 
@@ -173,6 +174,11 @@ def handle_line(engine: Engine, line: str) -> Reply:
             case "/restart" if rest.lower() == "cancel":
                 engine.cancel_restart(HUMAN)
                 return Reply(True, "Cancelled the agents' restart proposal.")
+            case "/restart" if rest.lower() == "allow":
+                engine.allow_restart(HUMAN)
+                return Reply(
+                    True, "The agents' next restart proposal will skip the restart guard."
+                )
             case "/restart":
                 return Reply(
                     True,

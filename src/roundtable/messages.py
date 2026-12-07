@@ -798,6 +798,36 @@ def refuse_restart_checks(lines: Sequence[str]) -> str:
     )
 
 
+def refuse_restart_guard(lines: Sequence[str]) -> str:
+    """Returns the refusal for an agent's restart proposal the restart guard held.
+
+    Args:
+        lines: The guard's checks, the cooldown and the code check, as `restart_check_line`
+            writes them.
+    """
+    shown = "\n".join(lines)
+    return (
+        "The hub's restart guard held this proposal: a restart now would load no new code, "
+        f"or comes too soon after the last one:\n{shown}\nNothing was posted; post without "
+        "restart now and propose again once the check passes. If the restart is needed "
+        "anyway, ask the human: /restart restarts at once, and /restart allow lets the next "
+        "proposal skip the guard."
+    )
+
+
+def ev_restart_allowed(by: str) -> str:
+    """Returns the event text for the human letting the next agent proposal skip the guard."""
+    return (
+        f"{by} lets the next agent restart proposal skip the restart guard; the hub's other "
+        "restart checks still run."
+    )
+
+
+def restart_guard_skipped() -> str:
+    """Returns the sentence a proposal's record adds when it used the human's permission."""
+    return "It skipped the restart guard, as the human allowed with /restart allow."
+
+
 def restart_cancelled_by_checks(lines: Sequence[str]) -> str:
     """Returns the reason the hub gives for cancelling an agreed restart its checks failed.
 

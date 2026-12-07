@@ -281,7 +281,8 @@ def test_agreed_restart_runs_end_to_end_on_a_real_hub(
     scratch = tmp_path / "scratch-repo"
     subprocess.run(["git", "init", "-q", str(scratch)], check=True, capture_output=True)
     monkeypatch.setenv(REPO_ENV, str(scratch))
-    hub = start_hub(tmp_path)
+    # Proposed at once with no code changed, which the restart guard would refuse.
+    hub = start_hub(tmp_path, "--no-restart-guard")
 
     async def call(name: str, args: dict) -> str:
         async with (

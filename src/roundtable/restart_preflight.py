@@ -13,6 +13,14 @@ folder `jim/`. That folder is the human's sandbox: `land.sh` commits his edits t
 so they never block a merge, and no gate judges them (AGENTS.md, working rules). An
 untracked file elsewhere counts, because a restart would load it with the landed code.
 
+This module also holds the code check of the agents' restart guard (gold-list task F10,
+independent review proposal 4). Agents proposed restarts that loaded no new code, and
+restarts minutes apart, and each one costs every seat a rejoin. The guard refuses an agent's
+proposal when nothing in the hub's own package has changed since the hub started; the engine
+adds the cooldown. The code check compares against the commit read when the hub starts, and
+a hub that cannot read that commit refuses on the code check, naming why, rather than
+dropping the guard.
+
 `cli` wires the checks into the engine when the hub serves a git repository; the engine sees
 a plain callable returning `PreflightCheck` values, so it stays free of git and of the
 restore script, and a hub outside git proposes and restarts without checks.
@@ -35,6 +43,11 @@ SANDBOX = "jim"
 
 # Most changed paths a failed clean-tree check names before it counts the rest.
 SHOWN_PATHS = 5
+
+# The hub's own package, whose files a restart reloads. The code check watches this folder
+# rather than the repository the hub serves, because the hub runs from an editable install:
+# these are the files a restart loads, whichever repository the hub watches for merges.
+CODE_DIR = Path(__file__).resolve().parent
 
 
 @dataclass(frozen=True)
@@ -94,6 +107,40 @@ def dirty_paths(status: str) -> list[str]:
     return found
 
 
+def _run(cwd: Path, args: list[str]) -> tuple[int, str, str]:
+    """Runs one check's command and returns its exit status, output and error output.
+
+    Args:
+        cwd: The folder to run it in.
+        args: The command and its arguments.
+
+    Returns:
+        The exit status, standard output and standard error. A command that cannot start or
+        runs past `CHECK_TIMEOUT_S` gives status -1 and an error line saying why; it never
+        raises.
+    """
+    try:
+        done = subprocess.run(
+            args,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=CHECK_TIMEOUT_S,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return -1, "", f"could not run: {exc}"
+    return done.returncode, done.stdout, done.stderr
+
+
+def _last_line(out: str, err: str) -> str:
+    """Returns the last line a command printed, preferring its output to its errors."""
+    lines = (out.strip() or err.strip()).splitlines()
+    return lines[-1] if lines else ""
+
+
 def _in_sandbox(path: str) -> bool:
     """Says whether a repository-relative path lies inside the human's sandbox folder."""
     return path == SANDBOX or path.startswith(SANDBOX + "/")
@@ -116,24 +163,7 @@ def preflight_checker(repo: Path, transcript: Path) -> Preflight:
     """
 
     def run(args: list[str]) -> tuple[int, str, str]:
-        try:
-            done = subprocess.run(
-                args,
-                cwd=repo,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=CHECK_TIMEOUT_S,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            return -1, "", f"could not run: {exc}"
-        return done.returncode, done.stdout, done.stderr
-
-    def last_line(out: str, err: str) -> str:
-        lines = (out.strip() or err.strip()).splitlines()
-        return lines[-1] if lines else ""
+        return _run(repo, args)
 
     def on_main() -> PreflightCheck:
         code, out, _err = run(["git", "symbolic-ref", "--quiet", "--short", "HEAD"])
@@ -151,7 +181,7 @@ def preflight_checker(repo: Path, transcript: Path) -> Preflight:
             ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"]
         )
         if code != 0:
-            return PreflightCheck("clean tree", False, f"git failed: {last_line(out, err)}")
+            return PreflightCheck("clean tree", False, f"git failed: {_last_line(out, err)}")
         changed = dirty_paths(out)
         if not changed:
             return PreflightCheck("clean tree", True, f"nothing changed outside {SANDBOX}/")
@@ -168,9 +198,67 @@ def preflight_checker(repo: Path, transcript: Path) -> Preflight:
         code, out, err = run(
             [sys.executable, str(script), str(transcript), "--repo", str(repo)]
         )
-        return PreflightCheck("restore", code == 0, last_line(out, err) or f"exit {code}")
+        return PreflightCheck("restore", code == 0, _last_line(out, err) or f"exit {code}")
 
     def checks() -> list[PreflightCheck]:
         return [on_main(), clean_tree(), restores()]
 
     return checks
+
+
+def code_change_checker(code_dir: Path = CODE_DIR) -> Callable[[], PreflightCheck]:
+    """Returns the check that a restart would load code the running hub does not have.
+
+    Call it once, when the hub starts: the commit checked out then is the baseline every
+    later check compares against.
+
+    Args:
+        code_dir: The folder holding the hub's code, inside a git working tree. Only
+            changes under it count.
+
+    Returns:
+        A callable giving one `code changed` check. It passes when some file under
+        `code_dir` differs between the baseline and the commit checked out now. It fails
+        when nothing there changed, naming the baseline; and it fails when the baseline
+        could not be read at start or the comparison cannot run, saying so. It never raises.
+    """
+    # The baseline is read here, once: a commit read later is not the code this hub loaded.
+    code, out, err = _run(code_dir, ["git", "rev-parse", "--verify", "HEAD"])
+    baseline = out.strip() if code == 0 else ""
+    unread = "" if baseline else _last_line(out, err) or f"exit {code}"
+    _code, out, _err = _run(code_dir, ["git", "rev-parse", "--show-prefix"])
+    where = out.strip() or "the hub's code folder"
+
+    def check() -> PreflightCheck:
+        if not baseline:
+            # Fail closed: without a baseline the hub cannot tell a no-op restart from a
+            # needed one, and turning the guard off would let every no-op through.
+            return PreflightCheck(
+                "code changed",
+                False,
+                f"cannot tell which commit the hub started on, so cannot tell whether a "
+                f"restart would load new code; git said: {unread}",
+            )
+        # The pathspec "." is relative to `code_dir`, so only the hub's own files count.
+        code, out, err = _run(
+            code_dir, ["git", "diff", "--name-only", baseline, "HEAD", "--", "."]
+        )
+        if code != 0:
+            return PreflightCheck(
+                "code changed", False, f"git diff failed: {_last_line(out, err)}"
+            )
+        changed = out.split()
+        if not changed:
+            return PreflightCheck(
+                "code changed",
+                False,
+                f"nothing under {where} changed since the hub started at "
+                f"{baseline[:7]}, so a restart would load the same code",
+            )
+        return PreflightCheck(
+            "code changed",
+            True,
+            f"{len(changed)} file(s) under {where} changed since {baseline[:7]}",
+        )
+
+    return check

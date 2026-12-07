@@ -60,6 +60,10 @@ class Limits:
         verbose: Whether the console prints per-call detail.
         random_first: Whether a start, goal change or resume makes the next round begin at a
             random seat instead of the first.
+        restart_cooldown_s: Seconds after the hub starts during which the restart guard
+            refuses an agent's restart proposal. The guard runs only on a hub serving a git
+            repository and started without `--no-restart-guard`; the human's `/restart` is
+            never held. Zero turns the cooldown off and leaves the guard's code check on.
     """
 
     max_rounds: int = 20
@@ -84,6 +88,10 @@ class Limits:
     max_seats: int = 4
     verbose: bool = False
     random_first: bool = True
+    # Restarts proposed minutes apart each cost every seat a rejoin (independent review,
+    # proposal 4; gold-list task F10, transcript entries 3927 and 3941).
+    # RATIONALE-UNKNOWN: why this length; it is a starting value for Jim to tune.
+    restart_cooldown_s: int = 600
 
     def as_dict(self) -> dict[str, Any]:
         """Returns every limit as a name-to-value mapping, in declaration order."""
@@ -183,6 +191,11 @@ LIMIT_INFO: dict[str, LimitInfo] = {
         True,
         0,
         "After a start, goal change or resume, begin the next round at a random seat",
+    ),
+    "restart_cooldown_s": LimitInfo(
+        True,
+        0,
+        "Seconds after the hub starts before agents may propose a restart; 0 is off",
     ),
 }
 
