@@ -8,7 +8,9 @@ instructions in the Closed section.
 
 I'll put ideas here as they come to me.
 
+1. land.sh merge message must include implementor, reviewers, who merged
 1. passed indicated in roster
+1. transfer ticket owner
 1. canned requests - sort of like hub skills? or just make them skills in the
    rth or dexiotites repo?
 1. compact the transcript + full archive.
