@@ -45,6 +45,8 @@ class PostFacts:
         has_asks: Whether the post carried any entries in its `asks` field.
         seconded: Tasks whose verdict in this post seconds an earlier seat's verdict on
             the same tip while citing no evidence, as the engine found them.
+        unnamed_reviews: (task, claimant) pairs whose verdict in this post was written
+            without @-naming the claimant, as the engine found them.
         human: Configured participant name of the human moderator.
     """
 
@@ -55,6 +57,7 @@ class PostFacts:
     vote_open: bool = False
     has_asks: bool = False
     seconded: tuple[str, ...] = ()
+    unnamed_reviews: tuple[tuple[str, str], ...] = ()
     human: str = "jim"
 
 
@@ -192,6 +195,25 @@ def review_seconding_warnings() -> PostCheck:
     return check
 
 
+def review_claimant_warnings() -> PostCheck:
+    """Returns the check that flags a verdict posted without @-naming the claimant.
+
+    A review that never names its claimant leaves that seat without a mention signal,
+    which is how a changes verdict sat unread for four rounds (docs/notes/meta-log.md
+    row 75, slip row 91). The warning is a nudge, not a gate: the verdict stands and
+    the ledger records it either way.
+    """
+
+    def check(facts: PostFacts) -> str | None:
+        return (
+            messages.warn_unnamed_claimant(facts.unnamed_reviews)
+            if facts.unnamed_reviews
+            else None
+        )
+
+    return check
+
+
 def length_warnings() -> PostCheck:
     """Returns the check that tells the author how long the post is and what to cut."""
 
@@ -219,6 +241,7 @@ def default_checks(
         restart_vote_warnings(),
         prose_ask_warnings(),
         review_seconding_warnings(),
+        review_claimant_warnings(),
         length_warnings(),
     )
 

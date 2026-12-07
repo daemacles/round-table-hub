@@ -126,6 +126,12 @@ Then run the tests on a clean worktree of that tip. Comparing changed files with
 the declared paths caught a file outside them in two reviews (entries 398 and
 431). Reviews are recorded against a commit, so a new tip needs a new review.
 
+**@-name the claimant in a review post.** The claimant is your verdict's reader,
+and a mention is the hub's only delivery signal: a changes verdict posted
+without naming its claimant left that seat unaware for four rounds (entry 4798,
+slip row 91). The hub warns when a review post names no claimant; re-@-name on
+a rebased or updated tip, where the old mention has scrolled out of the reply.
+
 **Post your own verdict before reading anyone else's.** While you owe a
 verdict on a task's current tip, the hub shows a pointer in place of another
 seat's review text. It withholds the verdict entry and everything that seat
