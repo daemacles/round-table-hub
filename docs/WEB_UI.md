@@ -77,10 +77,10 @@ validation stays in human_commands.py.
   `auto_heads_down_s`; distinct from `heads down`, which the seat asked
   for), `heads down` while a heartbeat lease is live,
   `skipped` for a seat passed over after repeated timeouts, `quiet` for one the
-  rotation still expects that has not called for twice the wait hold, and
-  `waiting` otherwise. Only `quiet` is inferred; the others are the hub's own
-  facts, which is why a heads-down seat no longer reads as dead
-  (docs/notes/meta-log.md row 30).
+  rotation still expects that has not called for twice the wait hold,
+  `waiting - passed` when the seat passed this round, and `waiting` otherwise.
+  Only `quiet` is inferred; the others are the hub's own facts, which is why a
+  heads-down seat no longer reads as dead (docs/notes/meta-log.md row 30).
 
 ## File ownership
 - Claude: src/roundtable/web/__init__.py, server.py and cli.py wiring,

@@ -1,6 +1,6 @@
 """Tests for pure sidebar, roster badge, and limits helpers in `sidebar.js`, `roster.js`, and `limits.js`.
 
-Exercises `parseCollapsedSidebarSections`, `seatBadge` precedence across all seven badge states,
+Exercises `parseCollapsedSidebarSections`, `seatBadge` precedence across all eight badge states,
 and `resolveLimitMetadata` under Node ESM without requiring a browser DOM.
 """
 
@@ -69,8 +69,9 @@ def test_seat_badge_covers_all_seven_states_in_precedence_order() -> None:
         f"roster.seatBadge({{ name: 'Gemini', claimed: true, leaving: true, heads_down_until: {json.dumps(future_iso)} }}, status, now, q).label,"
         f"roster.seatBadge({{ name: 'Gemini', claimed: true, heads_down_until: {json.dumps(future_iso)}, timed_out: true }}, status, now, q).label,"
         f"roster.seatBadge({{ name: 'Gemini', claimed: true, timed_out: true, last_seen: {json.dumps(stale_seen)} }}, status, now, q).label,"
-        f"roster.seatBadge({{ name: 'Gemini', claimed: true, last_seen: {json.dumps(stale_seen)} }}, status, now, q).label,"
-        f"roster.seatBadge({{ name: 'Gemini', claimed: true, last_seen: {json.dumps(fresh_seen)} }}, status, now, q).label"
+        f"roster.seatBadge({{ name: 'Gemini', claimed: true, last_seen: {json.dumps(stale_seen)}, passed: true }}, status, now, q).label,"
+        f"roster.seatBadge({{ name: 'Gemini', claimed: true, last_seen: {json.dumps(fresh_seen)}, passed: true }}, status, now, q).label,"
+        f"roster.seatBadge({{ name: 'Gemini', claimed: true, last_seen: {json.dumps(fresh_seen)}, passed: false }}, status, now, q).label"
         f"];"
         f"}})(Date.parse({json.dumps(now_iso)}))"
     )
@@ -81,6 +82,7 @@ def test_seat_badge_covers_all_seven_states_in_precedence_order() -> None:
         "heads down",
         "skipped",
         "quiet",
+        "waiting - passed",
         "waiting",
     ]
 

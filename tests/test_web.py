@@ -6,8 +6,10 @@ command and limit tables, the bare path redirects so relative URLs resolve, and 
 terminal client following one session see the same transcript.
 """
 
+import anyio
 import httpx
-from conftest import HubProcess, start_hub, stop_hub
+from conftest import Agent, HubProcess, start_hub, stop_hub
+from test_engine import seated
 
 from roundtable.human_commands import COMMANDS
 from roundtable.limits import LIMIT_INFO
@@ -68,3 +70,60 @@ def test_no_web_flag_turns_the_client_off(tmp_path) -> None:
         assert httpx.get(f"{process.base}/status").status_code == 200
     finally:
         stop_hub(process)
+
+
+def test_roster_passed_flag_tracks_passes_and_survives_round_end_pause() -> None:
+    """`/status` roster seats report `passed` mid-round, clear on human input, and stay set when paused on passes."""
+    engine, _stored, _clock, keys = seated(3)
+    engine.start("goal")
+    by_name = dict(zip(("a", "b", "c"), keys, strict=True))
+
+    def passed_map() -> dict[str, bool]:
+        return {s["name"]: s["passed"] for s in engine.status().roster}
+
+    assert passed_map() == {"a": False, "b": False, "c": False}
+
+    # Seat a passes mid-round; b posts speech (does not pass); c holds the token.
+    engine.post(by_name["a"], "", kind="pass")
+    engine.post(by_name["b"], "working on it")
+    assert passed_map() == {"a": True, "b": False, "c": False}
+
+    # Human message cancels prior passes in the current round.
+    engine.human_say("please check")
+    assert passed_map() == {"a": False, "b": False, "c": False}
+    engine.post(by_name["c"], "closing round 1")
+
+    # All three pass -> round increments and engine pauses; passed stays True from the closed round.
+    for _ in range(3):
+        holder = engine.status().holder
+        assert holder is not None
+        engine.post(by_name[holder], "", kind="pass")
+    assert engine.status().state == "paused"
+    assert passed_map() == {"a": True, "b": True, "c": True}
+
+    # Human line resumes and clears the closed-round passes.
+    engine.human_say("resuming")
+    assert passed_map() == {"a": False, "b": False, "c": False}
+
+
+def test_status_json_exposes_roster_passed_over_http(tmp_path) -> None:
+    """Live `/status` endpoint carries `passed` for a seat that passed on a real hub."""
+    hub = start_hub(tmp_path)
+    try:
+
+        async def run() -> None:
+            async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
+                await a.join()
+                await b.join()
+                httpx.post(f"{hub.base}/human/line", json={"line": "/start"})
+                await a.wait_until("your_turn")
+                ok, reply = await a.post("", kind="pass")
+                assert ok, reply
+                status = httpx.get(f"{hub.base}/status").json()
+                by_name = {s["name"]: s for s in status["roster"]}
+                assert by_name["a"]["passed"] is True
+                assert by_name["b"]["passed"] is False
+
+        anyio.run(run)
+    finally:
+        stop_hub(hub)

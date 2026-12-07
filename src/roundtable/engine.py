@@ -1427,9 +1427,42 @@ class Engine:
         """Every entry so far, oldest first. Callers must not modify the list."""
         return self._entries
 
+    def _passed_seats(self) -> set[str]:
+        """Returns the seats currently holding a pass in the active or just-paused round.
+
+        A round-end pause advances the round counter and clears the live tally before
+        recording the pause, so paused sessions fall back to scanning entries from the
+        previous round back to the last human message.
+        """
+        if self._tally.passed:
+            return set(self._tally.passed)
+        if (
+            self._state is not State.PAUSED
+            or self._tally.took_turn
+            or self._round <= 1
+        ):
+            return set()
+        target = self._round - 1
+        passed: set[str] = set()
+        for entry in reversed(self._entries):
+            if entry.round < target:
+                break
+            if entry.round == target and (
+                entry.speaker == HUMAN
+                or (
+                    entry.kind is Kind.SYSTEM
+                    and (entry.event or {}).get("type") == "goal"
+                )
+            ):
+                break
+            if entry.round == target and entry.kind is Kind.PASS:
+                passed.add(entry.speaker)
+        return passed
+
     def status(self) -> Status:
         """Returns a snapshot of the session for display."""
         rotation = set(self._rotation())
+        passed = self._passed_seats()
         return Status(
             state=self._state,
             round=self._round,
@@ -1450,6 +1483,7 @@ class Engine:
                     # A dropped seat is passed over until it asks again, which a client cannot tell
                     # from one whose agent has simply stopped calling, so the page says which.
                     "timed_out": s.timed_out,
+                    "passed": s.name in passed,
                     "heads_down_until": (
                         format_ts(lease.until)
                         if (lease := self._leases.get(s.name)) is not None

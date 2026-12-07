@@ -13,7 +13,7 @@ import { formatTime } from "./time.js";
  * Computes the primary status badge descriptor for a roster seat in trust-precedence order.
  *
  * A seat's badge reflects the first hub-known condition among `vacant`, `your turn`, `leaving`,
- * `heads down`, and `skipped`, falling back to `quiet` only after two wait-hold windows of silence.
+ * `heads down`, `skipped`, `quiet`, and `waiting - passed`.
  *
  * @param {object} seat Seat status entry from `/status` roster data.
  * @param {object} s Session status snapshot containing `holder` and `deadline`.
@@ -88,6 +88,14 @@ export function seatBadge(seat, s, nowMs, quietAfterMs) {
       cls: "bg-amber-950/80 border-amber-700/70 text-amber-300",
       title: `No call since ${lastSeen}, over 2x wait_hold_s ago; the rotation still expects it`,
       dim: true,
+    };
+  }
+  if (seat.passed === true) {
+    return {
+      label: "waiting - passed",
+      cls: "bg-slate-800/90 border-slate-600 text-slate-300",
+      title: `Passed this round. Last call ${lastSeen}`,
+      dim: false,
     };
   }
   return {
