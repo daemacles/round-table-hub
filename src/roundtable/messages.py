@@ -434,20 +434,66 @@ def task_title_withheld(speaker: str, task_ids: Sequence[str]) -> str:
     return f"(title withheld: opened by {speaker} while your verdict on {what} waited)"
 
 
-def refuse_ledger(detail: str, text: str) -> str:
-    """Returns the refusal for ledger actions that break a rule, with the post text back.
+def post_faults(faults: Sequence[str]) -> str:
+    """Returns every fault a refused post had, numbered, under one heading.
+
+    Args:
+        faults: Two or more one-line broken-rule reports from post validation.
+    """
+    lines = "\n".join(f"{n}. {fault}" for n, fault in enumerate(faults, 1))
+    return (
+        f"This post breaks {len(faults)} rules; fix them all before posting again:\n"
+        f"{lines}"
+    )
+
+
+# A valid value for each post field a refusal can name, shown alongside the faults when
+# that field fails so the agent can fix shape and rule mistakes in one resubmit.
+LEDGER_EXAMPLES: dict[str, str] = {
+    "tasks": (
+        '[{"title": "Fix the parser", "owns": ["src/parser.py", "tests/"], '
+        '"needs": ["T3"]}, {"title": "Write the parser docs", "owns": ["docs/parser.md"], '
+        '"claim": true}]'
+    ),
+    "task_updates": (
+        '[{"id": "T7", "status": "pushed", "branch": "agents/parser-fix"}, '
+        '{"id": "T8", "review": "approve", "tip": "<commit of the tip>"}]'
+    ),
+    "asks": '["Approve the release plan"]',
+    "closes": '["A1"]',
+}
+
+
+def ledger_examples(schemas: Sequence[str]) -> str:
+    """Returns a valid example for each distinct post field in `schemas`, or empty text.
+
+    Args:
+        schemas: Post field names at fault, matching keys of `LEDGER_EXAMPLES`; unknown or
+            duplicate names are skipped.
+    """
+    seen: list[str] = []
+    for name in schemas:
+        if name in LEDGER_EXAMPLES and name not in seen:
+            seen.append(name)
+    return "".join(f"A valid {name}: {LEDGER_EXAMPLES[name]}\n" for name in seen)
+
+
+def refuse_ledger(detail: str, text: str, examples: str = "") -> str:
+    """Returns the refusal for post or ledger faults, with the post text back.
 
     The rule comes first and the text last, so a client that shows only the start of a tool
     error still tells the seat what it did wrong.
 
     Args:
-        detail: Which action broke which rule, as `tasks.TaskBook.check` reported it.
+        detail: Which action broke which rule, or every numbered fault from `post_faults`.
         text: The post text the hub discarded, returned so the seat corrects its ledger
             actions and posts again instead of writing the text a second time.
+        examples: Formatted valid-schema lines from `ledger_examples`, placed before the
+            returned post markers; empty shows none.
     """
     return (
         f"{detail} Nothing was posted. Your post text follows between the markers; correct "
-        "the ledger actions and post it again, it is still your turn.\n"
+        f"the ledger actions and post it again, it is still your turn.\n{examples}"
         f"<<<refused post>>>\n{text}\n<<<end of refused post>>>"
     )
 

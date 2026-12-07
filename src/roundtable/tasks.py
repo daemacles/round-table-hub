@@ -67,7 +67,18 @@ MAX_TITLE_CHARS = 300
 
 
 class TaskError(ValueError):
-    """A task change that breaks a ledger rule; the message says which, for the agent."""
+    """Task changes that break one or more ledger rules, with faulty schemas attached."""
+
+    def __init__(self, *faults: str, schemas: tuple[str, ...] = ()) -> None:
+        """Stores each broken-rule line and which post ledger lists failed.
+
+        Args:
+            faults: One line per broken rule.
+            schemas: Ledger field names (`tasks` or `task_updates`) containing faults.
+        """
+        self.faults = list(faults)
+        self.schemas = schemas
+        super().__init__("\n".join(faults))
 
 
 @dataclass
@@ -303,6 +314,11 @@ class TaskBook:
         opened: list[dict[str, Any]] = []
         applied: list[dict[str, Any]] = []
         errors: list[str] = []
+        fault_schemas: list[str] = []
+
+        def mark_schema(name: str) -> None:
+            if name not in fault_schemas:
+                fault_schemas.append(name)
 
         existing_updates: list[tuple[int, Any]] = []
         later_updates: list[tuple[int, Any]] = []
@@ -316,34 +332,61 @@ class TaskBook:
 
         def run_updates(batch: list[tuple[int, Any]]) -> None:
             for index, raw in batch:
-                try:
-                    update = _update_spec(raw)
-                    if scratch._update(
-                        update,
-                        actor,
-                        seq=0,
-                        dry_run=True,
-                        branch_check=branch_check,
-                        scope_check=scope_check,
-                    ):
+                named = raw.get("id") if isinstance(raw, dict) else None
+                where = f" for {named}" if named else ""
+                update, shape_faults = _parse_update_spec(raw)
+                item_faults = list(shape_faults)
+                if update is not None and update.get("id") is not None:
+                    try:
+                        changed = scratch._update(
+                            update,
+                            actor,
+                            seq=0,
+                            dry_run=True,
+                            branch_check=branch_check,
+                            scope_check=scope_check,
+                        )
+                    except TaskError as exc:
+                        item_faults.extend(exc.faults)
+                        changed = False
+                    if not item_faults and changed:
                         recorded = _trim_add_owns(update, scratch.get(update["id"]))
                         applied.append(recorded)
                         scratch._update(recorded, actor, seq=0)
-                except TaskError as exc:
-                    named = raw.get("id") if isinstance(raw, dict) else None
-                    where = f" for {named}" if named else ""
-                    errors.append(f"Task update {index + 1}{where}: {exc}")
+                if item_faults:
+                    mark_schema("task_updates")
+                    for fault in item_faults:
+                        errors.append(f"Task update {index + 1}{where}: {fault}")
 
         run_updates(existing_updates)
         if len(new) > MAX_PER_POST:
+            mark_schema("tasks")
             errors.append(f"A post may open at most {MAX_PER_POST} tasks.")
         else:
             for index, raw in enumerate(new):
-                try:
-                    spec = _task_spec(raw, scratch)
-                    branch = spec.pop("branch", None)
+                spec, shape_faults = _parse_task_spec(raw, scratch)
+                item_faults = list(shape_faults)
+                branch = spec.pop("branch", None) if spec is not None else None
+                if spec is not None:
                     if today:
-                        scratch._check_notes_cap(spec, actor, today)
+                        try:
+                            scratch._check_notes_cap(spec, actor, today)
+                        except TaskError as exc:
+                            item_faults.extend(exc.faults)
+                    if spec.get("claim"):
+                        probe = Task(
+                            f"T{scratch._count + 1}",
+                            spec["title"],
+                            tuple(spec["owns"]),
+                            tuple(spec["needs"]),
+                            actor,
+                            0,
+                        )
+                        try:
+                            scratch._check_claim(probe, actor)
+                        except TaskError as exc:
+                            item_faults.extend(exc.faults)
+                if not item_faults and spec is not None:
                     scratch._open(spec, actor, seq=0, day=today)
                     spec["id"] = f"T{scratch._count}"
                     opened.append(spec)
@@ -351,23 +394,28 @@ class TaskBook:
                         # Recorded as the update a later post would make, so the same
                         # checks run now and a replay needs no rule of its own.
                         push = {"id": spec["id"], "branch": branch, "status": PUSHED}
-                        scratch._update(
-                            push,
-                            actor,
-                            seq=0,
-                            dry_run=True,
-                            branch_check=branch_check,
-                            scope_check=scope_check,
+                        try:
+                            scratch._update(
+                                push,
+                                actor,
+                                seq=0,
+                                dry_run=True,
+                                branch_check=branch_check,
+                                scope_check=scope_check,
+                            )
+                            scratch._update(push, actor, seq=0)
+                            applied.append(push)
+                        except TaskError as exc:
+                            item_faults.extend(exc.faults)
+                if item_faults:
+                    mark_schema("tasks")
+                    for fault in item_faults:
+                        errors.append(
+                            f"Task {index + 1} of the ones this post opens: {fault}"
                         )
-                        scratch._update(push, actor, seq=0)
-                        applied.append(push)
-                except TaskError as exc:
-                    errors.append(
-                        f"Task {index + 1} of the ones this post opens: {exc}"
-                    )
         run_updates(later_updates)
         if errors:
-            raise TaskError("\n".join(errors))
+            raise TaskError(*errors, schemas=tuple(fault_schemas))
         return tuple(opened), tuple(applied)
 
     # ----- Applying --------------------------------------------------------------------------
@@ -487,43 +535,55 @@ class TaskBook:
             raise TaskError(f"There is no task named {update['id']}.")
         changed = False
         target = _copy(task)
+        rule_faults: list[str] = []
+
+        def check_step(fn: Any, *args: Any) -> bool:
+            try:
+                fn(*args)
+            except TaskError as exc:
+                rule_faults.extend(exc.faults)
+                return False
+            return True
+
         if update.get("release"):
             if task.status == CLAIMED and (trusted or task.claimed_by == actor):
                 target.status, target.claimed_by = OPEN, None
                 changed = True
             elif not trusted and task.status == CLAIMED:
-                raise TaskError(f"{task.id} is claimed by {task.claimed_by}, not you.")
+                rule_faults.append(f"{task.id} is claimed by {task.claimed_by}, not you.")
         if update.get("claim"):
             if task.status == CLAIMED and task.claimed_by == actor:
                 pass
             elif not trusted:
-                self._check_claim(task, actor)
-                target.status, target.claimed_by = CLAIMED, actor
-                changed = True
+                if check_step(self._check_claim, task, actor):
+                    target.status, target.claimed_by = CLAIMED, actor
+                    changed = True
             else:
                 target.status, target.claimed_by = CLAIMED, actor
                 changed = True
         add_owns = update.get("add_owns") or []
         if add_owns:
             new_paths = [p for p in add_owns if p not in target.owns]
-            if new_paths:
-                if not trusted:
-                    self._check_add_owns(target, new_paths, actor)
+            if new_paths and (trusted or check_step(self._check_add_owns, target, new_paths, actor)):
                 target.owns = (*target.owns, *new_paths)
                 changed = True
         branch_changed = False
         branch = update.get("branch")
-        if branch and branch != target.branch:
-            if not trusted:
-                self._check_branch_free(task.id, branch)
+        if (
+            branch
+            and branch != target.branch
+            and (trusted or check_step(self._check_branch_free, task.id, branch))
+        ):
             target.branch = branch
             changed = True
             branch_changed = True
         pushed_now = False
         status = update.get("status")
-        if status and status != target.status:
-            if not trusted:
-                self._check_status(target, status, actor)
+        if (
+            status
+            and status != target.status
+            and (trusted or check_step(self._check_status, target, status, actor))
+        ):
             target.status = status
             changed = True
             pushed_now = status == PUSHED
@@ -534,27 +594,26 @@ class TaskBook:
             and (pushed_now or branch_changed)
         ):
             if not target.branch:
-                raise TaskError(
+                rule_faults.append(
                     f"{task.id} has no branch; set an {BRANCH_PREFIX}... branch before marking it pushed."
                 )
-            problem = branch_check(target.branch)
-            if problem:
-                raise TaskError(problem)
-            # Checked after `add_owns` above, so a post that widens the paths and pushes in
-            # one update is judged by the widened paths.
-            if scope_check is not None:
-                stray = scope_check(target.branch, target.owns)
-                if stray:
-                    shown = ", ".join(stray[:5]) + (", ..." if len(stray) > 5 else "")
-                    raise TaskError(
-                        f"{target.branch} changes {len(stray)} file(s) outside {task.id}'s "
-                        f"paths: {shown}. Check the branch belongs to {task.id}; if it does, "
-                        "add the paths with add_owns in the same update."
-                    )
+            else:
+                problem = branch_check(target.branch)
+                if problem:
+                    rule_faults.append(problem)
+                # Checked after `add_owns` above, so a post that widens the paths and
+                # pushes in one update is judged by the widened paths.
+                elif scope_check is not None:
+                    stray = scope_check(target.branch, target.owns)
+                    if stray:
+                        shown = ", ".join(stray[:5]) + (", ..." if len(stray) > 5 else "")
+                        rule_faults.append(
+                            f"{target.branch} changes {len(stray)} file(s) outside {task.id}'s "
+                            f"paths: {shown}. Check the branch belongs to {task.id}; if it does, "
+                            "add the paths with add_owns in the same update."
+                        )
         review = update.get("review")
-        if review:
-            if not trusted:
-                self._check_review(task, actor)
+        if review and (trusted or check_step(self._check_review, task, actor)):
             record = {"by": actor, "verdict": review, "tip": update["tip"], "seq": seq}
             # The same verdict on the same tip from the same reviewer is already on record.
             if not any(
@@ -563,6 +622,8 @@ class TaskBook:
             ):
                 target.reviews = (*target.reviews, record)
                 changed = True
+        if rule_faults:
+            raise TaskError(*rule_faults)
         if changed and not dry_run:
             target.updated_seq = seq
             self._tasks[task.id] = target
@@ -713,41 +774,72 @@ def _copy(task: Task) -> Task:
     return Task(**{k: getattr(task, k) for k in Task.__dataclass_fields__})
 
 
-def _task_spec(raw: Any, book: TaskBook) -> dict[str, Any]:
-    """Validates one task to open and returns it normalized.
+def _collect_paths(raw: Any, faults: list[str]) -> list[str]:
+    """Normalizes repository paths, appending per-item faults instead of stopping early.
 
-    Raises:
-        TaskError: The title is missing or too long, a path is invalid or there are too
-            many, a needed task does not exist, the task carries a field the ledger
-            does not read, or it names a branch without a claim, with a heads-down lease,
-            or that is not a valid task branch name.
+    Args:
+        raw: Sequence of path strings from a task field.
+        faults: Collector receiving one message for each invalid path.
+    """
+    paths: list[str] = []
+    for item in raw:
+        try:
+            path = normalize_path(str(item))
+        except TaskError as exc:
+            faults.extend(exc.faults)
+            continue
+        if path not in paths:
+            paths.append(path)
+    return paths
+
+
+def _parse_task_spec(
+    raw: Any, book: TaskBook
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """Checks every field of a task-open payload and returns the partial spec and faults.
+
+    Args:
+        raw: Caller-supplied mapping describing a task to open.
+        book: Task ledger used to verify referenced prerequisite task IDs.
     """
     if not isinstance(raw, dict):
-        raise TaskError("Each task must be an object with a title, owns and needs.")
+        return None, ["Each task must be an object with a title, owns and needs."]
+    faults: list[str] = []
     unknown = sorted(set(raw) - OPEN_FIELDS)
     if unknown:
-        raise TaskError(
+        faults.append(
             f"A task open reads {', '.join(sorted(OPEN_FIELDS))}; "
             f"{' and '.join(unknown)} is not one of them. A field the ledger silently "
             "drops is a field believed wrongly (docs/notes/context-slips.md, row 17)."
         )
     title = str(raw.get("title", "")).strip()
     if not title or len(title) > MAX_TITLE_CHARS:
-        raise TaskError(
+        faults.append(
             f"Each task needs a title of 1 to {MAX_TITLE_CHARS} characters."
         )
-    owns = list(dict.fromkeys(normalize_path(str(p)) for p in raw.get("owns") or []))
-    if len(owns) > MAX_PATHS:
-        raise TaskError(f"A task may own at most {MAX_PATHS} paths.")
-    needs = []
-    for name in raw.get("needs") or []:
-        task_id = normalize_id(name)
-        if task_id is None or book.get(task_id) is None:
-            raise TaskError(
-                f"A task can only need tasks that exist; there is no {name}."
-            )
-        if task_id not in needs:
-            needs.append(task_id)
+    raw_owns = raw.get("owns")
+    owns: list[str] = []
+    if raw_owns is not None:
+        if not isinstance(raw_owns, list):
+            faults.append("'owns' must be a list of repository paths.")
+        else:
+            owns = _collect_paths(raw_owns, faults)
+            if len(owns) > MAX_PATHS:
+                faults.append(f"A task may own at most {MAX_PATHS} paths.")
+    needs: list[str] = []
+    raw_needs = raw.get("needs")
+    if raw_needs is not None:
+        if not isinstance(raw_needs, list):
+            faults.append("'needs' must be a list of task names.")
+        else:
+            for name in raw_needs:
+                task_id = normalize_id(name)
+                if task_id is None or book.get(task_id) is None:
+                    faults.append(
+                        f"A task can only need tasks that exist; there is no {name}."
+                    )
+                elif task_id not in needs:
+                    needs.append(task_id)
     spec: dict[str, Any] = {"title": title, "owns": owns, "needs": needs}
     # Going heads down on a task means working it, so an open that asks for the lease
     # takes the task too.
@@ -758,44 +850,63 @@ def _task_spec(raw: Any, book: TaskBook) -> dict[str, Any]:
     branch = str(raw.get("branch") or "").strip()
     if branch:
         if spec.get("heads_down"):
-            raise TaskError(
+            faults.append(
                 "A task opened with a branch opens pushed, waiting for review; a heads-down "
                 "lease is for work still being done, so ask for one or the other."
             )
         if not spec.get("claim"):
-            raise TaskError(
+            faults.append(
                 "A task opens with a branch only together with claim, because only the "
                 "agent that claimed a task can mark it pushed."
             )
-        spec["branch"] = validate_branch(branch)
+        try:
+            spec["branch"] = validate_branch(branch)
+        except TaskError as exc:
+            faults.extend(exc.faults)
+    return spec, faults
+
+
+def _task_spec(raw: Any, book: TaskBook) -> dict[str, Any]:
+    """Validates one task to open and returns it normalized.
+
+    Raises:
+        TaskError: One or more fields break a rule, with `faults` listing every failure.
+    """
+    spec, faults = _parse_task_spec(raw, book)
+    if faults or spec is None:
+        raise TaskError(*faults)
     return spec
 
 
-def _update_spec(raw: Any) -> dict[str, Any]:
-    """Validates the shape of one update and returns it normalized.
+def _parse_update_spec(raw: Any) -> tuple[dict[str, Any] | None, list[str]]:
+    """Checks every field of a task-update payload and returns the valid parts and faults.
 
-    Raises:
-        TaskError: The update is not an object, names no valid task, sets an unknown
-            status, or gives a review without a known verdict and a commit name as its tip.
+    Valid fields remain on the returned mapping even when another field fails validation,
+    so callers still evaluate rule checks that depend on them.
+
+    Args:
+        raw: Caller-supplied mapping describing a task update.
     """
     if not isinstance(raw, dict):
-        raise TaskError("Each task update must be an object with an id.")
+        return None, ["Each task update must be an object with an id."]
+    faults: list[str] = []
     task_id = normalize_id(raw.get("id", ""))
     if task_id is None:
-        raise TaskError(f"'{raw.get('id')}' is not a task name like T3.")
+        faults.append(f"'{raw.get('id')}' is not a task name like T3.")
     out: dict[str, Any] = {"id": task_id}
     for flag in ("claim", "release", "heads_down"):
         if raw.get(flag):
             out[flag] = True
-    if "owns" in raw and raw["owns"] is not None:
-        raise TaskError(
+    named_owns = "owns" in raw and raw["owns"] is not None
+    if named_owns:
+        faults.append(
             "Task paths are append-only: use 'add_owns' with new paths to add; existing owned paths cannot be removed."
         )
     # Checked after the `owns` guard so a seat that wrote `owns` hears the rule that
-    # replaces it rather than a list of field names.
-    unknown = sorted(set(raw) - UPDATE_FIELDS)
+    # replaces it rather than that key repeated in unknown-field noise.
+    unknown = sorted(set(raw) - UPDATE_FIELDS - ({"owns"} if named_owns else set()))
     if unknown:
-        raise TaskError(
+        faults.append(
             f"A task update reads {', '.join(sorted(UPDATE_FIELDS))}; "
             f"{' and '.join(unknown)} is not one of them. A field the ledger silently "
             "drops is a field believed wrongly (docs/notes/context-slips.md, row 17)."
@@ -803,28 +914,45 @@ def _update_spec(raw: Any) -> dict[str, Any]:
     raw_add = raw.get("add_owns")
     if raw_add is not None:
         if not isinstance(raw_add, list):
-            raise TaskError("'add_owns' must be a list of repository paths.")
-        add_owns = list(dict.fromkeys(normalize_path(str(p)) for p in raw_add))
-        if add_owns:
-            out["add_owns"] = add_owns
+            faults.append("'add_owns' must be a list of repository paths.")
+        else:
+            add_owns = _collect_paths(raw_add, faults)
+            if add_owns:
+                out["add_owns"] = add_owns
     status = raw.get("status")
     if status:
         if status not in SETTABLE:
-            raise TaskError(
+            faults.append(
                 f"Status must be one of {', '.join(SETTABLE)}; claim and release have their own fields."
             )
-        out["status"] = status
+        else:
+            out["status"] = status
     branch = str(raw.get("branch") or "").strip()
     if branch:
-        out["branch"] = validate_branch(branch)
+        try:
+            out["branch"] = validate_branch(branch)
+        except TaskError as exc:
+            faults.extend(exc.faults)
     review = raw.get("review")
     if review:
         if review not in VERDICTS:
-            raise TaskError(f"A review must be one of {', '.join(VERDICTS)}.")
+            faults.append(f"A review must be one of {', '.join(VERDICTS)}.")
         tip = str(raw.get("tip") or "").strip().lower()
         if not _TIP.match(tip):
-            raise TaskError(
+            faults.append(
                 "A review needs tip: the commit name of the branch tip you reviewed."
             )
         out["review"], out["tip"] = review, tip
+    return out, faults
+
+
+def _update_spec(raw: Any) -> dict[str, Any]:
+    """Validates the shape of one update and returns it normalized.
+
+    Raises:
+        TaskError: One or more fields fail shape validation, with every fault attached.
+    """
+    out, faults = _parse_update_spec(raw)
+    if faults or out is None:
+        raise TaskError(*faults)
     return out

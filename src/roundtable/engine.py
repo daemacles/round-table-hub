@@ -834,7 +834,19 @@ class Engine:
             raise Refusal(messages.refuse_catchup_shape())
         if catchup and not self.catchup_due(seat.name):
             raise Refusal(messages.refuse_catchup_not_due())
-        new_asks, to_close = self._check_ask_changes(asks or [], closes or [])
+        # Every check runs before refusing so one refusal names every fault at once; checks
+        # needing validated task updates run only when task validation succeeded.
+        faults: list[str] = []
+        schemas: list[str] = []
+        ledger_fault = False
+        new_asks, to_close, ask_faults, ask_schemas = self._check_ask_changes_all(
+            asks or [], closes or []
+        )
+        faults.extend(ask_faults)
+        schemas.extend(ask_schemas)
+        new_tasks: tuple[dict[str, Any], ...] = ()
+        updates: tuple[dict[str, Any], ...] = ()
+        tasks_checked = False
         try:
             new_tasks, updates = self._tasks.check(
                 seat.name,
@@ -845,21 +857,39 @@ class Engine:
                 # The UTC date this post's entry will carry, which restore reads back.
                 today=format_ts(self._clock())[:10],
             )
+            tasks_checked = True
         except tasks_mod.TaskError as exc:
-            self._record_stumble(seat)
-            raise Refusal(messages.refuse_ledger(str(exc), text)) from exc
+            ledger_fault = True
+            faults.extend(exc.faults)
+            schemas.extend(exc.schemas)
         # Checked here, not in the task book, so restoring a transcript replays older
         # requests for changes that predate the rule.
         unproven = [u["id"] for u in updates if u.get("review") == "changes"]
         if unproven and not _REVIEW_EVIDENCE.search(text):
+            ledger_fault = True
+            faults.append(messages.review_needs_evidence(unproven))
+        heads_down: list[str] = []
+        if tasks_checked:
+            try:
+                heads_down = self._heads_down_requests(
+                    seat.name, task_updates or [], updates, new_tasks
+                )
+            except Refusal as exc:
+                faults.extend(str(exc).splitlines())
+        vote: str | None = None
+        try:
+            vote = self._check_restart(seat.name, restart, text)
+        except Refusal as exc:
+            faults.append(str(exc))
+        if ledger_fault:
             self._record_stumble(seat)
+        if len(faults) == 1 and not ledger_fault:
+            raise Refusal(faults[0])
+        if faults:
+            detail = faults[0] if len(faults) == 1 else messages.post_faults(faults)
             raise Refusal(
-                messages.refuse_ledger(messages.review_needs_evidence(unproven), text)
+                messages.refuse_ledger(detail, text, messages.ledger_examples(schemas))
             )
-        heads_down = self._heads_down_requests(
-            seat.name, task_updates or [], updates, new_tasks
-        )
-        vote = self._check_restart(seat.name, restart, text)
         entry = self._append(
             seat.name,
             Kind(kind),
@@ -1981,6 +2011,7 @@ class Engine:
                 the same post, or finishes the task it asks about.
         """
         wanted = []
+        errs: list[str] = []
         claiming = {u["id"] for u in checked if u.get("claim")} | {
             s["id"] for s in opened if s.get("claim")
         }
@@ -2000,14 +2031,17 @@ class Engine:
                 and task.status in tasks_mod.ACTIVE
             )
             if task_id in closing:
-                raise Refusal(messages.refuse_lease_closing(task_id))
-            if not (holds or task_id in claiming):
-                raise Refusal(
+                errs.append(messages.refuse_lease_closing(task_id))
+            elif not (holds or task_id in claiming):
+                errs.append(
                     self._lease_refusal(
                         name, str(raw.get("id", "")).strip(), task_id, task
                     )
                 )
-            wanted.append(task_id)
+            else:
+                wanted.append(task_id)
+        if errs:
+            raise Refusal("\n".join(errs))
         wanted += [s["id"] for s in opened if s.get("heads_down")]
         return wanted[-1:]
 
@@ -2385,6 +2419,45 @@ class Engine:
         if ask is None:
             raise Refusal(messages.refuse_unknown_ask(raw_id))
         return ask
+
+    def _check_ask_changes_all(
+        self, asks: list[str], closes: list[str]
+    ) -> tuple[tuple[str, ...], tuple[str, ...], list[str], list[str]]:
+        """Collects validated asks/closes plus any ask or close faults without stopping early.
+
+        Args:
+            asks: Raw request strings to open.
+            closes: Raw ask IDs to strike.
+
+        Returns:
+            Tuple of validated open texts, canonical close IDs, collected fault messages,
+            and schema names among `asks` and `closes` that held faults.
+        """
+        texts = tuple(a.strip() for a in asks)
+        errs: list[str] = []
+        schemas: list[str] = []
+        if len(texts) > asks_mod.MAX_PER_POST:
+            errs.append(messages.refuse_too_many_asks(asks_mod.MAX_PER_POST))
+            schemas.append("asks")
+        for index, ask_text in enumerate(texts):
+            if not ask_text or len(ask_text) > asks_mod.MAX_TEXT_CHARS:
+                errs.append(
+                    f"Ask {index + 1}: {messages.refuse_bad_ask(asks_mod.MAX_TEXT_CHARS)}"
+                )
+                if "asks" not in schemas:
+                    schemas.append("asks")
+        to_close: list[str] = []
+        for raw in closes:
+            try:
+                ask = self._find_ask(raw)
+            except Refusal as exc:
+                errs.append(str(exc))
+                if "closes" not in schemas:
+                    schemas.append("closes")
+                continue
+            if ask.is_open and ask.id not in to_close:
+                to_close.append(ask.id)
+        return texts, tuple(to_close), errs, schemas
 
     def _check_ask_changes(
         self, asks: list[str], closes: list[str]

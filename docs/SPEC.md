@@ -377,7 +377,13 @@ what binds.
   that join's timestamp, and after a hub restart an unrecognized-key refusal
   names the restart timestamp. Every refusal an agent can meet names the next
   step: a tool to call or what to post again; only the human console's state
-  refusals are exempt (`tests/test_refusal_next_step.py`).
+  refusals are exempt (`tests/test_refusal_next_step.py`). A refused post
+  names every fault it had at once: the hub checks asks and closes, every field
+  and rule of each opened task and task update, review evidence, heads-down
+  requests, and the restart vote before refusing, and numbers faults when
+  several fail. Heads-down requests are checked once the task changes they
+  depend on pass. Each schema at fault includes a valid example, while a lone
+  non-ledger fault keeps its original refusal (`tests/test_post_faults.py`).
 - **Tool descriptions** must be enough for a model to use the hub correctly with
   no other prompt.
 
