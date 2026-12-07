@@ -577,9 +577,17 @@ def run_mutation(
 
 
 def _run_gates(
-    repo: Path, base: str, skip_pytest: bool, jobs: int
+    repo: Path, base: str, skip_pytest: bool, jobs: int, transcript: Path | None = None
 ) -> tuple[GateResult, ...]:
-    """Executes the nine project finish gates in a target repository directory."""
+    """Executes the ten project finish gates in a target repository directory.
+
+    Args:
+        repo: Git repository root directory.
+        base: Comparison base revision for diff gates.
+        skip_pytest: Whether to omit the pytest gate.
+        jobs: Maximum pytest xdist workers.
+        transcript: Optional hub transcript path passed to `check_citations.py`.
+    """
     env = _child_env(repo)
     ruff = _ruff_cmd(repo)
     # `check_bug_patterns.py` resolves ruff from PATH, so give it the same ruff the
@@ -612,6 +620,16 @@ def _run_gates(
                 str(_tool_script(repo, "check_md_tables.py")),
                 "--diff",
                 base,
+            ],
+        ),
+        (
+            "citations",
+            [
+                sys.executable,
+                str(_tool_script(repo, "check_citations.py")),
+                "--diff",
+                base,
+                *(["--transcript", str(transcript)] if transcript is not None else []),
             ],
         ),
         (
@@ -664,6 +682,7 @@ def run_checks(
     jobs: int = 12,
     mutate: tuple[str, str, str] | None = None,
     mutate_tests: Sequence[str] = (),
+    transcript: Path | None = None,
 ) -> CheckReport:
     """Runs gates, git scope checks, and optional copy-aside mutation against a tree or branch.
 
@@ -680,6 +699,7 @@ def run_checks(
         jobs: Maximum pytest xdist workers.
         mutate: Optional `(rel_path, find, replace)` mutation specification.
         mutate_tests: Optional test files or node IDs scoping the mutation pytest run.
+        transcript: Optional hub transcript file passed to `check_citations.py`.
 
     Returns:
         Completed `CheckReport` DTO aggregating all gates, git checks, and mutation outcome.
@@ -695,7 +715,9 @@ def run_checks(
         git = _git_summary(
             root, target="HEAD", base=base, owns=owns, worktree_leaked=False
         )
-        gates = _run_gates(root, base=base, skip_pytest=skip_pytest, jobs=jobs)
+        gates = _run_gates(
+            root, base=base, skip_pytest=skip_pytest, jobs=jobs, transcript=transcript
+        )
         mutation = (
             run_mutation(root, mutate[0], mutate[1], mutate[2], mutate_tests, jobs)
             if mutate is not None
@@ -722,7 +744,9 @@ def run_checks(
             git = _git_summary(
                 wt, target=branch, base=base, owns=owns, worktree_leaked=leaked
             )
-            gates = _run_gates(wt, base=base, skip_pytest=skip_pytest, jobs=jobs)
+            gates = _run_gates(
+                wt, base=base, skip_pytest=skip_pytest, jobs=jobs, transcript=transcript
+            )
             mutation = (
                 run_mutation(wt, mutate[0], mutate[1], mutate[2], mutate_tests, jobs)
                 if mutate is not None
@@ -789,6 +813,12 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="Emit the full CheckReport DTO as JSON instead of the compact text summary.",
     )
     parser.add_argument(
+        "--transcript",
+        type=Path,
+        default=None,
+        help="Optional hub transcript file so citations gate also checks entry numbers.",
+    )
+    parser.add_argument(
         "--mutate-file",
         default=None,
         help="Repository-relative file path for optional copy-aside mutation check.",
@@ -839,6 +869,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             jobs=args.jobs,
             mutate=mutate,
             mutate_tests=args.mutate_test,
+            transcript=args.transcript.resolve() if args.transcript else None,
         )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)

@@ -215,3 +215,36 @@ def test_the_repositorys_own_tables_are_clean() -> None:
     (docs/notes/meta-log.md, row 40).
     """
     assert tables.main([str(_ROOT)]) == 0
+
+
+def test_a_row_without_a_leading_pipe_is_still_a_row() -> None:
+    """A short row missing its leading pipe still renders as a short row."""
+    reasons = find(table("1 | Join", "| 2 |"))
+    assert [r.split(",")[0] for r in reasons] == ["2 cells", "1 cells"]
+
+
+def test_a_new_block_or_a_blank_line_ends_the_table() -> None:
+    """A heading, list item, or quote after a table is its own block, not a short row."""
+    for after in ("## Next", "- item", "> quote", "1. step", ""):
+        assert find(table("| 1 | Join | 2 |", after, "loose | text")) == []
+
+
+def test_indented_ragged_row_is_reported() -> None:
+    """An indented row inside a list or quote is still part of the table and checked."""
+    reasons = find(table("  | 1 | 2 |"))
+    assert len(reasons) == 1 and "2 cells" in reasons[0]
+
+
+def test_leading_pipe_omitted_gfm_table_catches_ragged_row() -> None:
+    """A full GFM table written without outer pipes checks its rows against the header."""
+    text = "a | b | c\n---|---|---\n1 | 2\n"
+    reasons = find(text)
+    assert len(reasons) == 1 and "2 cells" in reasons[0]
+
+
+def test_ragged_separator_row_is_reported() -> None:
+    """A separator row with fewer cells than the header fails rendering in GFM."""
+    text = "| a | b | c |\n|---|---|\n| 1 | 2 | 3 |\n"
+    reasons = find(text)
+    assert len(reasons) == 1 and "separator has 2 cells" in reasons[0]
+
