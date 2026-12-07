@@ -70,6 +70,12 @@ without recall (AUD) > true to the records (EVID) > coverage (CONT) > form
 - AUD-3: A part MUST open with a summary: what changed, the result in a few
   sentences, and what is next. The summary SHOULD fit on one screen, about 500
   words or fewer.
+- AUD-4: A part MUST follow the project's guide for documents a person reads,
+  `docs/WRITING.md`, where the project has one. Where it has none, these hold:
+  one main idea in a sentence; at most two code names in a sentence; no aside
+  in brackets inside a sentence; a finding stated literally, not as a slogan or
+  a figure of speech; and the author referred to by name, not as "I" or "this
+  seat".
 
 ### Content (CONT)
 
@@ -100,6 +106,11 @@ without recall (AUD) > true to the records (EVID) > coverage (CONT) > form
   measured findings.
 - EVID-3: A part MUST name the sessions or work in its span the author did not
   see, or knew only through summaries, and what it relied on instead.
+- EVID-4: A citation MUST NOT sit inside a sentence. A paragraph, list item or
+  table cell ends with a marker such as `[3]`, and the part ends with a numbered
+  Records list that names the file, commit, task or log line behind each
+  marker. A sentence that carries its own commit hashes and line numbers
+  satisfies EVID-1 and fails AUD-1.
 
 ### Form (FORM)
 
@@ -124,7 +135,7 @@ These are yours to choose:
 - Tables or prose, section by section.
 - A glossary per part, or one that grows from part to part.
 - Whether lessons continue the numbering of earlier parts.
-- How citations are written.
+- What an entry of the Records list holds beyond the name of its source.
 
 ## Not in a retrospective
 
@@ -142,6 +153,9 @@ These are yours to choose:
 - [ ] What worked, what did not and what changed, lessons, options compared,
       patterns, and goals each have a section or a clearly marked passage
       (CONT-1 to CONT-6).
+- [ ] No sentence holds a commit hash, a line number or an aside in brackets;
+      each citation is a marker with an entry in the Records list (AUD-4,
+      EVID-4).
 - [ ] Every number cites its record (EVID-1); opinions are marked (EVID-2);
       unseen work is named (EVID-3).
 - [ ] The heading and byline follow FORM-1 and FORM-2.

@@ -1,6 +1,6 @@
 {
   "source": "https://github.com/daemacles/dexiotites",
-  "commit": "2289c093cc703988d00ea7a2178d19514acf64c3",
+  "commit": "0ea086df6a78989f738aed3437a8617ed11baec8",
   "skills": [
     "annotate-code",
     "distill-lessons",
@@ -32,12 +32,14 @@
     ".agents/skills/prompt-lint/SKILL.md": "7bdeff6f11ecc5b6f1c8bf2751c6e42b873e8c5a175c7c80d86fff73f8710c1a",
     ".agents/skills/sync-skills-repo/SKILL.md": "aa8aa45e9b3e61b49421a1ca53d7337075c1d7bfc13067307af37b54c1dcfaf7",
     ".agents/skills/sync-skills-repo/scripts/sync_classify.py": "b86e320b6067f0aaad0cf7a7e13bd51455fb8621607aa0b45871bf9141af9422",
-    ".agents/skills/write-retrospective/SKILL.md": "492c9277cef0bd138fa92220a245371b6a499e38e334c262a94980c74ea809b0",
+    ".agents/skills/write-retrospective/SKILL.md": "a45f75c10e3ffad070108a4d5f227ba2a0a804a77ba8382e1dce96bdd936b32e",
     "docs/COMMENTING.md": "b9afca13c98cf676c5fc29be1fdf2ed1731c26b7e41445ea53e6799f74ca8cbf",
     "docs/SOFTWARE-ENGINEERING.md": "ca33242a961bd70291c05c9b4243b8fbda2a12cfd4bcd1d07faa078d7886f9d4",
+    "docs/WRITING.md": "9f12d1bbe3d3d4e91a646e4f1f7d6b53f26cf3076fca09b906be7c129007b890",
     "scripts/check_bug_patterns.py": "e701722e8a2d18e0734790c416599ca9addcb65cc641f561108bad9ad3681ccc",
     "scripts/check_js_docs.py": "f820d5a49dbd64890b3abac52195b8728572d3dcf5a6ae853cbf579d5ea37d43",
     "scripts/check_markdown_width.py": "beab6acf5f1087fcf23cf651a4cb4254e27d7950efa33f3530b44751c5a16a38",
-    "scripts/check_portable_paths.py": "9d515719a4497990b4ced5fe3a91bd390f1e593059bb67441e63c830326744c4"
+    "scripts/check_portable_paths.py": "9d515719a4497990b4ced5fe3a91bd390f1e593059bb67441e63c830326744c4",
+    "scripts/check_prose_load.py": "07d062cc17e96f30b422966147594bc488d3f5de943387da16b586694099fbe5"
   }
 }

@@ -228,3 +228,47 @@ open before its port counts, hubs run with `PYTHONFAULTHANDLER=1` so
 `kill -SIGABRT` on a wedged hub dumps its stacks into the captured `.err`, and
 every mock-agent call is bounded at 30 s, so a hang names the call that stalled
 instead of re-waiting forever.
+
+<!-- dexiotites:readme-begin (managed by the dexiotites installer: rerun it to update; edit outside these markers) -->
+## Development standards (dexiotites)
+
+This project's working rules for AI coding agents come from
+[dexiotites](https://github.com/daemacles/dexiotites).
+The dexiotites installer owns this section and the files named in it, and
+replaces them on update. Edit outside the markers.
+
+The rules every agent session loads are in `AGENTS.md`, between its
+dexiotites markers.
+
+Guides:
+
+- `docs/COMMENTING.md`: how code comments are written.
+- `docs/SOFTWARE-ENGINEERING.md`: engineering practice and its checks.
+- `docs/WRITING.md`: how documents for a person are written.
+
+Checks to run before finishing a change:
+
+- `python3 scripts/check_bug_patterns.py .`
+- `python3 scripts/check_js_docs.py .`
+- `python3 scripts/check_markdown_width.py .`
+- `python3 scripts/check_portable_paths.py .`
+- the doc linter of each language, named in section 8 of `docs/COMMENTING.md`.
+
+Advice, not a check:
+
+- `python3 scripts/check_prose_load.py .`
+
+A file a check must leave out goes in that check's ignore file, one pattern
+on each line:
+
+| Script | Ignore file |
+|---|---|
+| `scripts/check_bug_patterns.py` | `.bug-lint-ignore` |
+| `scripts/check_js_docs.py` | `.js-docs-ignore` |
+| `scripts/check_markdown_width.py` | `.markdown-width-ignore` |
+| `scripts/check_portable_paths.py` | `.portable-paths-ignore` |
+| `scripts/check_prose_load.py` | `.prose-load-ignore` |
+
+To update, rerun `install.py` from a dexiotites checkout. To report a fault
+in an installed file, follow section 12 of `docs/SOFTWARE-ENGINEERING.md`.
+<!-- dexiotites:readme-end -->

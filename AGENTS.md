@@ -48,7 +48,8 @@ it before changing code, tests or specs. Core rules:
   fixing them (§4).
 - **Truth lives in files:** a decision or fact that a later session needs goes
   in a tracked file, not only in the chat. Specs describe the present; history
-  goes in a separate log (§5).
+  goes in a separate log (§5). Before writing a document a person will read,
+  read `docs/WRITING.md`.
 - **Portable files:** no home-directory paths, hostnames, hardware names or
   secrets in tracked files. Machine-specific settings go in a git-ignored local
   config with a checked-in example (§6).
