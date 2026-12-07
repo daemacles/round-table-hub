@@ -11,8 +11,9 @@ seat passes without writing one. The human can ask for the record at any time wi
 Everything here is a pure function of the transcript, the task ledger and the asks list.
 """
 
+import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from roundtable import messages
 from roundtable import tasks as tasks_mod
@@ -23,6 +24,9 @@ from roundtable.tasks import Task
 # The hub event type of a pause and of a turn timeout, as the engine records them.
 _PAUSE = "pause"
 _TIMEOUT = "timeout"
+
+# One quoted post in the address list, as `addressed` writes it: its entry number.
+_ADDRESS_LINE = re.compile(r"^- #(\d+) ", re.MULTILINE)
 
 # How much of a human line the summary quotes before cutting it short, in characters.
 _QUOTE_CHARS = 140
@@ -165,6 +169,44 @@ def addressed(entries: Sequence[Entry], human: str) -> str | None:
     return "Addressed to you:\n" + "\n".join(
         f"- #{e.seq} {e.speaker}: {_quote(e.text)}" for e in calls
     )
+
+
+def quoted_seqs(text: str) -> set[int]:
+    """Returns the entry numbers a rendered record quotes in its address lines.
+
+    Args:
+        text: A record as `render` or `addressed` wrote it.
+    """
+    return {int(seq) for seq in _ADDRESS_LINE.findall(text)}
+
+
+def withhold(
+    text: str, pointers: Mapping[int, str], titles: Sequence[tuple[Task, str]]
+) -> str:
+    """Rewrites a rendered record for a reader who must not see some of what it holds.
+
+    Args:
+        text: A record as `render` or `addressed` wrote it.
+        pointers: For each quoted entry number to withhold, the stand-in text the
+            reader's delivery shows for that entry; it is quoted in the original's place.
+        titles: Each task whose title is withheld, with the stand-in title to show.
+
+    Returns:
+        The record with each withheld address line quoting its stand-in and each
+        withheld task named by its stand-in title; everything else as written.
+    """
+    lines = []
+    for line in text.split("\n"):
+        match = _ADDRESS_LINE.match(line)
+        if match and int(match.group(1)) in pointers:
+            head = line[: match.end()]
+            speaker = line[match.end() :].split(":", 1)[0]
+            line = f"{head}{speaker}: {_quote(pointers[int(match.group(1))])}"
+        lines.append(line)
+    out = "\n".join(lines)
+    for task, stand_in in titles:
+        out = out.replace(_task(task), f"{task.id} {stand_in} ({task.by})")
+    return out
 
 
 def _eventful(entry: Entry) -> bool:

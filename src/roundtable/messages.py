@@ -312,6 +312,70 @@ def review_needs_evidence(task_ids: Sequence[str]) -> str:
     )
 
 
+def review_withheld(speaker: str, verdicts: Sequence[dict[str, Any]]) -> str:
+    """Returns the stand-in for a review entry whose prose a pending reviewer must not read.
+
+    Args:
+        speaker: The reviewer whose verdict is held back.
+        verdicts: The withheld verdicts, each with the task `id` and branch `tip` it judges.
+
+    Returns:
+        The replacement text: it names what waits behind it and how to read it back, and
+        says nothing of the verdict itself.
+    """
+    what = "; ".join(
+        f"{v.get('id', '?')} at `{str(v.get('tip', ''))[:7]}`" for v in verdicts
+    )
+    return (
+        f"{speaker} posted a review verdict on {what}. Its text is withheld while your own "
+        "verdict on that tip is outstanding, so a second hand stays independent: post "
+        "your verdict, then read this entry back with `read_transcript`."
+    )
+
+
+def followup_withheld(speaker: str, task_ids: Sequence[str]) -> str:
+    """Returns the stand-in for follow-up prose a pending reviewer must not read.
+
+    Args:
+        speaker: The seat whose follow-up is held; it has already judged the named tasks.
+        task_ids: The tasks the entry names whose verdicts the reader still owes.
+
+    Returns:
+        The replacement text, naming the tasks without repeating anything said of them.
+    """
+    what = ", ".join(task_ids) if task_ids else "a task"
+    return (
+        f"{speaker} wrote more about {what} while your own verdict on it is outstanding. "
+        "The text is withheld so a second hand stays independent: post your verdict, "
+        "then read this entry back with `read_transcript`."
+    )
+
+
+def warn_second_review(task_ids: Sequence[str]) -> str:
+    """Returns the reply note for a verdict that seconds an earlier one and cites nothing."""
+    return (
+        f"Your verdict on {', '.join(task_ids)} seconds an earlier verdict on the same tip "
+        "and cites nothing: name what you read - a file and line such as "
+        "src/roundtable/engine.py:612, or a repository path - an entry number says where "
+        "the first verdict lives, not what you checked - so a second hand is worth having."
+    )
+
+
+def task_title_withheld(speaker: str, task_ids: Sequence[str]) -> str:
+    """Returns the stand-in for a task title opened inside a withheld entry.
+
+    Args:
+        speaker: The seat whose entry is held; it has judged the named tasks.
+        task_ids: The tasks whose withheld verdicts hide the entry.
+
+    Returns:
+        A placeholder title; the task keeps its id, owns and needs, which are ledger
+        facts, while the title is prose the opening seat chose.
+    """
+    what = ", ".join(task_ids) if task_ids else "a task"
+    return f"(title withheld: opened by {speaker} while your verdict on {what} waited)"
+
+
 def refuse_ledger(detail: str, text: str) -> str:
     """Returns the refusal for ledger actions that break a rule, with the post text back.
 

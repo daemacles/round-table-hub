@@ -370,6 +370,7 @@ class Hub:
                 restart=restart,
                 vote_open=vote_open,
                 has_asks=bool(asks),
+                seconded=self.engine.seconded_reviews(seq),
                 human=HUMAN,
             )
             notes = messages.ReplyNotes(
@@ -562,7 +563,7 @@ class Hub:
             )
         hint = messages.private_hint(entries, ctx["name"])
         if status is TurnStatus.YOUR_TURN and self.engine.catchup_due(ctx["name"]):
-            hint += messages.catchup_writer(self.engine.catchup() or "")
+            hint += messages.catchup_writer(self.engine.catchup(ctx["name"]) or "")
         hint += messages.mentioned_hint(entries, ctx["name"])
         hint += self.engine.verdict_note(ctx["name"], entries)
         if status is TurnStatus.YOUR_TURN:

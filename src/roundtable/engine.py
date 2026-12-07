@@ -24,7 +24,7 @@ import random
 import re
 import secrets
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any, Protocol
 
@@ -49,6 +49,33 @@ _REVIEW_EVIDENCE = re.compile(
     r"|\b[\w.-]+(?:/[\w.-]+)+\.\w+\b"  # a path with a folder, such as docs/SPEC.md
     r"|#\d+"  # a transcript entry, such as #3301
 )
+
+# What proves a seconding verdict read the code rather than the first verdict. Narrower
+# than `_REVIEW_EVIDENCE`: naming the entry where the first verdict lives says where the
+# seat looked, not what it checked.
+_SECONDING_EVIDENCE = re.compile(
+    r"[\w./-]+\.\w+:\d+"  # file:line, such as engine.py:612
+    r"|\b[\w.-]+(?:/[\w.-]+)+\.\w+\b"  # a path with a folder, such as docs/SPEC.md
+)
+
+def _same_tip(left: str, right: str) -> bool:
+    """Tells whether two commit names written by reviewers mean the same commit.
+
+    Reviewers abbreviate to different lengths, so one name counting as a prefix of the
+    other is the test, with git's own minimum abbreviation as the floor so two short
+    prefixes of different commits never read as equal.
+    """
+    left, right = left.strip().lower(), right.strip().lower()
+    if not left or not right:
+        return False
+    short, long_ = sorted((left, right), key=len)
+    return len(short) >= 7 and long_.startswith(short)
+
+
+def _review_verdicts(entry: Entry) -> list[dict[str, Any]]:
+    """Returns the review verdicts one post's task updates carry, oldest first."""
+    return [u for u in entry.task_updates if u.get("review")]
+
 
 # The human's fixed participant name (docs/SPEC.md, Participants and identity).
 HUMAN = "jim"
@@ -472,7 +499,9 @@ class Engine:
                 skipped = (start_seq, newest_page - 1)
                 start_seq = newest_page
         page, more_from = self._page(max(1, start_seq), self.limits.history_page)
-        page = [e for e in page if e.visible_to(seat.name)]
+        page = self._blind_page(
+            [e for e in page if e.visible_to(seat.name)], seat.name
+        )
         # The agent catches up on anything skipped through read_transcript, so later waits
         # deliver only what happens after this join.
         seat.cursor = self._last_seq()
@@ -542,7 +571,9 @@ class Engine:
         """
         seat = self._seat_by_key(key)
         start = max(seat.cursor, seat.lookahead_cursor)
-        new = [e for e in self._entries[start:] if e.visible_to(seat.name)]
+        new = self._blind_page(
+            [e for e in self._entries[start:] if e.visible_to(seat.name)], seat.name
+        )
         last = self._last_seq()
         seat.cursor = last
         seat.lookahead_cursor = last
@@ -583,7 +614,9 @@ class Engine:
         """
         seat = self._seat_by_key(key)
         start = max(seat.cursor, seat.lookahead_cursor)
-        new = [e for e in self._entries[start:] if e.visible_to(seat.name)]
+        new = self._blind_page(
+            [e for e in self._entries[start:] if e.visible_to(seat.name)], seat.name
+        )
         seat.lookahead_cursor = self._last_seq()
         return new
 
@@ -790,7 +823,7 @@ class Engine:
         )
         page, more_from = self._page(max(0, since_seq) + 1, cap)
         # A page can come back shorter than the cap when it held private lines for others.
-        return [e for e in page if e.visible_to(reader)], more_from
+        return self._blind_page([e for e in page if e.visible_to(reader)], reader), more_from
 
     def leave(self, key: str) -> None:
         """Takes an agent out of the session.
@@ -2116,19 +2149,27 @@ class Engine:
         others = set(rotation) - away - {name}
         return others <= self._tally.passed and self.catchup() is not None
 
-    def catchup(self) -> str | None:
+    def catchup(self, reader: str = HUMAN) -> str | None:
         """Lists what the transcript holds since the session last paused, from the record alone.
+
+        Args:
+            reader: The seat the record is rendered for. A catch-up quotes the posts
+                that call on the human, review prose included, and names the tasks
+                opened in its stretch, so both go through the same blind as a delivery:
+                a seat that owes a verdict must not get it quoted here. The human reads
+                everything.
 
         Returns:
             The list as text, or `None` when that stretch holds no speech and no ledger or
             ask change.
         """
-        return catchup_mod.render(
+        text = catchup_mod.render(
             self._public_span(),
             self.tasks(include_finished=True),
             self.asks(include_closed=True),
             HUMAN,
         )
+        return None if text is None else self._blind_catchup(text, reader)
 
     def _public_span(self) -> list[Entry]:
         """Returns the entries since the last pause that the whole table can see."""
@@ -2554,6 +2595,265 @@ class Engine:
         )
         self._log(f"event: {text}")
         return entry
+
+    def _review_view(
+        self, reader: str
+    ) -> tuple[list[tuple[str, str]], list[tuple[str, str, str]]]:
+        """Returns the (task, tip) pairs `reader` has judged, and every seat's judged pairs.
+
+        Both sides of the blind-review rule come from the transcript itself, so a restore
+        rebuilds them without extra state: a verdict the reader posted releases the prose
+        it was held behind, and each seat's own verdicts say whose follow-up prose about
+        a task the reader still owes must step aside too.
+        """
+        judged: list[tuple[str, str]] = []
+        verdicts: list[tuple[str, str, str, int]] = []
+        for entry in self._entries:
+            for update in entry.task_updates:
+                if not update.get("review"):
+                    continue
+                pair = (str(update.get("id", "")), str(update.get("tip", "")))
+                verdicts.append((*pair, str(entry.speaker), entry.seq))
+                if entry.speaker == reader:
+                    judged.append(pair)
+        return judged, [v for v in verdicts if self._judges_current_tip(v[0], v[1])]
+
+    def _judges_current_tip(self, task_id: str, tip: str) -> bool:
+        """Says whether a verdict's tip is the tip the task is judged at now.
+
+        The current tip is the one the task's newest recorded verdict names; before any
+        verdict is on record, the verdict being recorded is itself current. After a
+        re-push a verdict on the old tip judges nothing anyone still owes, so it neither
+        blinds a reader nor hides a follow-up.
+        """
+        task = self._tasks.get(task_id)
+        if task is None or not task.reviews:
+            return True
+        return _same_tip(tip, str(task.reviews[-1].get("tip", "")))
+
+    def _blinds_review(
+        self,
+        entry: Entry,
+        reader: str,
+        judged: list[tuple[str, str]],
+        verdicts: list[tuple[str, str, str]],
+    ) -> bool:
+        """Tells whether a delivery to `reader` must hold this entry's text back.
+
+        A review entry is held while any verdict it carries is one the reader could
+        still be asked for: the task still wants a review, the reader is neither its
+        claimant nor its author, and the reader has not judged that tip at the tip the
+        task is judged at now. Any entry, a review entry included, is also held whenever
+        its author judged a task the reader still owes and the entry came after that
+        verdict - whatever it names and whether it carries ledger fields. Any other
+        entry - the reader's own, the human's, one written before the verdict, a verdict
+        on a superseded tip or a task already merged - travels as written.
+        """
+        if reader == HUMAN or entry.speaker == reader:
+            return False
+        if self._owed_own_verdicts(entry, reader, judged):
+            return True
+        # A verdict the reader may read can still carry the judge's prose on a task the
+        # reader owes, so the author rule applies to review entries as well.
+        return bool(self._held_followup_tasks(entry, reader, judged, verdicts))
+
+    def _owed_own_verdicts(
+        self, entry: Entry, reader: str, judged: list[tuple[str, str]]
+    ) -> list[dict[str, Any]]:
+        """Returns the verdicts an entry carries that `reader` still owes on the current tip.
+
+        Args:
+            entry: Any transcript entry; one carrying no verdict yields an empty list.
+            reader: The seat the entry is delivered to.
+            judged: The (task, tip) pairs `reader` has judged, from `_review_view`.
+        """
+        return [
+            update
+            for update in _review_verdicts(entry)
+            if self._owes_verdict(reader, update, judged)
+            and self._judges_current_tip(
+                str(update.get("id", "")), str(update.get("tip", ""))
+            )
+        ]
+
+    def _owes_verdict(
+        self, reader: str, update: dict[str, Any], judged: list[tuple[str, str]]
+    ) -> bool:
+        """Says whether the verdict on the update's task and tip is outstanding for `reader`."""
+        task_id = str(update.get("id", ""))
+        task = self._tasks.get(task_id)
+        if task is None or task.status not in tasks_mod.ACTIVE or reader in (
+            task.by,
+            task.claimed_by or "",
+        ):
+            return False
+        tip = str(update.get("tip", ""))
+        return not any(
+            judged_id == task_id and _same_tip(judged_tip, tip)
+            for judged_id, judged_tip in judged
+        )
+
+    def _held_followup_tasks(
+        self,
+        entry: Entry,
+        reader: str,
+        judged: list[tuple[str, str]],
+        verdicts: list[tuple[str, str, str, int]],
+    ) -> list[str]:
+        """Names the owed tasks whose withheld verdicts also hide this entry's text.
+
+        An entry from a seat that judged a task the reader still owes is that reviewer's
+        reasoning arriving through the back door, whatever it names and whether or not
+        it carries ledger fields: lower case, a bare tip, a task title or a catch-up
+        quotation all carry it, so no text match is required and no ledger field
+        exempts the text. The hold is bounded by the verdict it protects: an entry
+        written before the verdict predates it, and only verdicts on the task's current
+        tip reach here at all, so a re-push releases what the old tip was held behind.
+        """
+        if not entry.text or reader == HUMAN or entry.speaker == reader:
+            return []
+        return sorted(
+            {
+                task_id
+                for task_id, tip, seat, verdict_seq in verdicts
+                if seat == entry.speaker
+                and entry.seq > verdict_seq
+                and self._owes_verdict(reader, {"id": task_id, "tip": tip}, judged)
+            }
+        )
+
+    def _blind_page(self, entries: list[Entry], reader: str) -> list[Entry]:
+        """Replaces withheld review prose with a pointer naming what waits behind it.
+
+        The entry keeps its number, speaker and place in the page, so the reader's sense
+        of the conversation does not break. Only the withheld text, the titles of tasks
+        the entry opens, and the task-update detail of a verdict the reader owes step
+        aside until the reader has posted a verdict of its own on that tip. A catch-up
+        record has its quotations and titles replaced the same way. `read_transcript`
+        then gives the prose back, because the reader's verdict sits on the record and
+        released it.
+        """
+        if reader == HUMAN:
+            return entries
+        judged, verdicts = self._review_view(reader)
+        return [self._blind_entry(e, reader, judged, verdicts) for e in entries]
+
+    def _blind_entry(
+        self,
+        entry: Entry,
+        reader: str,
+        judged: list[tuple[str, str]],
+        verdicts: list[tuple[str, str, str, int]],
+    ) -> Entry:
+        """Returns one entry as `reader` may see it, given the blind's view of the record.
+
+        Args:
+            entry: The entry as recorded.
+            reader: A seat other than the human.
+            judged: The (task, tip) pairs `reader` has judged, from `_review_view`.
+            verdicts: Every verdict on a task's current tip, from `_review_view`.
+
+        Returns:
+            The entry itself when nothing in it is withheld; otherwise a copy whose text,
+            and the titles of any tasks it opens, are stand-ins. A verdict the reader
+            owes takes its task-update detail with it; other ledger fields stay.
+        """
+        if entry.kind is Kind.SYSTEM and (entry.event or {}).get("type") == "catchup":
+            return replace(entry, text=self._blind_catchup(entry.text, reader))
+        if not self._blinds_review(entry, reader, judged, verdicts):
+            return entry
+        owed = self._owed_own_verdicts(entry, reader, judged)
+        if owed:
+            text = messages.review_withheld(entry.speaker, _review_verdicts(entry))
+            task_updates: tuple[dict[str, Any], ...] = ()
+            held_tasks = sorted({str(u.get("id", "")) for u in owed})
+        else:
+            held_tasks = self._held_followup_tasks(entry, reader, judged, verdicts)
+            text = messages.followup_withheld(entry.speaker, held_tasks)
+            task_updates = entry.task_updates
+        title = messages.task_title_withheld(entry.speaker, held_tasks)
+        return replace(
+            entry,
+            text=text,
+            task_updates=task_updates,
+            tasks=tuple({**t, "title": title} for t in entry.tasks),
+        )
+
+    def _blind_catchup(self, text: str, reader: str) -> str:
+        """Rewrites a catch-up record for a seat that may owe verdicts it quotes.
+
+        A catch-up is written for the human: it quotes the posts that call on the human
+        and names the tasks opened in its stretch. Each quoted post and each opening
+        entry passes the same blind as a delivery, so a pending reviewer meets the
+        pointer and the withheld title where the human reads the prose.
+
+        Args:
+            text: The record as rendered for the human.
+            reader: The seat it is delivered to; the human gets `text` unchanged.
+
+        Returns:
+            The record with withheld quotations and titles replaced.
+        """
+        if reader == HUMAN:
+            return text
+        tasks = self.tasks(include_finished=True)
+        # Only the entries the record can quote or name are worth judging: the posts
+        # its address lines number and the posts that opened a task it names.
+        seqs = catchup_mod.quoted_seqs(text) | {t.seq for t in tasks if t.title in text}
+        judged, verdicts = self._review_view(reader)
+        shown = {
+            seq: self._blind_entry(self._entries[seq - 1], reader, judged, verdicts)
+            for seq in seqs
+            if 1 <= seq <= len(self._entries)
+            and self._entries[seq - 1].kind is not Kind.SYSTEM
+        }
+        pointers = {
+            seq: e.text
+            for seq, e in shown.items()
+            if e.text != self._entries[seq - 1].text
+        }
+        titles = [
+            (t, str(opened.get("title", "")))
+            for t in tasks
+            if t.seq in shown
+            for opened in shown[t.seq].tasks
+            if opened.get("id") == t.id and opened.get("title") != t.title
+        ]
+        return catchup_mod.withhold(text, pointers, titles)
+
+    def seconded_reviews(self, seq: int) -> tuple[str, ...]:
+        """Returns the tasks on which the post at `seq` seconds an earlier verdict weakly.
+
+        A verdict seconds when another seat already judged the same task on the same tip
+        and the text cites no evidence of its own: a file and line or a repository path.
+        Naming an entry number is not evidence here - it says where the first verdict
+        lives, not what this seat checked. A first verdict on a tip has nothing to
+        second, and a verdict that names what it read is not second-hand.
+        """
+        if not 1 <= seq <= len(self._entries):
+            return ()
+        entry = self._entries[seq - 1]
+        if _SECONDING_EVIDENCE.search(entry.text):
+            return ()
+        seconded: list[str] = []
+        for update in _review_verdicts(entry):
+            task_id = str(update.get("id", ""))
+            if task_id in seconded:
+                continue
+            prior = [
+                e
+                for e in self._entries[: seq - 1]
+                if e.speaker != entry.speaker
+                and any(
+                    v.get("review")
+                    and str(v.get("id", "")) == task_id
+                    and _same_tip(str(v.get("tip", "")), str(update.get("tip", "")))
+                    for v in e.task_updates
+                )
+            ]
+            if prior:
+                seconded.append(task_id)
+        return tuple(seconded)
 
     def _append(
         self,
