@@ -156,8 +156,10 @@ checks passed. Fixing only the bug leaves the gap it came through.
 If the cause was an unclear or missing requirement, correct the spec before the
 code.
 
-The `fix-escaped-defect` skill has the full procedure, when the project has it
-installed.
+The `fix-escaped-defect` skill has the full procedure, when the project has
+it installed. Reviews can be tested the same way before a bug escapes: a
+planted-defect round, run by the human, is in
+`docs/protocols/planted-defects.md`.
 
 ## 8. Human acceptance
 

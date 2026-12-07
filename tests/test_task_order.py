@@ -161,6 +161,25 @@ def test_a_cancelled_task_does_not_hold_the_task_that_replaced_it(
     ]
 
 
+def test_a_drill_branch_never_lands_however_reviewed(repo: Path) -> None:
+    # The planted-defect protocol puts deliberate faults on agents/drill-* branches; a
+    # round where every seat approves is a finding to score, not a merge to run.
+    commit_on(repo, "agents/drill-1", "src/a.py", "planted\n")
+    tasks = ledger(
+        {
+            "id": "T9",
+            "branch": "agents/drill-1",
+            "status": "pushed",
+            "needs": [],
+            "owns": ["src/a.py"],
+            "reviews": [{"seat": "Claude", "verdict": "approve", "tip": "abc1234"}],
+        }
+    )
+    assert decisions(["agents/drill-1"], tasks, repo=repo) == [
+        ("agents/drill-1", "drill branches carry planted faults and never land")
+    ]
+
+
 def test_a_cancelled_task_does_not_widen_what_a_branch_may_touch(
     repo: Path,
 ) -> None:

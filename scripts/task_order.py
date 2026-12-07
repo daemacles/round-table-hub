@@ -198,9 +198,15 @@ def _branch_hold(
         main_ref: Ref used to ask whether main already has the branch.
         repo: Repository to run git in.
 
+    A branch named `agents/drill-` is a review drill from the planted-defect
+    protocol (`docs/protocols/planted-defects.md`): it carries a deliberate
+    fault, so it is held whatever verdicts it collects and whoever approves it.
+
     Returns:
         A reason to leave the branch alone, or `None` to merge it.
     """
+    if branch.startswith("agents/drill-"):
+        return "drill branches carry planted faults and never land"
     live = [
         task
         for task in tasks
