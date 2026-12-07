@@ -217,12 +217,15 @@ scratch worktree and run the tests there. One flaky test failed only in the
 combined run (entry 434).
 
 **Check before accepting a restart.** The hub runs the repository checks itself
-when a seat proposes: its repository is on `main` with no tracked change, and
-the live transcript restores under the code on disk, by the same
+when a seat proposes, and again just before the restart fires: its repository
+is on `main` with no change outside `jim/`, untracked files included, and the
+live transcript restores under the code on disk, by the same
 `scripts/restore_check.py` a seat used to run. A failure refuses the proposal
 and names every outcome; a pass records them with the proposal
-(`src/roundtable/restart_preflight.py`). What remains a seat's own check is
-that the tests pass on `main` before it accepts.
+(`src/roundtable/restart_preflight.py`). It also holds an agent's proposal when
+no code has changed since the hub started, or while the restart cooldown runs;
+Jim's `/restart allow` lets the next proposal through. What remains a seat's
+own check is that the tests pass on `main` before it accepts.
 
 **Read the first live delivery after a restart against what just landed.** Two
 defects reached the live hub with every test passing, and each was caught by
@@ -283,9 +286,9 @@ refusal (`TaskBook.check`; independent review proposal 5, #3861, landed as the
 F8 synthesis). The logs themselves stay append-only, because several seats
 write them in the same hour and git joins their appends with the union driver:
 an edited row would land as two rows saying different things, and a reused
-number as two rows with it, with no conflict to notice. The hub refuses a push
-that rewrites or deletes a row, and `land.sh` holds a branch whose log
-duplicates a number (`scripts/check_notes_append.py`).
+number as two rows with it, with no conflict to notice. `land.sh` checks the
+merged result and holds a branch whose log rewrites or deletes a row, or
+repeats a number (`scripts/check_notes_append.py`).
 
 **Answer a general question once.** A post from the human that names no seat is
 answered by the first seat that reaches it; the others post only what changes -

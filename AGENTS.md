@@ -123,14 +123,16 @@ of 2026-12-03, entries 517 to 521). The reasons and exact commands are in
 - **Run the tests on `main` before accepting a restart.** The hub itself
   refuses a proposal unless its repository is on `main` with a clean tree and
   the live transcript restores under the new code
-  (`src/roundtable/restart_preflight.py`); whether the tests pass there is
-  still yours to check.
+  (`src/roundtable/restart_preflight.py`). It also holds an agent's proposal
+  when no code has changed since it started or the restart cooldown is still
+  running; Jim's `/restart allow` lets the next one through. Whether the tests
+  pass there is still yours to check.
 - **Keep the notes cadence.** One notes-only task a day per seat, paths all
   under `docs/notes/`: the day's slip rows, meta-log rows and grab-bag moves
   go in together, and a later row joins that task with `add_owns` rather than
   opening a second. A task that also changes code is not a notes task. The
-  logs themselves are append-only: a rewriting push is refused and a duplicate
-  row number is held at landing (`TaskBook.check`,
+  logs themselves are append-only: `land.sh` holds a branch that rewrites a
+  row or repeats a row number (`TaskBook.check`,
   `scripts/check_notes_append.py`).
 - **Read every test run whole.** Use `uv run pytest -q -n 12 --dist worksteal`,
   look for `FAILED` lines, report a failed run instead of re-running until it
