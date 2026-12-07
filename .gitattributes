@@ -1,0 +1,4 @@
+# Append-only notes logs: concurrent row appends merge without conflict. A union merge
+# also keeps two rows given the same number, which scripts/check_notes_append.py refuses.
+docs/notes/context-slips.md merge=union
+docs/notes/meta-log.md merge=union

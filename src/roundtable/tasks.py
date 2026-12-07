@@ -144,10 +144,21 @@ def normalize_path(raw: str) -> str:
     return path
 
 
+# Logs that take appended rows only, which any number of tasks may own at once: git merges
+# their concurrent appends with `merge=union` (`.gitattributes`), and
+# `scripts/check_notes_append.py`, which `land.sh` runs, refuses a change that rewrites a
+# record or repeats a row number (independent review, proposal 1; gold-list task F7).
+APPEND_ONLY = frozenset({"docs/notes/context-slips.md", "docs/notes/meta-log.md"})
+
+
 def paths_overlap(a: str, b: str) -> bool:
-    """True when two canonical owned paths can name the same file."""
+    """True when two canonical owned paths can name the same file.
+
+    Two tasks naming the same append-only log do not overlap; a folder holding one still
+    does, since a task owning the folder may change anything in it.
+    """
     if a == b:
-        return True
+        return a not in APPEND_ONLY
     return (a.endswith("/") and b.startswith(a)) or (
         b.endswith("/") and a.startswith(b)
     )
