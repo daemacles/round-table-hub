@@ -14,6 +14,7 @@ Everything here is a pure function of the transcript, the task ledger and the as
 from collections import Counter
 from collections.abc import Sequence
 
+from roundtable import messages
 from roundtable import tasks as tasks_mod
 from roundtable.asks import Ask
 from roundtable.entry import Entry, Kind
@@ -29,13 +30,20 @@ _QUOTE_CHARS = 140
 # Task states that are finished and so no longer listed as open.
 _FINISHED = (tasks_mod.MERGED, tasks_mod.CANCELLED)
 
+# Transient heads-down pause reasons that do not end a catch-up stretch.
+_TRANSIENT_PAUSES = (
+    messages.reason_all_heads_down(),
+    messages.reason_waiting_for_auto_heads_down(),
+)
+
 
 def span(entries: Sequence[Entry]) -> Sequence[Entry]:
-    """Returns the entries the next catch-up covers: those since the session last paused.
+    """Returns the entries the next catch-up covers: those since the last non-transient pause.
 
-    The span starts after the last pause that came before the latest post or pass, so a
-    catch-up made right after a pause covers the stretch that pause closed, and one asked for
-    mid-session covers the stretch still running.
+    Transient heads-down pauses resume work once a seat finishes, so they stay inside the
+    running stretch. The span starts after the last pause of another kind that came before
+    the latest post or pass, so a catch-up made right after a settled pause covers the
+    stretch that pause closed, and one asked for mid-session covers the stretch still running.
 
     Args:
         entries: The whole transcript, oldest first.
@@ -56,7 +64,11 @@ def span(entries: Sequence[Entry]) -> Sequence[Entry]:
     start = 0
     for i in range(last_spoken - 1, -1, -1):
         event = entries[i].event or {}
-        if entries[i].kind is Kind.SYSTEM and event.get("type") == _PAUSE:
+        if (
+            entries[i].kind is Kind.SYSTEM
+            and event.get("type") == _PAUSE
+            and event.get("reason") not in _TRANSIENT_PAUSES
+        ):
             start = i + 1
             break
     return entries[start:]
