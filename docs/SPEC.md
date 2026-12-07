@@ -290,12 +290,14 @@ and posting passes the token to the next seat.
   take the token. Its next `post` is refused without penalty, ends the lease,
   echoes the draft and names the entries it has not seen. Its next
   `wait_for_turn` ends the lease too, and it then gets a fresh turn in its
-  usual place. While it is heads down this way, the others passing does not
-  pause the table for a catch-up. A seat goes heads down by itself again only
-  after it has called the hub since the last time; a seat whose harness died
-  therefore still meets the turn timeout (entries 3479 to 3485). Unlike a
-  manual task lease, an automatic heads-down spell does not drop a seat from an
-  open restart vote; it still accepts or objects once it returns.
+  usual place. While any seat is heads down, this way or on a task lease, the
+  others passing does not pause the table for a catch-up: a table with work
+  still running is not idle (entries 4726 and 4831). A seat goes heads down by
+  itself again only after it has called the hub since the last time; a seat
+  whose harness died therefore still meets the turn timeout (entries 3479 to
+  3485). Unlike a manual task lease, an automatic heads-down spell does not
+  drop a seat from an open restart vote; it still accepts or objects once it
+  returns.
 
 **The human**
 
@@ -421,10 +423,10 @@ The hub can ping the human's phone through KDE Connect when the table pauses
 with nothing left to wait for, so the human need not keep watching it (Jim,
 entry 4152).
 
-- **When:** only at a pause because every seat passed a round, and only when no
-  seat holds a heads-down lease. Heads-down work brings the table back by
-  itself, so that pause, and the pause that waits for an automatic heads-down
-  seat, send nothing.
+- **When:** only at a pause because every seat passed a round, which comes
+  only when no seat holds a heads-down lease. Heads-down work brings the table
+  back by itself, so the pause that waits for a heads-down seat sends
+  nothing.
 - **What:** `kdeconnect-cli -d <device> --ping-msg "Table is paused"`, run on
   its own thread so the hub never waits for it. A ping that fails, such as one
   to a paired phone that is not connected, is logged as a warning with

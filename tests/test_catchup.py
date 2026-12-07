@@ -368,3 +368,35 @@ def test_all_heads_down_pause_does_not_truncate_later_catchup() -> None:
     assert "Opened: T1 work one" in entry.text
     assert "T2 work two" in entry.text
 
+
+
+def test_a_seat_working_heads_down_keeps_the_others_passing_from_a_catch_up() -> None:
+    """A seat working heads down keeps the others' passes from earning a catch-up.
+
+    A table with work still running is not idle, so the pause carries no catch-up and
+    nobody is asked to write one (transcript of 2026-12-07, entries 4726 and 4831).
+    """
+    from roundtable import messages
+
+    engine, stored, _clock, keys = started()
+    say(engine, keys, "some work to catch up on")
+    holder = engine.status().holder or ""
+    say(
+        engine,
+        keys,
+        "taking a task heads down",
+        tasks=[{"title": "long job", "owns": ["w/"], "claim": True, "heads_down": True}],
+    )
+    others = [n for n in ("a", "b", "c") if n != holder]
+
+    for _ in range(4):
+        current = engine.status().holder
+        if current is None:
+            break
+        assert current in others
+        assert not engine.catchup_due(current)
+        say(engine, keys)
+
+    assert engine.status().state == "paused"
+    assert engine.status().pause_reason != messages.reason_all_passed()
+    assert catchups(stored) == []

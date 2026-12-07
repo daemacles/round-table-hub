@@ -2130,16 +2130,18 @@ class Engine:
         """Says whether a seat's pass now would pause the session over a stretch worth a catch-up.
 
         That seat is the one asked to write the catch-up: every other seat taking turns has
-        passed this round, it is the last of them in the round, and the stretch since the
-        last pause holds speech or a ledger change (transcript of 2026-12-06, entries 2550
-        and 2554).
+        passed this round, it is the last of them in the round, no seat is heads down, and
+        the stretch since the last pause holds speech or a ledger change (transcript of
+        2026-12-06, entries 2550 and 2554).
 
         Args:
             name: The seat to ask about; only the token holder can be due.
         """
         if self._state is not State.RUNNING or self._holder != name:
             return False
-        if any(lease.auto for _, lease in self._leases.items()):
+        # A seat still working heads down means the table is not idle, and only an idle
+        # table earns the human a catch-up (transcript of 2026-12-07, entries 4726 and 4831).
+        if self._leases:
             return False
         rotation = self._rotation()
         leaving = {s.name for s in self._seats if s.leaving}
@@ -2309,16 +2311,17 @@ class Engine:
                 if any(lease.auto for _, lease in self._leases.items()):
                     pause_reason = messages.reason_waiting_for_auto_heads_down()
                     idle = True
+                elif self._leases:
+                    # Heads-down work still running is not an idle table, so this pause
+                    # carries no catch-up (transcript of 2026-12-07, entries 4726 and 4831).
+                    pause_reason = messages.reason_waiting_for_heads_down()
+                    idle = True
                 else:
                     pause_reason = messages.reason_all_passed()
-                    # A seat not yet back after a restart, a heads-down seat, and a seat skipped
-                    # for repeated timeouts have all had no say, so any one of them returning
-                    # resumes the session (transcript of 2026-12-03, entries 486 to 489).
-                    idle = (
-                        bool(self._leases)
-                        or bool(self._absent() - leaving)
-                        or bool(self._timed_out())
-                    )
+                    # A seat not yet back after a restart and a seat skipped for repeated
+                    # timeouts have had no say, so either one returning resumes the session
+                    # (transcript of 2026-12-03, entries 486 to 489).
+                    idle = bool(self._absent() - leaving) or bool(self._timed_out())
             elif (
                 self.limits.checkpoint_rounds
                 and completed % self.limits.checkpoint_rounds == 0

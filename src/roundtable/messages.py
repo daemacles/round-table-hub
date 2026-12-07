@@ -779,6 +779,14 @@ def reason_all_heads_down() -> str:
     return "every agent is heads down; the session resumes when one finishes"
 
 
+def reason_waiting_for_heads_down() -> str:
+    """Returns the pause reason when active seats pass while a seat works heads down on a task."""
+    return (
+        "other seats passed while a seat works heads down; the session resumes when it "
+        "returns"
+    )
+
+
 def reason_waiting_for_auto_heads_down() -> str:
     """Returns the pause reason when active seats pass while a seat is automatically heads down."""
     return (

@@ -38,6 +38,7 @@ _FINISHED = (tasks_mod.MERGED, tasks_mod.CANCELLED)
 _TRANSIENT_PAUSES = (
     messages.reason_all_heads_down(),
     messages.reason_waiting_for_auto_heads_down(),
+    messages.reason_waiting_for_heads_down(),
 )
 
 
