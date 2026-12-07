@@ -31,9 +31,9 @@ HEADER = (
 )
 
 
-def row(n: int, seat: str, kind: str, near: str) -> str:
-    """Returns one slips-table row with filler in the columns the counts ignore."""
-    return f"| {n} | 2026-12-06 | {seat} | {100 + n} | {kind} | c | r | x | {near} |\n"
+def row(n: int, seat: str, kind: str, near: str, caught: str = "x") -> str:
+    """Returns one slips-table row with filler in columns the count helpers ignore."""
+    return f"| {n} | 2026-12-06 | {seat} | {100 + n} | {kind} | c | r | {caught} | {near} |\n"
 
 
 def test_every_count_carries_its_denominator() -> None:
@@ -64,6 +64,90 @@ def test_only_frequent_kinds_without_a_check_in_code_are_flagged() -> None:
     assert "phantom event: 3/8" in flagged
     assert "unread result" not in flagged  # covered by the hash check
     assert "guessed id" not in flagged  # below the mark
+
+
+def test_caught_by_matrix_counts_self_peer_human_and_check() -> None:
+    text = HEADER + "".join(
+        [
+            row(1, "A", "unread result", "no", "A itself, 101"),
+            row(2, "A", "unread result", "no", "self-noticed, 102"),
+            row(3, "A", "unread result", "no", "B, 103"),
+            row(4, "A", "unread result", "no", "B, 104; A, 105"),
+            row(5, "A", "unread result", "no", "Jim, in chat"),
+            row(6, "A, B", "unread result", "no", "B, 107"),
+            row(7, "B", "unread result", "no", "Carl, 108"),
+            row(8, "B", "unread result", "no", "`land.sh --check-owns`"),
+        ]
+    )
+    rows = slip_stats.parse_rows(text)
+    matrix = slip_stats.caught_by_matrix(rows)
+    assert matrix["authors"] == ["A", "B"]
+    assert matrix["columns"] == ["A", "B", "Jim", "Carl", "check"]
+    assert matrix["totals"] == {"A": 6, "B": 3}
+    assert matrix["counts"]["A"] == {"A": 3, "B": 3, "Jim": 1}
+    assert matrix["counts"]["B"] == {"B": 1, "Carl": 1, "check": 1}
+    assert matrix["self_caught"] == {"A": 3, "B": 1}
+    assert matrix["peer_caught"] == {"A": 4, "B": 1}
+
+    out = slip_stats.report(rows)
+    assert "Caught by vs author" in out
+    tokenized = [line.split() for line in out.splitlines()]
+    assert ["author", "A", "B", "Jim", "Carl", "check", "total", "self", "peer"] in tokenized
+    assert ["A", "3", "3", "1", "0", "0", "6", "3/6", "4/6"] in tokenized
+    assert ["B", "0", "1", "0", "1", "1", "3", "1/3", "1/3"] in tokenized
+
+
+def test_hub_warning_with_followup_seat_counts_as_check_and_ignores_workspace() -> None:
+    names = ["Claude", "QwenFlash", "Gemini", "Jim"]
+    # Regression guard for live log rows 11, 57, and 76 (#4370).
+    assert slip_stats.catchers(
+        "The hub's hash warning, in the reply to 976, confirmed from the reflog by QwenFlash in 978",
+        names,
+        ["Claude"],
+    ) == ["check"]
+    assert slip_stats.catchers(
+        "hub warning; corrected by QwenFlash, #3620",
+        names,
+        ["QwenFlash"],
+    ) == ["check"]
+    assert slip_stats.catchers(
+        "Hub refusal of the post itself, 2884",
+        names,
+        ["QwenFlash"],
+    ) == ["check"]
+    assert slip_stats.catchers(
+        "The hub's hash warning caught it and QwenFlash noted it later",
+        names,
+        ["Claude"],
+    ) == ["check"]
+    # Regression guard for row 22: possessive workspace name must not credit Jim.
+    assert slip_stats.catchers(
+        "Claude, 1206, from Jim's repository",
+        names,
+        ["Claude"],
+    ) == ["Claude"]
+    # Secondary correction after a peer catch stays attributed to the catching seat.
+    assert slip_stats.catchers(
+        "Claude, 1002, and Gemini, 1003; mechanism corrected by Claude, 1008",
+        names,
+        ["QwenFlash"],
+    ) == ["Claude", "Gemini"]
+
+
+def test_live_log_caught_by_matrix_matches_verified_counts() -> None:
+    rows = slip_stats.parse_rows(slip_stats.DEFAULT_LOG.read_text(encoding="utf-8"))
+    names = slip_stats.known_names(rows)
+    by_num = {r["#"]: r for r in rows}
+    assert slip_stats.catchers(by_num["11"]["caught"], names, ["Claude"]) == ["check"]
+    assert slip_stats.catchers(by_num["57"]["caught"], names, ["QwenFlash"]) == ["check"]
+    assert slip_stats.catchers(by_num["76"]["caught"], names, ["QwenFlash"]) == ["check"]
+
+    matrix = slip_stats.caught_by_matrix(rows)
+    assert "Jim" not in matrix["columns"]
+    assert matrix["counts"]["QwenFlash"]["check"] == 3
+    assert matrix["counts"]["Claude"]["check"] == 2
+    assert matrix["self_caught"]["Gemini"] == 3
+    assert "Caught by vs author" in slip_stats.report(rows)
 
 
 @pytest.mark.parametrize(
