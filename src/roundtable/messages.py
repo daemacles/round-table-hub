@@ -361,6 +361,21 @@ def warn_second_review(task_ids: Sequence[str]) -> str:
     )
 
 
+def task_title_withheld(speaker: str, task_ids: Sequence[str]) -> str:
+    """Returns the stand-in for a task title opened inside a withheld entry.
+
+    Args:
+        speaker: The seat whose entry is held; it has judged the named tasks.
+        task_ids: The tasks whose withheld verdicts hide the entry.
+
+    Returns:
+        A placeholder title; the task keeps its id, owns and needs, which are ledger
+        facts, while the title is prose the opening seat chose.
+    """
+    what = ", ".join(task_ids) if task_ids else "a task"
+    return f"(title withheld: opened by {speaker} while your verdict on {what} waited)"
+
+
 def refuse_ledger(detail: str, text: str) -> str:
     """Returns the refusal for ledger actions that break a rule, with the post text back.
 

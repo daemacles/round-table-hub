@@ -351,3 +351,85 @@ async def test_a_live_hub_blinds_the_pending_reviewer_and_flags_the_second(
             assert "seconds an earlier verdict" in reply
     finally:
         stop_hub(hub)
+
+
+def test_a_ledger_post_from_a_judge_hides_text_and_title_and_keeps_fields() -> None:
+    """A tasks=[...] post is no side door: text and title go, ledger facts stay (#4710)."""
+    engine, _stored, _clock, keys = pushed_task()
+    to_turn(engine, keys, "b")
+    engine.post(
+        keys["b"],
+        "about the first item: SECRET",
+        tasks=[{"title": "T1 guard SECRET", "owns": ["two"]}],
+    )
+    to_turn(engine, keys, "c")
+    page = engine.take_new(keys["c"])
+    entry = next(e for e in reversed(page) if e.speaker == "b")
+    assert "SECRET" not in entry.text
+    assert "SECRET" not in entry.tasks[0]["title"]
+    assert entry.tasks[0]["owns"] == ["two"], "the task stays a ledger fact"
+
+
+def test_a_judged_seat_s_prose_before_its_verdict_travels() -> None:
+    """The hold protects the verdict; it cannot retroactively hide earlier talk."""
+    engine, _stored, _clock, (a, b, c) = seated(3)
+    keys = {"a": a, "b": b, "c": c}
+    engine.start("goal")
+    engine.post(a, "work", tasks=[{"title": "one", "owns": ["one"], "claim": True}])
+    engine.post(b, "", kind="pass")
+    engine.post(c, "", kind="pass")
+    engine.post(
+        a, "pushed", task_updates=[{"id": "T1", "status": "pushed", "branch": "agents/one"}]
+    )
+    to_turn(engine, keys, "b")
+    engine.post(b, "plain note, nothing to do with reviews")
+    to_turn(engine, keys, "b")
+    engine.post(b, PROSE, task_updates=APPROVE)
+    to_turn(engine, keys, "c")
+    texts = [e.text for e in engine.take_new(keys["c"]) if e.speaker == "b"]
+    assert "plain note, nothing to do with reviews" in texts
+    assert any("withheld" in x for x in texts)
+
+
+def test_a_verdict_on_a_superseded_tip_releases_the_judged_prose() -> None:
+    """After a re-push judged by the reader, the old verdict stops hiding anything."""
+    engine, _stored, _clock, keys = pushed_task()
+    to_turn(engine, keys, "c")
+    engine.take_new(keys["c"])
+    engine.post(
+        keys["c"],
+        "fresh tip looks right",
+        task_updates=[{"id": "T1", "review": "approve", "tip": "def5678"}],
+    )
+    to_turn(engine, keys, "b")
+    engine.post(keys["b"], "extra reasoning after the re-push")
+    to_turn(engine, keys, "c")
+    assert "extra reasoning after the re-push" in text_for(engine, keys["c"], "b")
+
+
+def test_prose_flows_once_the_task_leaves_active() -> None:
+    """A merged task owes no verdict, so its reviewer's prose is ordinary talk."""
+    engine, _stored, _clock, keys = pushed_task()
+    to_turn(engine, keys, "a")
+    engine.post(keys["a"], "ship", task_updates=[{"id": "T1", "status": "merged"}])
+    to_turn(engine, keys, "b")
+    engine.post(keys["b"], "thoughts after the merge")
+    to_turn(engine, keys, "c")
+    assert "thoughts after the merge" in text_for(engine, keys["c"], "b")
+
+
+def test_the_catchup_blinds_reviews_from_a_pending_seat() -> None:
+    """The catch-up quotes posts that call on the human, so it passes the same blind."""
+    engine, _stored, _clock, (a, b, _c) = seated(3)
+    engine.start("goal")
+    engine.post(a, "work", tasks=[{"title": "one", "owns": ["one"], "claim": True}])
+    engine.post(b, "", kind="pass")
+    engine.post(_c, "", kind="pass")
+    engine.post(
+        a, "pushed", task_updates=[{"id": "T1", "status": "pushed", "branch": "agents/one"}]
+    )
+    to_turn(engine, {"a": a, "b": b, "c": _c}, "b")
+    engine.post(b, f"{PROSE} @jim", task_updates=APPROVE)
+    assert PROSE in engine.catchup(), "the human's record quotes the review"
+    assert PROSE not in engine.catchup("c")
+    assert "withheld" in engine.catchup("c")
