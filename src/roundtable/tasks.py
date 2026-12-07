@@ -92,6 +92,7 @@ class Task:
             it. A verdict covers only that tip, so a later push needs a fresh review before
             the merge gate in scripts/task_order.py counts it (transcript of 2026-12-03,
             entries 368 and 370).
+        day: UTC calendar date of the task's opening entry, or empty text when unknown.
     """
 
     id: str
@@ -105,6 +106,7 @@ class Task:
     branch: str | None = None
     updated_seq: int = 0
     reviews: tuple[dict[str, Any], ...] = ()
+    day: str = ""
 
     def to_json(self) -> dict[str, Any]:
         """Returns the task as a JSON-ready mapping for clients and the snapshot file."""
@@ -149,6 +151,15 @@ def normalize_path(raw: str) -> str:
 # `scripts/check_notes_append.py`, which `land.sh` runs, refuses a change that rewrites a
 # record or repeats a row number (independent review, proposal 1; gold-list task F7).
 APPEND_ONLY = frozenset({"docs/notes/context-slips.md", "docs/notes/meta-log.md"})
+
+
+def notes_only(owns: tuple[str, ...] | list[str]) -> bool:
+    """Reports whether every owned path targets an append-only notes log.
+
+    Args:
+        owns: Repository-relative paths declared for a task.
+    """
+    return bool(owns) and all(path in APPEND_ONLY for path in owns)
 
 
 def paths_overlap(a: str, b: str) -> bool:
@@ -248,6 +259,7 @@ class TaskBook:
         *,
         branch_check: BranchCheck | None = None,
         scope_check: ScopeCheck | None = None,
+        today: str = "",
     ) -> tuple[tuple[dict[str, Any], ...], tuple[dict[str, Any], ...]]:
         """Validates the tasks a post opens and the changes it makes, before it is recorded.
 
@@ -273,6 +285,8 @@ class TaskBook:
             scope_check: Optional repository check listing the files a pushed branch changes
                 outside the task's paths; called when `branch_check` is, and any file it
                 lists refuses the update.
+            today: Current UTC date string for the daily cap, or empty text to skip the
+                notes-only task cap.
 
         Returns:
             The tasks to open and the updates to apply, normalized, with updates that would
@@ -328,7 +342,9 @@ class TaskBook:
                 try:
                     spec = _task_spec(raw, scratch)
                     branch = spec.pop("branch", None)
-                    scratch._open(spec, actor, seq=0)
+                    if today:
+                        scratch._check_notes_cap(spec, actor, today)
+                    scratch._open(spec, actor, seq=0, day=today)
                     spec["id"] = f"T{scratch._count}"
                     opened.append(spec)
                     if branch:
@@ -363,7 +379,7 @@ class TaskBook:
         when a transcript is replayed, so that task numbers come out the same both times.
         """
         for spec in entry.tasks:
-            self._open(spec, entry.speaker, entry.seq, trusted=True)
+            self._open(spec, entry.speaker, entry.seq, trusted=True, day=entry.ts[:10])
         for update in entry.task_updates:
             # Recorded updates were checked when made; one a later rule would now refuse is
             # still applied, so a replay reproduces what happened.
@@ -374,8 +390,42 @@ class TaskBook:
         if entry.tasks or entry.task_updates:
             self.version += 1
 
+    def _check_notes_cap(self, spec: dict[str, Any], actor: str, today: str) -> None:
+        """Refuses a seat's second non-cancelled notes-only task on the same UTC day.
+
+        Several tasks may own the same append-only notes log under F7, so batching a
+        day's rows onto one branch prevents one-row task churn from crowding review
+        queues (gold-list task F8). Cancelled tasks do not count against the cap so a
+        seat can replace an opening mistake.
+
+        Raises:
+            TaskError: The new spec owns only append-only logs and `actor` already opened
+                one on `today` that was not cancelled.
+        """
+        if not notes_only(spec.get("owns", ())):
+            return
+        for other in self._tasks.values():
+            if (
+                other.by == actor
+                and other.day == today
+                and other.status != CANCELLED
+                and notes_only(other.owns)
+            ):
+                raise TaskError(
+                    f"{actor} already opened notes-only {other.id} on {today} UTC, and "
+                    "a seat may open only one non-cancelled notes-only task a day. Add "
+                    f"these rows to {other.id}'s branch, cancel {other.id} if mistaken, "
+                    "attach a non-note path, or wait until tomorrow UTC."
+                )
+
     def _open(
-        self, spec: dict[str, Any], by: str, seq: int, *, trusted: bool = False
+        self,
+        spec: dict[str, Any],
+        by: str,
+        seq: int,
+        *,
+        trusted: bool = False,
+        day: str = "",
     ) -> None:
         """Adds a task from a validated spec, claiming it at once if the spec asks.
 
@@ -393,6 +443,7 @@ class TaskBook:
             by,
             seq,
             updated_seq=seq,
+            day=day,
         )
         self._tasks[task_id] = task
         if spec.get("claim"):

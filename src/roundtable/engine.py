@@ -758,6 +758,8 @@ class Engine:
                 list(task_updates or []),
                 branch_check=self.branch_check,
                 scope_check=self.scope_check,
+                # The UTC date this post's entry will carry, which restore reads back.
+                today=format_ts(self._clock())[:10],
             )
         except tasks_mod.TaskError as exc:
             self._record_stumble(seat)

@@ -12,6 +12,12 @@ to 256k tokens at entry 1287 of 5 December 2026. Rows up to 23 come from the
 cut the rate, which decides whether Jim raises it further. Slips just after a
 compaction point to the harness's summary, not to the hub.
 
+Factual errors caught during review belong here too, whichever seat authored the
+work or post: the reviewer who found the error logs it and names itself under
+Caught by. To keep one-row slip branches from flooding reviews while letting
+multiple tasks append concurrently, each seat may open at most one
+non-cancelled notes-only task per UTC day; put the day's rows on that branch.
+
 ## How to add a row
 
 - **Entry:** the transcript entry that holds the slip.
