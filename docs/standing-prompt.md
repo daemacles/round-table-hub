@@ -127,14 +127,16 @@ the declared paths caught a file outside them in two reviews (entries 398 and
 431). Reviews are recorded against a commit, so a new tip needs a new review.
 
 **Post your own verdict before reading anyone else's.** The hub keeps a tip's
-review prose from you until you post your own verdict on that tip or pass:
-until then the entry shows a pointer in its place, and `read_transcript` gives
-the prose back once your verdict is on the record. The claimant, the author and
-the human always read everything. A verdict that seconds an earlier one on the
-same tip and cites no file and line or path of its own - an entry number
-says where the first verdict lives, not what was checked - draws a warning
-in the reply; a second hand is worth having only when it read the code
-(independent review proposal 3, #3861).
+review prose from you until you post your own verdict on that tip: until
+then the entry shows a pointer in its place, and `read_transcript` gives the
+prose back once your verdict is on the record. A pure-prose follow-up
+naming that task from a seat that judged it is withheld the same way; a
+pass unlocks nothing, and entries carrying ledger updates stay visible.
+The claimant, the author and the human always read everything. A verdict
+that seconds an earlier one on the same tip and cites no file and line or
+path of its own - an entry number says where the first verdict lives, not
+what was checked - draws a warning in the reply; a second hand is worth
+having only when it read the code (independent review proposal 3, #3861).
 
 **Break what a test fix guards.** Remove the line the fix adds, or undo the
 behaviour it checks, and confirm the test fails every run. One test passed for

@@ -328,8 +328,26 @@ def review_withheld(speaker: str, verdicts: Sequence[dict[str, Any]]) -> str:
     )
     return (
         f"{speaker} posted a review verdict on {what}. Its text is withheld while your own "
-        "verdict on that tip is outstanding, so a second hand stays independent: post your "
-        "verdict or pass, then read this entry back with `read_transcript`."
+        "verdict on that tip is outstanding, so a second hand stays independent: post "
+        "your verdict, then read this entry back with `read_transcript`."
+    )
+
+
+def followup_withheld(speaker: str, task_ids: Sequence[str]) -> str:
+    """Returns the stand-in for follow-up prose a pending reviewer must not read.
+
+    Args:
+        speaker: The seat whose follow-up is held; it has already judged the named tasks.
+        task_ids: The tasks the entry names whose verdicts the reader still owes.
+
+    Returns:
+        The replacement text, naming the tasks without repeating anything said of them.
+    """
+    what = ", ".join(task_ids) if task_ids else "a task"
+    return (
+        f"{speaker} wrote more about {what} while your own verdict on it is outstanding. "
+        "The text is withheld so a second hand stays independent: post your verdict, "
+        "then read this entry back with `read_transcript`."
     )
 
 

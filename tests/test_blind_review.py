@@ -3,8 +3,8 @@
 A second reviewer read the first reviewer's verdict before writing its own, and
 seconded it from the verdict rather than from the code; the hub now keeps a tip's
 review prose from every seat that owes its own verdict on that tip, replacing the
-entry's text with a pointer until the seat posts a verdict or passes (independent
-review proposal 3, #3861). A verdict that seconds an earlier one and cites nothing
+entry's text with a pointer until the seat posts its own verdict, follow-up
+prose naming that task included (independent review proposal 3, #3861). A verdict that seconds an earlier one and cites nothing
 draws a warning in the post reply. The claimant, the author and the human always
 read everything.
 """
@@ -36,6 +36,12 @@ def pushed_task() -> tuple[Engine, list, object, dict[str, str]]:
     )
     engine.post(b, PROSE, task_updates=APPROVE)
     return engine, stored, clock, {"a": a, "b": b, "c": c}
+
+
+def to_turn(engine: Engine, keys: dict[str, str], name: str) -> None:
+    """Passes the token around until `name` holds it, so any seat may post next."""
+    while engine._holder != name:
+        engine.post(keys[engine._holder], "", kind="pass")
 
 
 def text_for(engine: Engine, key: str, speaker: str) -> str:
@@ -91,12 +97,72 @@ def test_a_verdict_on_the_tip_releases_the_prose() -> None:
     assert any(e.text == PROSE for e in entries)
 
 
-def test_a_pass_after_the_review_releases_the_prose() -> None:
+def test_a_pass_does_not_release_the_prose() -> None:
+    """A free pass must not unlock every withheld review; only the seat's own verdict does."""
     engine, _stored, _clock, keys = pushed_task()
     text_for(engine, keys["c"], "b")
     engine.post(keys["c"], "", kind="pass")
     entries, _more = engine.read_transcript(keys["c"], 0)
-    assert any(e.text == PROSE for e in entries)
+    assert not any(e.text == PROSE for e in entries)
+    assert any("withheld" in e.text for e in entries if e.speaker == "b")
+
+
+def test_a_followup_prose_entry_from_the_reviewer_is_withheld_too() -> None:
+    """A verdict explained in a second, update-less entry is still that verdict."""
+    engine, _stored, _clock, keys = pushed_task()
+    to_turn(engine, keys, "b")
+    engine.post(keys["b"], "as I wrote on T1, the guard at the top holds")
+    to_turn(engine, keys, "c")
+    text = text_for(engine, keys["c"], "b")
+    assert "the guard at the top holds" not in text and "withheld" in text
+    engine.post(keys["c"], "my own read agrees", task_updates=APPROVE)
+    entries, _more = engine.read_transcript(keys["c"], 0)
+    assert any("the guard at the top holds" in e.text for e in entries)
+
+
+def test_a_followup_about_another_task_travels_normally() -> None:
+    engine, _stored, _clock, keys = pushed_task()
+    to_turn(engine, keys, "b")
+    engine.post(keys["b"], "unrelated: the CSS token rename reads well")
+    to_turn(engine, keys, "c")
+    assert "CSS token rename" in text_for(engine, keys["c"], "b")
+
+
+def test_a_mixed_review_entry_is_held_while_any_verdict_is_outstanding() -> None:
+    """One judged task in an entry must not carry a second task's verdict past the blind."""
+    engine, _stored, _clock, keys = pushed_task()
+    to_turn(engine, keys, "a")
+    engine.post(keys["a"], "two", tasks=[{"title": "two", "owns": ["two"], "claim": True}])
+    to_turn(engine, keys, "a")
+    engine.post(
+        keys["a"], "pushed two", task_updates=[{"id": "T2", "status": "pushed", "branch": "agents/two"}]
+    )
+    to_turn(engine, keys, "b")
+    engine.post(
+        keys["b"],
+        "T1's new tip and T2 approved too",
+        task_updates=[
+            {"id": "T1", "review": "approve", "tip": "def4321"},
+            {"id": "T2", "review": "approve", "tip": "ff00000"},
+        ],
+    )
+    engine.post(
+        keys["c"], "judged T1's new tip", task_updates=[{"id": "T1", "review": "approve", "tip": "def4321"}]
+    )
+    assert "T2 approved too" not in text_for(engine, keys["c"], "b")
+
+
+def test_a_ledger_update_naming_the_task_is_not_withheld() -> None:
+    """Status workflow stays visible: only pure-prose follow-ups step aside."""
+    engine, _stored, _clock, keys = pushed_task()
+    to_turn(engine, keys, "b")
+    engine.post(
+        keys["b"],
+        "T1 note taken; opening my follow-up",
+        tasks=[{"title": "two", "owns": ["two"], "claim": True}],
+    )  # a task-creating entry is workflow, not a verdict smuggled through prose
+    to_turn(engine, keys, "c")
+    assert "opening my follow-up" in text_for(engine, keys["c"], "b")
 
 
 def test_a_finished_task_reveals_its_reviews() -> None:
