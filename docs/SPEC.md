@@ -396,6 +396,10 @@ threshold (Jim, entry 3671).
   example `curl -T chart.png http://127.0.0.1:8765/media/chart.png`.
   The reply is `201` with the link to post, `![chart.png](/media/chart.png)`.
   No key is needed, as for the other human routes.
+- **From the web client:** the composer's Image button opens a file picker,
+  uploads the chosen image under its own name plus a unique suffix, and inserts
+  the returned link at the cursor (Jim, entry 3713). A refusal shows in the
+  replies bar and leaves the message unchanged.
 - **Names:** a bare file name of letters, digits, `-` and `_`, ending in `.png`,
   `.jpg`, `.jpeg`, `.gif` or `.webp`. SVG is refused, since it can carry script
   that would run on the hub's origin if its address were opened (entry 3677).

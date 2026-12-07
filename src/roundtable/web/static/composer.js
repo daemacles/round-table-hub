@@ -2,11 +2,42 @@
  * Message composer input controller, completion menu, history navigation, and line dispatch.
  *
  * Owns input auto-resizing, slash-command and `@mention` completions, up/down input history,
- * reply banner rendering, and `/human/line` delivery with offline outbox fallback.
+ * reply banner rendering, `/human/line` delivery with offline outbox fallback, and image
+ * attachment: a picked image is uploaded to the hub's `/media/` route and its Markdown link
+ * inserted into the message (Jim, transcript entry 3713; `docs/SPEC.md`, "Images in posts").
  */
 
 import { el } from "./dom.js";
 import { parseHumanLineResponse } from "./outbox.js";
+
+// Extensions the hub's media route stores; `src/roundtable/media.py` holds the same list.
+const MEDIA_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp"];
+
+/**
+ * Chooses the name an attached image is stored under, so each upload gets a name of its own.
+ *
+ * The hub never replaces a stored name, so the same file attached twice must not reuse one.
+ *
+ * @param {string} fileName The picked file's own name, as the browser reports it.
+ * @param {string} stamp A short lowercase letters-and-digits string unique to this upload.
+ * @returns {string | null} A bare name the media route accepts, or `null` when the file's
+ *     extension is not an image type the hub stores.
+ */
+export function mediaUploadName(fileName, stamp) {
+  const dot = fileName.lastIndexOf(".");
+  const ext = dot >= 0 ? fileName.slice(dot + 1).toLowerCase() : "";
+  if (!MEDIA_EXTENSIONS.includes(ext)) return null;
+  // Keep the readable part of the name in the media route's alphabet, capped well under its
+  // length limit with room for the stamp.
+  const base =
+    fileName
+      .slice(0, dot)
+      .replace(/[^A-Za-z0-9_-]+/g, "-")
+      .replace(/^[^A-Za-z0-9]+/, "")
+      .replace(/-+$/, "")
+      .slice(0, 60) || "image";
+  return `${base}-${stamp}.${ext}`;
+}
 
 /**
  * Builds candidate mention completion items from the active seat roster and human moderator.
@@ -196,6 +227,44 @@ export function createComposerController({
       els.repliesBar.removeChild(els.repliesBar.firstChild);
     }
     els.repliesBar.scrollTop = els.repliesBar.scrollHeight;
+  }
+
+  /** Inserts text at the input's cursor, replacing any selection, and keeps focus there. */
+  function insertAtCursor(text) {
+    const ta = els.lineInput;
+    const start = ta.selectionStart ?? ta.value.length;
+    const end = ta.selectionEnd ?? start;
+    ta.value = ta.value.slice(0, start) + text + ta.value.slice(end);
+    ta.selectionStart = ta.selectionEnd = start + text.length;
+    ta.focus();
+    autoResize();
+  }
+
+  /**
+   * Uploads a picked image to the hub and puts its Markdown link into the message.
+   *
+   * @param {File} file The image the human picked.
+   * Side effects: shows the hub's refusal, or a network failure, in the replies bar; the
+   *     message text is left untouched when the upload fails.
+   */
+  async function attachImage(file) {
+    const name = mediaUploadName(file.name, Date.now().toString(36));
+    if (name === null) {
+      showReply(false, `Pick a PNG, JPEG, GIF or WebP image; ${file.name} is not one.`, "attach");
+      return;
+    }
+    try {
+      const resp = await fetch(`/media/${name}`, { method: "PUT", body: file });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) {
+        showReply(false, data.text || `Upload refused (${resp.status}).`, "attach");
+        return;
+      }
+      insertAtCursor(data.markdown);
+      showReply(true, `Attached ${file.name}.`, "attach");
+    } catch (_err) {
+      showReply(false, "Hub unreachable; the image was not attached.", "attach");
+    }
   }
 
   async function sendLine(line) {
@@ -399,6 +468,19 @@ export function createComposerController({
       }
     });
 
+    // Looked up here rather than passed in, so a page without the attach control still works.
+    const attachBtn = document.getElementById("attach-btn");
+    const attachInput = document.getElementById("attach-input");
+    if (attachBtn && attachInput) {
+      attachBtn.addEventListener("click", () => attachInput.click());
+      attachInput.addEventListener("change", async () => {
+        const [file] = attachInput.files;
+        // Cleared first, so picking the same file again still fires `change`.
+        attachInput.value = "";
+        if (file) await attachImage(file);
+      });
+    }
+
     els.composerForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       const line = els.lineInput.value.trim();
@@ -418,6 +500,7 @@ export function createComposerController({
     autoResize,
     showReply,
     sendLine,
+    attachImage,
     bindEvents,
   };
 }

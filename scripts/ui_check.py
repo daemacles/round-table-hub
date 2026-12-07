@@ -773,6 +773,46 @@ async def run_cdp_assertions(
         assert resize["overflow25"] == "auto", resize
         print(f"PASS multi-line composer resize: {resize}")
 
+        # The Image button's file picker uploads to the hub's /media/ route and inserts the
+        # link; the sent post must then show the image itself, not alt text (Jim, entries
+        # 3671 and 3713). A browser cannot be made to pick a file, so the scenario hands the
+        # hidden input a PNG drawn in the page and fires the `change` a pick would.
+        await cdp.eval(
+            """(async () => {
+              const canvas = document.createElement('canvas');
+              canvas.width = 24;
+              canvas.height = 16;
+              const ctx = canvas.getContext('2d');
+              ctx.fillStyle = '#2f6fdf';
+              ctx.fillRect(0, 0, 24, 16);
+              const blob = await new Promise((done) => canvas.toBlob(done, 'image/png'));
+              const picked = new DataTransfer();
+              picked.items.add(new File([blob], 'ui check chart.png', {type: 'image/png'}));
+              const input = document.getElementById('attach-input');
+              input.files = picked.files;
+              input.dispatchEvent(new Event('change'));
+              return true;
+            })()"""
+        )
+        attached = await cdp.wait_until(
+            "(() => { const v = document.getElementById('line-input').value;"
+            " return /!\\[[^\\]]*\\]\\(\\/media\\/ui-check-chart-[a-z0-9]+\\.png\\)/.test(v)"
+            " && v; })()"
+        )
+        await cdp.eval("document.getElementById('composer-form').requestSubmit()")
+        image = await cdp.wait_until(
+            """(() => {
+              const img = [...document.querySelectorAll('#transcript article img')]
+                .find((i) => (i.getAttribute('src') || '').startsWith('/media/ui-check-chart-'));
+              return img && img.complete && img.naturalWidth > 0
+                && {src: img.getAttribute('src'), w: img.naturalWidth, h: img.naturalHeight};
+            })()""",
+            timeout_s=30.0,
+        )
+        assert (image["w"], image["h"]) == (24, 16), image
+        await cdp.assert_no_browser_errors()
+        print(f"PASS attach image uploads, links and renders: {attached!r} -> {image}")
+
         mention_menu = await cdp.eval(
             """(() => {
               const ta = document.getElementById('line-input');
