@@ -18,7 +18,7 @@ import sys
 import time
 from pathlib import Path
 
-from roundtable import hub_ports, logfile, transcript
+from roundtable import hub_ports, logfile, notify, transcript
 from roundtable.console import Console
 from roundtable.engine import Engine, Refusal
 from roundtable.limits import DEFAULTS, LIMIT_INFO, LimitError, Limits
@@ -216,6 +216,7 @@ def main(argv: list[str] | None = None) -> int:
         web=not args.no_web,
         tasks_file=path.parent / "tasks.json",
         media_dir=path.parent / "media",
+        notify_file=path.parent / notify.FILE_NAME,
     )
     try:
         asyncio.run(hub.serve())

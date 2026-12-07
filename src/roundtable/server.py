@@ -31,7 +31,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from roundtable import hash_check as hc
-from roundtable import hub_ports, media, messages, reconcile
+from roundtable import hub_ports, media, messages, notify, reconcile
 from roundtable import length_check as lc
 from roundtable import post_checks as pc
 from roundtable import tasks as tasks_mod
@@ -143,6 +143,7 @@ class Hub:
         merge_watcher: hub_ports.MergeWatcher | None = None,
         task_sink: Callable[[dict[str, Any]], bool] | None = None,
         media_dir: Path | None = None,
+        notify_file: Path | None = None,
     ) -> None:
         """Builds the MCP server and HTTP routes around an engine.
 
@@ -164,6 +165,9 @@ class Hub:
                 version changes. Defaults to `FileTaskSink` when `tasks_file` is given.
             media_dir: Where uploaded images are kept and served from at /media/; `None`
                 turns the media routes off, so they answer 404.
+            notify_file: Where the phone-ping settings are kept, read and written at
+                /notify; `None` turns the routes off, so they answer 404, and the hub
+                never pings.
         """
         self.web = web
         self.restart_requested = False
@@ -194,6 +198,9 @@ class Hub:
         self._stopping = False
         self.tasks_file = tasks_file
         self.media_dir = media_dir
+        self.notify_file = notify_file
+        if notify_file is not None:
+            self.engine.on_idle_pause = notify.pinger(notify_file, self.console.warn)
         self._task_sink: Callable[[dict[str, Any]], bool] | None = (
             task_sink
             if task_sink is not None
@@ -705,6 +712,29 @@ class Hub:
             self.notify()
             self.console.info(f"compaction reported: {entry.text[:60]!r}")
             return JSONResponse({"ok": True, "seq": entry.seq})
+
+        @mcp.custom_route("/notify", methods=["GET", "PUT"])
+        async def notify_settings(request: Request) -> JSONResponse:
+            # No key, like the other human routes: the hub listens on 127.0.0.1 only.
+            if self.notify_file is None:
+                return JSONResponse(
+                    {"ok": False, "text": "This hub keeps no notify settings."},
+                    status_code=404,
+                )
+            if request.method == "GET":
+                return JSONResponse(notify.load(self.notify_file).to_json())
+            try:
+                settings = notify.parse(await request.json())
+                notify.save(self.notify_file, settings)
+            except (ValueError, TypeError) as exc:
+                return JSONResponse({"ok": False, "text": str(exc)}, status_code=400)
+            except OSError as exc:
+                return JSONResponse({"ok": False, "text": str(exc)}, status_code=500)
+            self.console.info(
+                f"notify: {'on' if settings.enabled else 'off'}"
+                f"{', device set' if settings.device else ''}"
+            )
+            return JSONResponse(settings.to_json())
 
         @mcp.custom_route("/media/{name}", methods=["PUT"])
         async def media_upload(request: Request) -> JSONResponse:
