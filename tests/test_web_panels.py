@@ -69,6 +69,37 @@ def test_seat_badge_covers_all_seven_states_in_precedence_order() -> None:
         f"roster.seatBadge({{ name: 'Gemini', claimed: true, leaving: true, heads_down_until: {json.dumps(future_iso)} }}, status, now, q).label,"
         f"roster.seatBadge({{ name: 'Gemini', claimed: true, heads_down_until: {json.dumps(future_iso)}, timed_out: true }}, status, now, q).label,"
         f"roster.seatBadge({{ name: 'Gemini', claimed: true, timed_out: true, last_seen: {json.dumps(stale_seen)} }}, status, now, q).label,"
+        f"roster.seatBadge({{ name: 'Gemini', claimed: true, last_seen: {json.dumps(stale_seen)} }}, status, now, q).label,"
+        f"roster.seatBadge({{ name: 'Gemini', claimed: true, last_seen: {json.dumps(fresh_seen)} }}, status, now, q).label"
+        f"];"
+        f"}})(Date.parse({json.dumps(now_iso)}))"
+    )
+    assert labels == [
+        "vacant",
+        "your turn",
+        "leaving",
+        "heads down",
+        "skipped",
+        "quiet",
+        "waiting",
+    ]
+
+
+def test_seat_badge_shows_waiting_passed_below_higher_precedence_states() -> None:
+    now_iso = "2026-12-05T12:00:00Z"
+    future_iso = "2026-12-05T12:10:00Z"
+    stale_seen = "2026-12-05T11:50:00Z"
+    fresh_seen = "2026-12-05T11:59:00Z"
+    labels = _call_panel_helpers(
+        f"((now) => {{"
+        f"const status = {{ holder: 'Claude' }};"
+        f"const q = 300000;"
+        f"return ["
+        f"roster.seatBadge({{ name: 'Vacant', claimed: false, passed: true }}, status, now, q).label,"
+        f"roster.seatBadge({{ name: 'Claude', claimed: true, passed: true }}, status, now, q).label,"
+        f"roster.seatBadge({{ name: 'Gemini', claimed: true, leaving: true, passed: true }}, status, now, q).label,"
+        f"roster.seatBadge({{ name: 'Gemini', claimed: true, heads_down_until: {json.dumps(future_iso)}, passed: true }}, status, now, q).label,"
+        f"roster.seatBadge({{ name: 'Gemini', claimed: true, timed_out: true, passed: true }}, status, now, q).label,"
         f"roster.seatBadge({{ name: 'Gemini', claimed: true, last_seen: {json.dumps(stale_seen)}, passed: true }}, status, now, q).label,"
         f"roster.seatBadge({{ name: 'Gemini', claimed: true, last_seen: {json.dumps(fresh_seen)}, passed: true }}, status, now, q).label,"
         f"roster.seatBadge({{ name: 'Gemini', claimed: true, last_seen: {json.dumps(fresh_seen)}, passed: false }}, status, now, q).label"

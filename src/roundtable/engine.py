@@ -1431,8 +1431,9 @@ class Engine:
         """Returns the seats currently holding a pass in the active or just-paused round.
 
         A round-end pause advances the round counter and clears the live tally before
-        recording the pause, so paused sessions fall back to scanning entries from the
-        previous round back to the last human message.
+        recording the pause, so paused sessions fall back to scanning the previous
+        round only when the pause in the current round was triggered by all active seats
+        passing (never for a session reopened by restore after a normal round end).
         """
         if self._tally.passed:
             return set(self._tally.passed)
@@ -1441,6 +1442,28 @@ class Engine:
             or self._tally.took_turn
             or self._round <= 1
         ):
+            return set()
+        pass_pause_reasons = (
+            messages.reason_all_passed(),
+            messages.reason_waiting_for_auto_heads_down(),
+        )
+        paused_on_pass = False
+        for entry in reversed(self._entries):
+            if entry.round < self._round:
+                break
+            if entry.speaker == HUMAN or (
+                entry.kind is Kind.SYSTEM
+                and (entry.event or {}).get("type") in ("resume", "goal")
+            ):
+                return set()
+            if (
+                entry.kind is Kind.SYSTEM
+                and (entry.event or {}).get("type") == "pause"
+                and (entry.event or {}).get("reason") in pass_pause_reasons
+            ):
+                paused_on_pass = True
+                break
+        if not paused_on_pass:
             return set()
         target = self._round - 1
         passed: set[str] = set()

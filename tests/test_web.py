@@ -101,9 +101,36 @@ def test_roster_passed_flag_tracks_passes_and_survives_round_end_pause() -> None
     assert engine.status().state == "paused"
     assert passed_map() == {"a": True, "b": True, "c": True}
 
+    # Restoring a round-end pass pause preserves passed=True; a normal round advance does not.
+    from test_engine import FakeClock
+
+    from roundtable.engine import Engine
+    from roundtable.limits import Limits
+
+    restored_paused = Engine.restore(list(_stored), Limits(), sink=lambda _e: None, clock=FakeClock())
+    assert {s["name"]: s["passed"] for s in restored_paused.status().roster} == {
+        "a": True,
+        "b": True,
+        "c": True,
+    }
+
     # Human line resumes and clears the closed-round passes.
     engine.human_say("resuming")
     assert passed_map() == {"a": False, "b": False, "c": False}
+
+    # Normal round advance where a seat spoke after another passed restores with passed=False.
+    engine.post(by_name[engine.status().holder or "a"], "", kind="pass")
+    for _ in range(2):
+        holder = engine.status().holder
+        assert holder is not None
+        engine.post(by_name[holder], "closing round normally")
+    assert engine.status().state == "running"
+    restored_normal = Engine.restore(list(_stored), Limits(), sink=lambda _e: None, clock=FakeClock())
+    assert {s["name"]: s["passed"] for s in restored_normal.status().roster} == {
+        "a": False,
+        "b": False,
+        "c": False,
+    }
 
 
 def test_status_json_exposes_roster_passed_over_http(tmp_path) -> None:
@@ -112,14 +139,14 @@ def test_status_json_exposes_roster_passed_over_http(tmp_path) -> None:
     try:
 
         async def run() -> None:
-            async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
+            async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b, httpx.AsyncClient() as client:
                 await a.join()
                 await b.join()
-                httpx.post(f"{hub.base}/human/line", json={"line": "/start"})
+                await client.post(f"{hub.base}/human/line", json={"line": "/start"})
                 await a.wait_until("your_turn")
                 ok, reply = await a.post("", kind="pass")
                 assert ok, reply
-                status = httpx.get(f"{hub.base}/status").json()
+                status = (await client.get(f"{hub.base}/status")).json()
                 by_name = {s["name"]: s for s in status["roster"]}
                 assert by_name["a"]["passed"] is True
                 assert by_name["b"]["passed"] is False
