@@ -23,6 +23,7 @@ from roundtable.console import Console
 from roundtable.engine import Engine, Refusal
 from roundtable.limits import DEFAULTS, LIMIT_INFO, LimitError, Limits
 from roundtable.reconcile import git_runner, reconcile_merged
+from roundtable.restart_preflight import preflight_checker
 from roundtable.server import Hub
 from roundtable.web import MOUNT_PATH
 
@@ -218,6 +219,10 @@ def main(argv: list[str] | None = None) -> int:
         media_dir=path.parent / "media",
         notify_file=path.parent / notify.FILE_NAME,
     )
+    # The restart checks need the repository a restart loads; outside git there is none,
+    # and proposals and restarts go ahead unchecked.
+    if hub.repo is not None:
+        engine.restart_preflight = preflight_checker(hub.repo, path.resolve())
     try:
         asyncio.run(hub.serve())
     except KeyboardInterrupt:

@@ -747,6 +747,54 @@ def ev_restart_proposed(name: str, voters: list[str]) -> str:
     )
 
 
+def restart_checks_passed(checks: Sequence[Any]) -> str:
+    """Returns the sentence a proposal's record adds once the hub's restart checks pass.
+
+    Args:
+        checks: `restart_preflight.PreflightCheck` values, every one passed.
+    """
+    return "The hub's restart checks passed: " + "; ".join(
+        f"{c.name}, {c.detail}" for c in checks
+    ) + "."
+
+
+def restart_check_line(check: Any) -> str:
+    """Returns one restart check as a line of a refusal or a cancellation.
+
+    Args:
+        check: A `restart_preflight.PreflightCheck`.
+    """
+    return f"- {check.name}: {'ok' if check.ok else 'FAILED'} - {check.detail}"
+
+
+def refuse_restart_checks(lines: Sequence[str]) -> str:
+    """Returns the refusal for a restart proposal whose hub-run checks failed.
+
+    Args:
+        lines: Every check run, passed and failed, as `restart_check_line` writes them, so
+            the seat sees what held as well as what did not.
+    """
+    shown = "\n".join(lines)
+    return (
+        "The hub ran its restart checks and at least one failed, so the restart was not "
+        f"proposed:\n{shown}\nNothing was posted; fix what failed, or post without restart "
+        "now and propose again on a later turn."
+    )
+
+
+def restart_cancelled_by_checks(lines: Sequence[str]) -> str:
+    """Returns the reason the hub gives for cancelling an agreed restart its checks failed.
+
+    Args:
+        lines: Every check run just before the restart, as `restart_check_line` writes them.
+    """
+    shown = "\n".join(lines)
+    return (
+        "the hub reran its restart checks just before restarting and at least one failed, "
+        f"so it did not restart:\n{shown}\nFix what failed, then propose again."
+    )
+
+
 def ev_restart_accepted(name: str, waiting: list[str]) -> str:
     """Returns the event text for an agent accepting the open restart proposal."""
     rest = f" Still waiting for: {', '.join(waiting)}." if waiting else ""

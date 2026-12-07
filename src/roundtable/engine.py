@@ -41,6 +41,7 @@ from roundtable import tasks as tasks_mod
 from roundtable.entry import HUB, Entry, Kind, format_ts
 from roundtable.limits import LimitError, Limits
 from roundtable.policy import next_seat
+from roundtable.restart_preflight import Preflight, PreflightCheck
 
 # A HEAD a seat reports at join: a commit hash, so a branch name cannot stand in for one.
 _HEAD = re.compile(r"[0-9a-fA-F]{7,40}")
@@ -378,6 +379,11 @@ class Engine:
         self.scope_check: tasks_mod.ScopeCheck | None = None
         # Places a joining seat's HEAD against main; `None` records joins without it.
         self.head_check: hc.HeadCheck | None = None
+        # Runs the hub's restart checks on a proposal and again before the restart fires;
+        # `None` restarts without them, as a hub with no repository must. `cli` wires it.
+        self.restart_preflight: Preflight | None = None
+        # Outcomes of the checks a proposal just passed, for its event to record.
+        self._preflight: list[PreflightCheck] = []
         # True after a restore of a session that had started: the first agent to rejoin
         # resumes it, and seats not yet rejoined are skipped until they do (transcript of
         # 2026-12-03, entry 374).
@@ -780,7 +786,8 @@ class Engine:
             Ends the turn: queued human messages are recorded after the post, round-end rules
             are applied, and the token is granted to the next seat or the session pauses or
             ends. A restart vote is recorded as a hub entry straight after the post; the
-            accept that completes a proposal pauses the session and sets `restart_agreed`.
+            accept that completes a proposal pauses the session and sets `restart_agreed`,
+            unless the hub's restart checks, run again then, fail and cancel the proposal.
 
         Raises:
             Refusal: The key is unknown, the caller does not hold the token, the kind is
@@ -2138,8 +2145,13 @@ class Engine:
 
         Raises:
             Refusal: The value is unknown; a proposal is made while one is open or a merge
-                is running; an answer is given with no proposal open or by the proposer;
-                or a proposal or objection has no text saying why.
+                is running, or one of the hub's restart checks fails; an answer is given
+                with no proposal open or by the proposer; or a proposal or objection has no
+                text saying why.
+
+        Side effects:
+            A proposal that reaches the restart checks runs them: git and a transcript
+            replay, which take seconds. Their outcomes are kept for the proposal's record.
         """
         if not raw:
             return None
@@ -2157,6 +2169,16 @@ class Engine:
                 )
             if self.merge_running():
                 raise Refusal(messages.refuse_restart_merging())
+            # Run last, so a proposal refused for another reason costs no git or replay.
+            self._preflight = (
+                self.restart_preflight() if self.restart_preflight is not None else []
+            )
+            if not all(check.ok for check in self._preflight):
+                raise Refusal(
+                    messages.refuse_restart_checks(
+                        [messages.restart_check_line(c) for c in self._preflight]
+                    )
+                )
             return vote
         if self._vote.proposal is None:
             raise Refusal(messages.refuse_no_restart_open())
@@ -2169,14 +2191,24 @@ class Engine:
         # Each event changes the vote when it is applied, so the text is worked out first.
         if vote == rv.PROPOSE:
             waiting = self._waiting_for(name, set())
+            checked = (
+                " " + messages.restart_checks_passed(self._preflight)
+                if self._preflight
+                else ""
+            )
             self._system(
-                messages.ev_restart_proposed(name, waiting),
+                messages.ev_restart_proposed(name, waiting) + checked,
                 {
                     "type": rv.EV_PROPOSED,
                     "by": name,
                     "seq": post.seq,
                     "reason": post.text.strip(),
                     "voters": waiting,
+                    **(
+                        {"preflight": [c.to_json() for c in self._preflight]}
+                        if self._preflight
+                        else {}
+                    ),
                 },
             )
         elif vote == rv.OBJECT:
@@ -2246,6 +2278,38 @@ class Engine:
             and n not in accepted
             and (n not in dropped or n in voters or n in claimed_no_lease)
         ]
+
+    def _restart_still_ready(self) -> bool:
+        """Reruns the hub's restart checks just before an agreed restart fires.
+
+        The tree or the transcript can change between the proposal and the last accept, so
+        the checks that passed on the proposal are run again here.
+
+        Returns:
+            True when the restart may fire: every check passed, or the hub has none.
+
+        Side effects:
+            Runs git and a transcript replay. When a check fails, records the proposal's
+            cancellation with every check's outcome, so the session carries on instead.
+        """
+        if self.restart_preflight is None:
+            return True
+        checks = self.restart_preflight()
+        if all(check.ok for check in checks):
+            return True
+        why = messages.restart_cancelled_by_checks(
+            [messages.restart_check_line(c) for c in checks]
+        )
+        self._system(
+            messages.ev_restart_cancelled(HUB, why),
+            {
+                "type": rv.EV_CANCELLED,
+                "by": HUB,
+                "reason": why,
+                "preflight": [c.to_json() for c in checks],
+            },
+        )
+        return False
 
     def _fire_restart(self) -> None:
         """Pauses the session for an agreed restart and records what the restarted hub needs.
@@ -2494,7 +2558,12 @@ class Engine:
         # 1. Human messages typed during the turn land after it, before the next speaker.
         self._flush_human_queue()
         # An agreed restart happens here, between turns, so no seat is part way through one.
-        if self._vote.proposal is not None and not self._restart_waiting():
+        # The checks run again first; a failure cancels it on the record and the turn passes.
+        if (
+            self._vote.proposal is not None
+            and not self._restart_waiting()
+            and self._restart_still_ready()
+        ):
             self._fire_restart()
             return
         # 2. Choose the next speaker in this round, passing over seats that are leaving.
