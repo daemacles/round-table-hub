@@ -6,14 +6,16 @@ heads down, the hub can ping a phone through KDE Connect. The human turns this o
 the device in the web client; the settings live in a file beside the transcript, which
 `.gitignore` keeps out of the repository, so a device ID is never committed.
 
-The engine decides when; this module holds the settings and runs the command. The command
-runs in the background and its failure is only logged, because a ping that cannot be sent
-must never stall the hub.
+The engine decides when; this module holds the settings and runs the command. An automatic
+ping runs on its own thread and its failure is logged with `kdeconnect-cli`'s error, because
+a ping that cannot be sent must never stall the hub. A test ping, asked for from the web
+client, waits for the command and reports its result (transcript entry 4285).
 """
 
 import json
 import os
 import subprocess
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +25,10 @@ FILE_NAME = "notify.json"
 
 # The text the phone shows.
 MESSAGE = "Table is paused"
+
+# Longest one ping may take, in seconds; KDE Connect answers at once when the phone is
+# reachable, so a longer wait means it is stuck.
+PING_TIMEOUT_S = 15
 
 
 @dataclass(frozen=True)
@@ -94,33 +100,101 @@ def command(settings: Settings) -> list[str] | None:
     return ["kdeconnect-cli", "-d", settings.device, "--ping-msg", MESSAGE]
 
 
+@dataclass(frozen=True)
+class PingResult:
+    """What one ping attempt did.
+
+    Attributes:
+        ok: Whether `kdeconnect-cli` ran and exited 0.
+        code: Its exit status; -1 when it could not run or ran out of time.
+        detail: Its last line of error output, or why it could not run; empty on success.
+    """
+
+    ok: bool
+    code: int
+    detail: str
+
+    def to_json(self) -> dict[str, object]:
+        """Returns the result as `POST /notify/test` sends it."""
+        return {"ok": self.ok, "code": self.code, "detail": self.detail}
+
+
+# A runner takes the command and returns its exit status and error output; injected so a
+# test needs no KDE Connect.
+Runner = Callable[[list[str]], tuple[int, str]]
+
+
+def _run(args: list[str]) -> tuple[int, str]:
+    """Runs a command to completion within `PING_TIMEOUT_S` and returns status and stderr."""
+    done = subprocess.run(
+        args, capture_output=True, text=True, timeout=PING_TIMEOUT_S, check=False
+    )
+    return done.returncode, done.stderr
+
+
+def send(args: list[str], run: Runner | None = None) -> PingResult:
+    """Runs one ping command and reports what happened; never raises.
+
+    Args:
+        args: The command, as `command` builds it.
+        run: Runs it; `None` runs it for real, waiting at most `PING_TIMEOUT_S`.
+    """
+    try:
+        code, err = (run or _run)(args)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return PingResult(False, -1, f"could not run kdeconnect-cli: {exc}")
+    lines = err.strip().splitlines()
+    detail = "" if code == 0 else (lines[-1] if lines else f"exit {code}")
+    return PingResult(code == 0, code, detail)
+
+
+def send_test(path: Path, run: Runner | None = None) -> PingResult:
+    """Sends one ping now to the stored device, whether or not pings are enabled.
+
+    Args:
+        path: The settings file.
+        run: As for `send`.
+
+    Returns:
+        The attempt's result; with no device stored, a failed result saying so, and nothing
+        is run.
+    """
+    device = load(path).device
+    if not device:
+        return PingResult(False, -1, "No device ID is saved; save one first.")
+    return send(command(Settings(True, device)) or [], run)
+
+
 def pinger(
     path: Path,
     warn: Callable[[str], None],
-    run: Callable[[list[str]], object] | None = None,
+    run: Runner | None = None,
+    spawn: Callable[[Callable[[], None]], None] | None = None,
 ) -> Callable[[], None]:
     """Returns the callback the engine calls when the table pauses idle.
 
     Args:
         path: The settings file, read on every call so a change in the web client applies
             to the next pause without a restart.
-        warn: Where a failure to start the command is reported.
-        run: Starts a command without waiting for it; `None` uses `subprocess.Popen`
-            with its output discarded. A test passes its own.
+        warn: Where a ping that fails is reported, with `kdeconnect-cli`'s error, since the
+            human is not watching when it fires.
+        run: As for `send`.
+        spawn: Starts the attempt so the caller does not wait for it; `None` uses a daemon
+            thread. A test passes one that runs it at once.
     """
-    start = run or (
-        lambda args: subprocess.Popen(
-            args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-        )
-    )
+
+    def attempt(args: list[str]) -> None:
+        result = send(args, run)
+        if not result.ok:
+            warn(f"warning: phone ping failed ({result.code}): {result.detail}")
 
     def ping() -> None:
         args = command(load(path))
         if args is None:
             return
-        try:
-            start(args)
-        except OSError as exc:
-            warn(f"warning: cannot ping the phone with kdeconnect-cli: {exc}")
+        if spawn is not None:
+            spawn(lambda: attempt(args))
+        else:
+            threading.Thread(target=attempt, args=(args,), daemon=True).start()
 
     return ping

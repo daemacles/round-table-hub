@@ -425,14 +425,21 @@ entry 4152).
   seat holds a heads-down lease. Heads-down work brings the table back by
   itself, so that pause, and the pause that waits for an automatic heads-down
   seat, send nothing.
-- **What:** `kdeconnect-cli -d <device> --ping-msg "Table is paused"`, started
-  in the background. A command that cannot start is logged as a warning; the
-  hub never waits for it or fails on it.
+- **What:** `kdeconnect-cli -d <device> --ping-msg "Table is paused"`, run on
+  its own thread so the hub never waits for it. A ping that fails, such as one
+  to a paired phone that is not connected, is logged as a warning with
+  `kdeconnect-cli`'s error, since nobody is watching when it fires.
+- **Test ping:** `POST /notify/test` sends one ping now to the saved device,
+  whether or not pings are enabled, and waits for it (Jim, entry 4285). It
+  answers `200` with `{"ok": true, "code": 0, "detail": ""}`, or `502` with the
+  exit code and `kdeconnect-cli`'s last error line; with no device saved it
+  runs nothing and answers `502` saying so.
 - **Settings:** `GET /notify` returns `{"enabled": bool, "device": str}` and
   `PUT /notify` stores the same body and echoes it back. A body that is not a
   boolean and a device ID of letters, digits, `_` and `-` gets `400`. No key is
   needed, as for the other human routes. The hub reads the settings at every
-  pause, so a change applies without a restart.
+  pause, so a change applies without a restart. With no settings file the
+  routes answer `404`.
 - **Storage:** `notify.json` beside the session's transcript, readable by its
   owner only and ignored by git with the transcripts, so a device ID is never
   committed. With no file the ping is off.

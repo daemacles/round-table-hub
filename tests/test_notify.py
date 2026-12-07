@@ -8,6 +8,8 @@ the transcript folder, outside git, so the device ID is never committed.
 """
 
 import stat
+import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -58,12 +60,22 @@ def test_a_round_with_a_message_calls_for_no_ping() -> None:
 # ----- The ping itself -------------------------------------------------------------------------
 
 
+def now(job: Callable[[], None]) -> None:
+    """Runs a ping attempt at once, in place of the background thread."""
+    job()
+
+
 def test_the_ping_runs_kdeconnect_for_the_stored_device_and_nothing_when_off(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / notify.FILE_NAME
     ran: list[list[str]] = []
-    ping = notify.pinger(path, warn=lambda _: None, run=ran.append)
+
+    def ok(args: list[str]) -> tuple[int, str]:
+        ran.append(args)
+        return 0, ""
+
+    ping = notify.pinger(path, warn=lambda _: None, run=ok, spawn=now)
     ping()
     assert ran == []
     notify.save(path, notify.Settings(True, "abc_123"))
@@ -72,16 +84,46 @@ def test_the_ping_runs_kdeconnect_for_the_stored_device_and_nothing_when_off(
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
-def test_a_ping_that_cannot_start_is_a_warning_not_a_failure(tmp_path: Path) -> None:
+def test_a_ping_that_fails_is_logged_with_kdeconnects_error(tmp_path: Path) -> None:
+    # An unreachable phone is the failure Jim hit first (entry 4289); it must not be silent.
     path = tmp_path / notify.FILE_NAME
     notify.save(path, notify.Settings(True, "abc"))
     warned: list[str] = []
 
-    def missing(_args: list[str]) -> None:
+    def unreachable(_args: list[str]) -> tuple[int, str]:
+        return 1, "Error: No such object path '/modules/kdeconnect/devices/abc/ping'\n"
+
+    notify.pinger(path, warned.append, run=unreachable, spawn=now)()
+    assert len(warned) == 1 and "No such object path" in warned[0]
+
+
+def test_a_ping_that_cannot_start_or_hangs_is_a_result_not_a_raise() -> None:
+    def missing(_args: list[str]) -> tuple[int, str]:
         raise FileNotFoundError("kdeconnect-cli")
 
-    notify.pinger(path, warned.append, run=missing)()
-    assert warned and "kdeconnect-cli" in warned[0]
+    def hangs(args: list[str]) -> tuple[int, str]:
+        raise subprocess.TimeoutExpired(args, notify.PING_TIMEOUT_S)
+
+    for run in (missing, hangs):
+        result = notify.send(["kdeconnect-cli"], run)
+        assert not result.ok and result.code == -1 and "kdeconnect-cli" in result.detail
+
+
+def test_a_test_ping_goes_to_the_saved_device_even_when_pings_are_off(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / notify.FILE_NAME
+    ran: list[list[str]] = []
+
+    def ok(args: list[str]) -> tuple[int, str]:
+        ran.append(args)
+        return 0, ""
+
+    assert not notify.send_test(path, ok).ok
+    assert ran == []
+    notify.save(path, notify.Settings(False, "dev9"))
+    assert notify.send_test(path, ok) == notify.PingResult(True, 0, "")
+    assert ran == [["kdeconnect-cli", "-d", "dev9", "--ping-msg", "Table is paused"]]
 
 
 @pytest.mark.parametrize(
