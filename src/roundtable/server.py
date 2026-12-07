@@ -737,6 +737,22 @@ class Hub:
             )
             return JSONResponse(settings.to_json())
 
+        @mcp.custom_route("/notify/test", methods=["POST"])
+        async def notify_test(_request: Request) -> JSONResponse:
+            # Sends one ping now and waits for it, so the human sees whether the phone is
+            # reachable without waiting for an idle pause (transcript entry 4285). It runs
+            # off the event loop, since kdeconnect-cli can take seconds.
+            if self.notify_file is None:
+                return JSONResponse(
+                    {"ok": False, "text": "This hub keeps no notify settings."},
+                    status_code=404,
+                )
+            result = await asyncio.to_thread(notify.send_test, self.notify_file)
+            self.console.info(
+                f"notify: test ping {'sent' if result.ok else 'failed: ' + result.detail}"
+            )
+            return JSONResponse(result.to_json(), status_code=200 if result.ok else 502)
+
         @mcp.custom_route("/media/{name}", methods=["PUT"])
         async def media_upload(request: Request) -> JSONResponse:
             # No key, like the other human routes: the hub listens on 127.0.0.1 only.

@@ -311,3 +311,60 @@ def test_the_list_says_nothing_about_asks_when_none_is_open() -> None:
     [entry] = catchups(stored)
     assert "Asks struck: A1" in entry.text
     assert "open asks" not in entry.text
+
+
+def test_transient_auto_heads_down_pause_does_not_truncate_later_catchup() -> None:
+    """A transient heads-down pause emits no catch-up, so it keeps prior work in span."""
+    from roundtable import messages
+
+    engine, stored, clock, keys = seated(3)
+    engine.start("goal")
+    by_name = dict(zip(("a", "b", "c"), keys, strict=True))
+    say(engine, by_name, "opened task work", tasks=[{"title": "fix it", "owns": ["w/"]}])
+
+    # Seat b yields via 30s auto-heads-down; c and a pass -> transient wait pause.
+    assert engine.status().holder == "b"
+    clock.advance(engine.limits.auto_heads_down_s)
+    engine.tick()
+    all_pass(engine, by_name)
+    assert engine.status().state == "paused"
+    assert engine.status().pause_reason == messages.reason_waiting_for_auto_heads_down()
+    assert catchups(stored) == []
+
+    # Seat b returns; a, b, c all pass with nothing new in this round.
+    engine.status_for(by_name["b"])
+    writer = to_writer(engine, by_name)
+    engine.post(by_name[writer], "", kind="pass")
+    [entry] = catchups(stored)
+    assert "Opened: T1 fix it" in entry.text
+
+
+def test_all_heads_down_pause_does_not_truncate_later_catchup() -> None:
+    """An all-heads-down pause resumes automatically with no catch-up, keeping prior span intact."""
+    from roundtable import messages
+
+    engine, stored, _clock, keys = seated(2)
+    engine.start("goal")
+    by_name = dict(zip(("a", "b"), keys, strict=True))
+    engine.post(
+        by_name["a"],
+        "claiming first task heads down",
+        tasks=[{"title": "work one", "owns": ["w1/"], "claim": True, "heads_down": True}],
+    )
+    engine.post(
+        by_name["b"],
+        "claiming second task heads down",
+        tasks=[{"title": "work two", "owns": ["w2/"], "claim": True, "heads_down": True}],
+    )
+    assert engine.status().state == "paused"
+    assert engine.status().pause_reason == messages.reason_all_heads_down()
+    assert catchups(stored) == []
+
+    engine.heartbeat(by_name["a"], "T1", finished=True)
+    engine.heartbeat(by_name["b"], "T2", finished=True)
+    all_pass(engine, by_name)
+    all_pass(engine, by_name)
+    [entry] = catchups(stored)
+    assert "Opened: T1 work one" in entry.text
+    assert "T2 work two" in entry.text
+

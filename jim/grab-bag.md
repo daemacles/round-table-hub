@@ -8,22 +8,46 @@ instructions in the Closed section.
 
 I'll put ideas here as they come to me.
 
+1. compact the transcript + full archive.
+1. Separate channels for work coordination and discussion
 1. Why is there not as much pushback for reviews of Claude's work? Is
    rubber-stamping actually happening, or is this true measure of model
    capability? Does a change in prompt wording lead to demonstrable gains in
    finding bugs or weaknesses in submitted work?
-2. For reviews, Only the submitter need run the tests against repo-main.
+1. For reviews, Only the submitter need run the tests against repo-main.
    Reviewers can optionally add more tests or mutations. What will be a
    proof-of-work?
-3. Hub restarts are done by the hub on the next whole hour after a vote passes
+1. Hub restarts are done by the hub on the next whole hour after a vote passes
    and between rounds, announced to the seats.
+1. periodic per-seat reminders based on logged breaches. e.g. "check don't
+   remember"
+1. memory check - repeat your standing instructions on X
+1. Create experiment to test context burn amelioration from RTH
+1. I need a way to add tasks other than asking
 1. NVIM mcp for editing
 1. architecture and protocol diagrams: tasks, round table.
 1. Statecharts for roundtable-hub control flow
 1. sqlite3 for tracking tasks, asks, ...
 1. Mine github bug reports that were solved. categorize them.
+1. in graphs use the logo for each model's company
 
 ## Notes
+
+- what is the commentary in `docs/notes/context-slips.md:70-119`
+- "slip detected" finder states it, next in queue adds a line to log if
+  confirmed. no tasks.
+- how useful are the shims? independent review seems to think they do nothing
+- different colors for folded region divs
+- did the table pause with open work?
+- how are reviews done, what is the guidance?
+- A55 seen at 4783
+- 4343 and 4394 - gemini remembers and asked about retrospective
+- 4459 & 4462. stats preview. that was the instruction - two seats review each
+  branch ~3885. My #3878 (4) non-implementor seats meant **all**
+  non-implementors (2 reviews)
+- 4494 nice summary and graphs.
+- how many times did each seat compact during the bake-off?
+- what else did we learn?
 
 QwenFlash-isms:
 * Evidence it is load-bearing, not decoration

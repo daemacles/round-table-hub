@@ -289,14 +289,15 @@ def read_noise_counts(log_path: Path, since: str = "", until: str = "") -> dict:
 
     Returns:
         A dict of `runs` plus per-tag counts (`empty`, `piped`, `retried`,
-        `refused`, `failed`) and `piped_by`, a per-reader tally naming which
-        filters the piped runs ran through. Unparsable lines and records
+        `refused`, `failed`), `piped_by`, a per-reader tally naming which
+        filters the piped runs ran through, and `by_seat`, runs per seat, with
+        records that name none under `unnamed`. Unparsable lines and records
         written before the tags existed count as runs only, so older
         telemetry cannot fake a tag.
     """
     counts = {
         "runs": 0, "empty": 0, "piped": 0, "retried": 0, "refused": 0,
-        "failed": 0, "piped_by": {},
+        "failed": 0, "piped_by": {}, "by_seat": {},
     }
     try:
         lines = log_path.read_text(encoding="utf-8").splitlines()
@@ -316,6 +317,8 @@ def read_noise_counts(log_path: Path, since: str = "", until: str = "") -> dict:
         if until and ms >= _epoch_ms(until):
             continue
         counts["runs"] += 1
+        seat = str(record.get("seat") or "unnamed")
+        counts["by_seat"][seat] = counts["by_seat"].get(seat, 0) + 1
         for tag, key in (
             ("empty", "empty"),
             ("retry", "retried"),
@@ -341,6 +344,11 @@ def format_noise(counts: dict, log_path: Path, span: str) -> str:
         f"{key} {counts[key]}"
         for key in ("runs", "empty", "piped", "retried", "refused", "failed")
     )
+    seats = counts.get("by_seat") or {}
+    if seats:
+        body += "\n  runs by seat: " + ", ".join(
+            f"{name} {n}" for name, n in sorted(seats.items())
+        )
     readers = counts.get("piped_by") or {}
     if readers:
         seen = ", ".join(f"{name} {n}" for name, n in sorted(readers.items()))

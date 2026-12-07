@@ -577,9 +577,17 @@ def run_mutation(
 
 
 def _run_gates(
-    repo: Path, base: str, skip_pytest: bool, jobs: int
+    repo: Path, base: str, skip_pytest: bool, jobs: int, transcript: Path | None = None
 ) -> tuple[GateResult, ...]:
-    """Executes the nine project finish gates in a target repository directory."""
+    """Executes the ten project finish gates in a target repository directory.
+
+    Args:
+        repo: Git repository root directory.
+        base: Comparison base revision for diff gates.
+        skip_pytest: Whether to omit the pytest gate.
+        jobs: Maximum pytest xdist workers.
+        transcript: Optional hub transcript path passed to `check_citations.py`.
+    """
     env = _child_env(repo)
     ruff = _ruff_cmd(repo)
     # `check_bug_patterns.py` resolves ruff from PATH, so give it the same ruff the
@@ -612,6 +620,16 @@ def _run_gates(
                 str(_tool_script(repo, "check_md_tables.py")),
                 "--diff",
                 base,
+            ],
+        ),
+        (
+            "citations",
+            [
+                sys.executable,
+                str(_tool_script(repo, "check_citations.py")),
+                "--diff",
+                base,
+                *(["--transcript", str(transcript)] if transcript is not None else []),
             ],
         ),
         (
@@ -664,6 +682,7 @@ def run_checks(
     jobs: int = 12,
     mutate: tuple[str, str, str] | None = None,
     mutate_tests: Sequence[str] = (),
+    transcript: Path | None = None,
 ) -> CheckReport:
     """Runs gates, git scope checks, and optional copy-aside mutation against a tree or branch.
 
@@ -680,6 +699,7 @@ def run_checks(
         jobs: Maximum pytest xdist workers.
         mutate: Optional `(rel_path, find, replace)` mutation specification.
         mutate_tests: Optional test files or node IDs scoping the mutation pytest run.
+        transcript: Optional hub transcript file passed to `check_citations.py`.
 
     Returns:
         Completed `CheckReport` DTO aggregating all gates, git checks, and mutation outcome.
@@ -695,7 +715,9 @@ def run_checks(
         git = _git_summary(
             root, target="HEAD", base=base, owns=owns, worktree_leaked=False
         )
-        gates = _run_gates(root, base=base, skip_pytest=skip_pytest, jobs=jobs)
+        gates = _run_gates(
+            root, base=base, skip_pytest=skip_pytest, jobs=jobs, transcript=transcript
+        )
         mutation = (
             run_mutation(root, mutate[0], mutate[1], mutate[2], mutate_tests, jobs)
             if mutate is not None
@@ -722,7 +744,9 @@ def run_checks(
             git = _git_summary(
                 wt, target=branch, base=base, owns=owns, worktree_leaked=leaked
             )
-            gates = _run_gates(wt, base=base, skip_pytest=skip_pytest, jobs=jobs)
+            gates = _run_gates(
+                wt, base=base, skip_pytest=skip_pytest, jobs=jobs, transcript=transcript
+            )
             mutation = (
                 run_mutation(wt, mutate[0], mutate[1], mutate[2], mutate_tests, jobs)
                 if mutate is not None
@@ -789,6 +813,12 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="Emit the full CheckReport DTO as JSON instead of the compact text summary.",
     )
     parser.add_argument(
+        "--transcript",
+        type=Path,
+        default=None,
+        help="Optional hub transcript file so citations gate also checks entry numbers.",
+    )
+    parser.add_argument(
         "--mutate-file",
         default=None,
         help="Repository-relative file path for optional copy-aside mutation check.",
@@ -839,13 +869,72 @@ def main(argv: Sequence[str] | None = None) -> int:
             jobs=args.jobs,
             mutate=mutate,
             mutate_tests=args.mutate_test,
+            transcript=args.transcript.resolve() if args.transcript else None,
         )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
-    print(format_report_json(report) if args.json else format_report_text(report))
-    return 0 if report.ok else 1
+    shown = format_report_json(report) if args.json else format_report_text(report)
+    print(shown)
+    code = 0 if report.ok else 1
+    log_own_run(args.repo.resolve(), code, shown, argv)
+    return code
+
+
+def log_own_run(
+    repo: Path, code: int, shown: str, argv: Sequence[str] | None, env: dict | None = None
+) -> bool:
+    """Writes one telemetry record for this run, unless a shim already writes one.
+
+    Seats ran the gates through `check.py`, which no shim wrapped, so the telemetry log
+    held a handful of the runs seats reported (independent review, proposal 5; gold-list
+    task F6, transcript entries 3927 and 3941). Under a shim, `ROUNDTABLE_IN_SHIM` is set
+    and the shim's record already counts this run, so a second would count it twice.
+
+    Args:
+        repo: Repository whose telemetry log, or `ROUNDTABLE_NOISE_LOG`, takes the record.
+        code: This run's exit status.
+        shown: The text this run printed, measured as both raw and emitted output.
+        argv: The arguments the run was given, or `None` for the process's own.
+        env: The environment to read, or `None` for the process's own.
+
+    Returns:
+        True when a record was written. Writing fails open, as the shims' does.
+    """
+    env = os.environ if env is None else env
+    if env.get("ROUNDTABLE_IN_SHIM") == "1":
+        return False
+    filters = _load_tool_filters()
+    lines = len(shown.splitlines())
+    size = len(shown.encode("utf-8"))
+    args = list(argv) if argv is not None else sys.argv[1:]
+    report = filters.ToolReport(
+        tool="check",
+        ok=code == 0,
+        code=code,
+        summary="",
+        details=(),
+        raw_lines=lines,
+        raw_bytes=size,
+        emitted_lines=lines,
+        emitted_bytes=size,
+        filtered=True,
+        argv=" ".join(["check.py", *args])[:200],
+    )
+    filters.append_noise_log(filters.default_log_path(repo), report)
+    return True
+
+
+def _load_tool_filters():
+    """Returns `scripts/tool_filters.py`, loaded from beside this script."""
+    path = Path(__file__).resolve().parent / "tool_filters.py"
+    spec = importlib.util.spec_from_file_location("tool_filters", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault("tool_filters", module)
+    spec.loader.exec_module(module)
+    return module
 
 
 if __name__ == "__main__":

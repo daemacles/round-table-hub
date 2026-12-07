@@ -12,6 +12,7 @@ Prints the report and exits 0; exits 2 when the file has no slip table.
 """
 
 import argparse
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -40,6 +41,33 @@ COLUMNS = (
     "caught",
     "near",
 )
+
+# Human participant who may catch a slip without holding a seat in the Seat column.
+HUMANS = ("Jim",)
+
+# Catcher label used when an automated check or warning caught the slip rather than a participant.
+BY_CHECK = "check"
+
+# Matches a primary seat or human credit such as `Gemini, 857` or `Claude itself`.
+_CREDIT_RE = re.compile(r"\b([A-Z][A-Za-z]+)(?=,\s*#?\d|\s+itself\b)")
+
+# Matches a leading automated check phrase such as `The hub's hash warning` or `hub warning`.
+_LEADING_CHECK_RE = re.compile(
+    r"^\s*(?:(?:the\s+)?hub(?:'s|\s+(?:hash\s+)?(?:warning|check|refusal)\b)|\x60?land\.sh\b)",
+    re.IGNORECASE,
+)
+
+# Trailing follow-up clauses naming someone who corrected or confirmed after the primary catch.
+_FOLLOWUP_RE = re.compile(
+    r"(?:;\s*(?:mechanism\s+)?corrected\s+(?:by|in)|,\s*confirmed\s+(?:from|by)|;\s*corrected\s+in\b).*$",
+    re.IGNORECASE,
+)
+
+# Explicit self-catch markers other than `<Author> itself`, avoiding false matches like `post itself`.
+_SELF_MARK_RE = re.compile(r"\bself-noticed\b|,\s*self\b", re.IGNORECASE)
+
+# Possessive path references like `Jim's repository` that name a workspace rather than a catcher.
+_WORKSPACE_POSSESSIVE_RE = re.compile(r"\b[A-Z][A-Za-z]+'s\s+repositor(?:y|ies)\b")
 
 
 def parse_rows(text: str) -> list[dict[str, str]]:
@@ -81,13 +109,160 @@ def seats(cell: str) -> list[str]:
     return [s.strip() for s in cell.split(",") if s.strip()]
 
 
+def known_names(rows: list[dict[str, str]]) -> list[str]:
+    """Collects known participant names from the parsed slip rows.
+
+    Args:
+        rows: Parsed slip rows returned by `parse_rows`.
+
+    Returns:
+        Deduplicated seat and human names in appearance order.
+    """
+    authors: Counter[str] = Counter()
+    for row in rows:
+        authors.update(seats(row["seat"]))
+    credited = [m for row in rows for m in _CREDIT_RE.findall(row["caught"])]
+    return list(dict.fromkeys([*authors, *HUMANS, *credited]))
+
+
+def catchers(
+    cell: str,
+    names: list[str],
+    row_authors: list[str] | None = None,
+) -> list[str]:
+    """Extracts the primary catchers credited in a row.
+
+    Automated hub warnings or script checks that lead the cell classify as `BY_CHECK` so
+    follow-up attributions such as `hub warning; corrected by QwenFlash` do not become
+    peer catches, while `self-noticed` and trailing `, self` credit each author in
+    `row_authors` without matching `of the post itself`.
+
+    Args:
+        cell: Raw text of the row's Caught by cell.
+        names: Ordered participant names from `known_names`.
+        row_authors: Author seat names for the row, used for unattributed self markers.
+
+    Returns:
+        Unique catcher identifiers in first-mention order, or `[BY_CHECK]` if none match.
+    """
+    primary = _FOLLOWUP_RE.sub("", cell).strip()
+    if _LEADING_CHECK_RE.match(primary):
+        return [BY_CHECK]
+    cleaned = _WORKSPACE_POSSESSIVE_RE.sub("", primary)
+    matches: list[tuple[int, str]] = []
+    for name in names:
+        if match := re.search(rf"(?<!\w){re.escape(name)}(?!\w)", cleaned):
+            matches.append((match.start(), name))
+    matches.sort()
+    found = [name for _pos, name in matches]
+    if row_authors and _SELF_MARK_RE.search(cleaned):
+        for author in row_authors:
+            if author not in found:
+                found.append(author)
+    return found or [BY_CHECK]
+
+
+def caught_by_matrix(rows: list[dict[str, str]]) -> dict[str, object]:
+    """Builds the author-by-catcher counts and self vs peer shares.
+
+    Each author's row counts every slip that names them in Seat against who caught it, so
+    an author's own column counts self-catches and `peer_caught` counts rows caught by
+    another seat or human rather than `BY_CHECK`.
+
+    Args:
+        rows: Parsed slip rows returned by `parse_rows`.
+
+    Returns:
+        Mapping with `authors`, `columns`, `counts`, `totals`, `self_caught`, and
+        `peer_caught`.
+    """
+    author_counts: Counter[str] = Counter()
+    for row in rows:
+        author_counts.update(seats(row["seat"]))
+    authors = [name for name, _count in author_counts.most_common()]
+    names = known_names(rows)
+    pairs: Counter[tuple[str, str]] = Counter()
+    self_caught: Counter[str] = Counter()
+    peer_caught: Counter[str] = Counter()
+    for row in rows:
+        row_authors = seats(row["seat"])
+        row_catchers = catchers(row["caught"], names, row_authors)
+        for author in row_authors:
+            pairs.update((author, catcher) for catcher in row_catchers)
+            if author in row_catchers:
+                self_caught[author] += 1
+            if any(catcher not in (author, BY_CHECK) for catcher in row_catchers):
+                peer_caught[author] += 1
+
+    columns = [name for name in names if any(pairs[(a, name)] for a in authors)]
+    if any(pairs[(a, BY_CHECK)] for a in authors):
+        columns.append(BY_CHECK)
+    return {
+        "authors": authors,
+        "columns": columns,
+        "counts": {
+            author: {col: pairs[(author, col)] for col in columns if pairs[(author, col)]}
+            for author in authors
+        },
+        "totals": dict(author_counts),
+        "self_caught": dict(self_caught),
+        "peer_caught": dict(peer_caught),
+    }
+
+
+def format_caught_by_matrix(rows: list[dict[str, str]]) -> list[str]:
+    """Formats the caught-by matrix as aligned plain-text lines.
+
+    Args:
+        rows: Parsed slip rows returned by `parse_rows`.
+
+    Returns:
+        Header and aligned rows ready to append to the plain-text report.
+    """
+    matrix = caught_by_matrix(rows)
+    authors: list[str] = matrix["authors"]  # type: ignore[assignment]
+    columns: list[str] = matrix["columns"]  # type: ignore[assignment]
+    counts: dict[str, dict[str, int]] = matrix["counts"]  # type: ignore[assignment]
+    totals: dict[str, int] = matrix["totals"]  # type: ignore[assignment]
+    self_caught: dict[str, int] = matrix["self_caught"]  # type: ignore[assignment]
+    peer_caught: dict[str, int] = matrix["peer_caught"]  # type: ignore[assignment]
+
+    headers = ["author", *columns, "total", "self", "peer"]
+    table_rows = [
+        [
+            author,
+            *(str(counts[author].get(col, 0)) for col in columns),
+            str(totals[author]),
+            _share(self_caught.get(author, 0), totals[author]),
+            _share(peer_caught.get(author, 0), totals[author]),
+        ]
+        for author in authors
+    ]
+    widths = [
+        max(len(headers[i]), *(len(r[i]) for r in table_rows))
+        for i in range(len(headers))
+    ]
+
+    def _fmt(cells: list[str]) -> str:
+        parts = [cells[0].ljust(widths[0])]
+        parts.extend(cells[i].rjust(widths[i]) for i in range(1, len(cells)))
+        return "  " + "  ".join(parts)
+
+    lines = [
+        "Caught by vs author (author's own column = self-catch; peer = caught by another):",
+        _fmt(headers),
+    ]
+    lines.extend(_fmt(r) for r in table_rows)
+    return lines
+
+
 def _share(count: int, total: int) -> str:
     """Formats a count with its denominator."""
     return f"{count}/{total}"
 
 
 def report(rows: list[dict[str, str]]) -> str:
-    """Builds the plain-text report: counts by seat, kind and compaction, then flags.
+    """Builds the plain-text report: counts by seat, kind and compaction, flags, catchers.
 
     Args:
         rows: Rows from `parse_rows`.
@@ -111,6 +286,7 @@ def report(rows: list[dict[str, str]]) -> str:
     for kind, c in by_kind.most_common():
         guard = ENFORCED_IN_CODE.get(kind, "prompt only")
         lines.append(f"  {kind}: {_share(c, n)} ({guard})")
+    lines += ["", *format_caught_by_matrix(rows)]
     lines += ["", "Near a compaction:"]
     lines += [f"  {k}: {_share(by_near[k], n)}" for k in ("yes", "no", "unknown")]
     flagged = [

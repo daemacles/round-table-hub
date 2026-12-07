@@ -2226,6 +2226,12 @@ async def run_cdp_assertions(
         assert phone_defaults["device"] == "", phone_defaults
         assert phone_defaults["note"], phone_defaults
 
+        await cdp.eval("document.getElementById('alerts-phone-test').click()")
+        await cdp.wait_until(
+            "!document.getElementById('alerts-phone-test').disabled && "
+            "document.getElementById('alerts-phone-note').textContent.includes('No device ID')"
+        )
+
         await cdp.eval(
             """(() => {
               const dev = document.getElementById('alerts-phone-device');
