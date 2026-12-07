@@ -312,6 +312,37 @@ def review_needs_evidence(task_ids: Sequence[str]) -> str:
     )
 
 
+def review_withheld(speaker: str, verdicts: Sequence[dict[str, Any]]) -> str:
+    """Returns the stand-in for a review entry whose prose a pending reviewer must not read.
+
+    Args:
+        speaker: The reviewer whose verdict is held back.
+        verdicts: The withheld verdicts, each with the task `id` and branch `tip` it judges.
+
+    Returns:
+        The replacement text: it names what waits behind it and how to read it back, and
+        says nothing of the verdict itself.
+    """
+    what = "; ".join(
+        f"{v.get('id', '?')} at `{str(v.get('tip', ''))[:7]}`" for v in verdicts
+    )
+    return (
+        f"{speaker} posted a review verdict on {what}. Its text is withheld while your own "
+        "verdict on that tip is outstanding, so a second hand stays independent: post your "
+        "verdict or pass, then read this entry back with `read_transcript`."
+    )
+
+
+def warn_second_review(task_ids: Sequence[str]) -> str:
+    """Returns the reply note for a verdict that seconds an earlier one and cites nothing."""
+    return (
+        f"Your verdict on {', '.join(task_ids)} seconds an earlier verdict on the same tip "
+        "and cites nothing: name what you read - a file and line such as "
+        "src/roundtable/engine.py:612, a repository path, or the entry you checked - so a "
+        "second hand is worth having."
+    )
+
+
 def refuse_ledger(detail: str, text: str) -> str:
     """Returns the refusal for ledger actions that break a rule, with the post text back.
 

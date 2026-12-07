@@ -85,7 +85,7 @@ def test_a_hub_runs_the_checks_it_was_given_and_the_defaults_otherwise(
     """The seam step 1 exists for: what every post is checked against is chosen at the hub.
 
     A caller that replaces the list gets its own lines in the reply, and a hub built
-    without one still runs the five defaults in order. Neither half is provable from the
+    without one still runs the six defaults in order. Neither half is provable from the
     hub tests, which always start a real hub from the command line.
     """
     seen: list[str] = []
@@ -100,7 +100,7 @@ def test_a_hub_runs_the_checks_it_was_given_and_the_defaults_otherwise(
 
     assert [check(one) for check in hub.post_checks] == ["noted"]
     assert seen == ["a post"]
-    assert len(Hub(engine, Console(tmp_path / "other.log"), port=0, web=False).post_checks) == 5
+    assert len(Hub(engine, Console(tmp_path / "other.log"), port=0, web=False).post_checks) == 6
 
 
 # ----- A restart vote written in prose ----------------------------------------------------------
