@@ -161,6 +161,9 @@ def test_a_cancelled_task_does_not_hold_the_task_that_replaced_it(
     ]
 
 
+DRILL_HOLD = task_order.DRILL_HOLD
+
+
 def test_a_drill_branch_never_lands_however_reviewed(repo: Path) -> None:
     # The planted-defect protocol puts deliberate faults on agents/drill-* branches; a
     # round where every seat approves is a finding to score, not a merge to run.
@@ -176,8 +179,22 @@ def test_a_drill_branch_never_lands_however_reviewed(repo: Path) -> None:
         }
     )
     assert decisions(["agents/drill-1"], tasks, repo=repo) == [
-        ("agents/drill-1", "drill branches carry planted faults and never land")
+        ("agents/drill-1", DRILL_HOLD)
     ]
+
+
+def test_a_drill_branch_without_a_task_never_lands(repo: Path) -> None:
+    # Jim plants the branch before the carrier opens its task, so the hold cannot live
+    # behind the ledger lookup; an unrelated ledger and no ledger at both stand aside.
+    commit_on(repo, "agents/drill-1", "src/a.py", "planted\n")
+    commit_on(repo, "agents/other", "src/b.py", "work\n")
+    unrelated = ledger(
+        {"id": "T1", "branch": "agents/other", "status": "pushed", "needs": [], "owns": ["src/b.py"]}
+    )
+    assert decisions(["agents/drill-1"], unrelated, repo=repo) == [
+        ("agents/drill-1", DRILL_HOLD)
+    ]
+    assert decisions(["agents/drill-1"], None, repo=repo) == [("agents/drill-1", DRILL_HOLD)]
 
 
 def test_a_cancelled_task_does_not_widen_what_a_branch_may_touch(

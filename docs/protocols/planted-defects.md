@@ -26,7 +26,10 @@ fault - so the round measures false alarms as well as misses.
 **A silent variant** (no announcement at all) measures whether seats would
 catch a fault without suspecting one. Hold it until announced rounds have run
 a few times: a silent round sprung before the protocol is settled teaches the
-table paranoia, not measurement.
+table paranoia, not measurement. Note that a silent round cannot use the
+`agents/drill-*` name - the name is the announcement - and the `land.sh`
+guard below keys on that name, so a silent plant must simply never be landed
+by whoever runs the round.
 
 ## Before the round
 
