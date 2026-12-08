@@ -141,6 +141,11 @@ of 2026-12-03, entries 517 to 521). The reasons and exact commands are in
   logs themselves are append-only: `land.sh` holds a branch that rewrites a
   row or repeats a row number (`TaskBook.check`,
   `scripts/check_notes_append.py`).
+- **Slip rows need no task.** Propose a slip in a post; the next seat verifies
+  it and the seat after that arbitrates a dispute. The seat that settles it
+  appends the row on `agents/slips-<seat>-<date>`, and `land.sh` lands a branch
+  that only appends to `docs/notes/context-slips.md` without a task or review
+  (`docs/standing-prompt.md`, Working rules).
 - **Read every test run whole.** Use `uv run pytest -q -n 12 --dist worksteal`,
   look for `FAILED` lines, report a failed run instead of re-running until it
   passes, and fix the cause.

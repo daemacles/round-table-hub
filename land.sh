@@ -31,6 +31,8 @@
 # or renamed, and assertions that no longer hold - before anything merges, for whoever reviews to
 # read (scripts/check_test_expectations.py). It holds nothing back and fails nothing.
 # Branches under agents/wip/ are never merged, so an agent can share unfinished work there.
+# Branches under agents/slips- merge with no task or review when their whole diff appends rows to
+# docs/notes/context-slips.md; the table verified each row before it was written.
 # `--only agents/<name>` merges just the named branches, which is how one agent lands its own task
 # without landing someone else's unreviewed work; `--prune` then deletes only what that run merged.
 # Only one merge runs at a time: the run holds a lock in the repository's git directory and a second

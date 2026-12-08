@@ -181,6 +181,51 @@ def _group_by_branch(by_id: dict[str, dict]) -> dict[str, list[dict]]:
 # task names it yet: Jim plants the branch before the carrier opens the task.
 DRILL_HOLD = "drill branches carry planted faults and never land"
 
+# Verified slip rows land with no ledger task: the seats verify each row at the table before it is
+# appended, which stands in for the review a task would carry (Jim, entries #6331, #6338 and #6456).
+# Only a pure append to the slips log qualifies, so the exemption cannot carry any other change.
+SLIPS_PREFIX = "agents/slips-"
+SLIPS_LOG = "docs/notes/context-slips.md"
+
+
+def slips_hold(branch: str, main_ref: str, repo: Path) -> str | None:
+    """Says why a slip-rows branch may not land without a task, or nothing when it may.
+
+    Fails closed, unlike the ownership check: this rule waives review, so a branch it cannot read
+    is held rather than let through.
+
+    Args:
+        branch: A branch whose name starts with the slip-rows prefix.
+        main_ref: The ref the three-dot diff runs against, normally `main`.
+        repo: Repository to run git in.
+
+    Returns:
+        A reason to hold the branch, or `None` when its whole diff adds lines to the slips log.
+    """
+    try:
+        out = subprocess.run(
+            ["git", "diff", "--numstat", f"{main_ref}...{branch}"],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError) as exc:
+        return f"cannot read the diff of a slip-rows branch ({exc}), so it is held"
+    rows = [line.split("\t") for line in out.splitlines() if line]
+    others = sorted(path for _added, _deleted, path in rows if path != SLIPS_LOG)
+    if others:
+        return (
+            f"a slip-rows branch may change only {SLIPS_LOG}, but it also changes "
+            f"{', '.join(others)}; declare a task for that work"
+        )
+    if not rows:
+        return f"a slip-rows branch with no change to {SLIPS_LOG} has nothing to land"
+    _added, deleted, _path = rows[0]
+    if deleted != "0":
+        return f"a slip-rows branch may only append to {SLIPS_LOG}, but it removes {deleted} line(s)"
+    return None
+
 
 def _branch_hold(
     tasks: list[dict], branch: str, main_ref: str, repo: Path
@@ -402,6 +447,13 @@ def order(
     for branch, _date in rows:
         if branch.startswith("agents/drill-"):
             decisions.append((branch, DRILL_HOLD))
+            continue
+        if branch.startswith(SLIPS_PREFIX):
+            slips = slips_hold(branch, main_ref, repo)
+            if slips:
+                decisions.append((branch, slips))
+            else:
+                eligible.append(branch)
             continue
         tasks = by_branch.get(branch)
         if not tasks:

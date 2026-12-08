@@ -856,3 +856,45 @@ def test_a_branch_no_task_names_still_lands_when_reviews_are_not_checked(repo: P
     assert decisions(["agents/stray"], ledger({"id": "T1", "branch": "agents/x"}), repo=repo) == [
         ("agents/stray", None)
     ]
+
+
+# ----- Slip rows land without a task -------------------------------------------------------------
+
+SLIPS_LOG = task_order.SLIPS_LOG
+_LOG_BASE = "| # | Seat |\n|---|---|\n| 1 | Claude |\n"
+
+
+@pytest.fixture
+def slips_repo(repo: Path) -> Path:
+    """The base repository with a slips log already on `main`."""
+    commit_on(repo, "main", SLIPS_LOG, _LOG_BASE)
+    return repo
+
+
+# The reviewed-ledger rule holds an untasked branch; the slip-rows exemption lets an
+# append to the slips log through it, with or without a ledger, and nothing else.
+def test_a_slip_rows_branch_that_only_appends_lands_with_no_task(slips_repo: Path) -> None:
+    commit_on(slips_repo, "agents/slips-claude-1208", SLIPS_LOG, _LOG_BASE + "| 2 | Gemini |\n")
+    unrelated = ledger({"id": "T1", "branch": "agents/other", "status": "claimed", "needs": []})
+    branch = "agents/slips-claude-1208"
+    assert decisions([branch], unrelated, repo=slips_repo, check_reviews=True) == [(branch, None)]
+    assert decisions([branch], None, repo=slips_repo, check_reviews=True) == [(branch, None)]
+
+
+def test_a_slip_rows_branch_that_removes_a_row_is_held(slips_repo: Path) -> None:
+    commit_on(slips_repo, "agents/slips-claude-1208", SLIPS_LOG, "| # | Seat |\n|---|---|\n")
+    held = dict(decisions(["agents/slips-claude-1208"], None, repo=slips_repo))
+    assert "removes 1 line" in (held["agents/slips-claude-1208"] or "")
+
+
+def test_a_slip_rows_branch_that_touches_another_file_is_held(slips_repo: Path) -> None:
+    commit_on(slips_repo, "agents/slips-claude-1208", SLIPS_LOG, _LOG_BASE + "| 2 | Gemini |\n")
+    commit_on(slips_repo, "agents/slips-claude-1208", "src/a.py", "smuggled\n")
+    held = dict(decisions(["agents/slips-claude-1208"], None, repo=slips_repo))
+    assert "src/a.py" in (held["agents/slips-claude-1208"] or "")
+
+
+def test_a_slip_rows_branch_with_no_change_to_the_log_is_held(slips_repo: Path) -> None:
+    git(slips_repo, "branch", "agents/slips-claude-1208", "main")
+    held = dict(decisions(["agents/slips-claude-1208"], None, repo=slips_repo))
+    assert held["agents/slips-claude-1208"] is not None

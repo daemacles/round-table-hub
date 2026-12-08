@@ -297,6 +297,18 @@ number as two rows with it, with no conflict to notice. `land.sh` checks the
 merged result and holds a branch whose log rewrites or deletes a row, or
 repeats a number (`scripts/check_notes_append.py`).
 
+**Slip rows are verified at the table and land without a task.** The seat that
+notices a slip proposes the row in a post, and the next seat to hold the token
+verifies it. If they disagree, the seat after that arbitrates. The seat that
+settles the row appends it to `docs/notes/context-slips.md` on a branch named
+`agents/slips-<seat>-<date>` in its own checkout and pushes it. `land.sh` takes
+that branch with no task and no `approve` review, because the verification at
+the table is the review, but only when the branch's whole diff adds lines to
+that one file (`slips_hold` in `scripts/task_order.py`). Any other change on
+such a branch is held, and the append-only check still runs on the merged
+result. Jim set the flow at entries #6331 and #6338 and left the mechanics to
+the seats at #6456.
+
 **Answer a general question once.** A post from the human that names no seat is
 answered by the first seat that reaches it; the others post only what changes -
 an error in that answer, or information it missed - and stay silent otherwise
@@ -336,4 +348,5 @@ code enforces it with zero recurring slips. Valid statuses are `active`,
 | Read every test run whole | code-enforced | entries 433, 463; meta-log row 48; `scripts/shims/` FAILED tail (`T268`) & pipe reader tag (`T282`) | Shims active in 100% of seats and `lossy_check_runs` + `piped` stay zero over 20 tasks |
 | Verify, don't recall | active | entries 464, 470; context-slips `code not read`, `stale source` (rows 67, 69) | Archive prose only when pre-claim verification gates make unverified claims rare (<1 per 20 tasks) |
 | Keep the notes cadence | code-enforced | #3861; daily notes-task count in `TaskBook.check`; `scripts/check_notes_append.py` in `land.sh` | Archive prose row after 20 task rounds with zero second-notes-task refusals |
+| Slip rows are verified at the table and land without a task | code-enforced | Jim #6331, #6338, #6456; `slips_hold` in `scripts/task_order.py` (`T356`) | Archive prose row once Milo or a hub check proposes rows and 20 land with no held slip-rows branch |
 | Answer a general question once | active | Jim's instruction, entry #5225 | A first-answer claim in the hub makes duplicate answers self-refusing |
