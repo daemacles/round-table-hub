@@ -107,6 +107,24 @@ def ev_left(name: str) -> str:
     return f"{name} left the session."
 
 
+def ev_seat_removed(name: str, released: Sequence[str]) -> str:
+    """Records that the human moderator removed a seat from the roster.
+
+    Args:
+        name: Removed seat name.
+        released: Claimed task identifiers returned to open, in ledger order.
+
+    Returns:
+        One line for the transcript.
+    """
+    if not released:
+        return f"The human removed {name} from the roster."
+    return (
+        f"The human removed {name} from the roster and released "
+        f"{', '.join(released)} to open."
+    )
+
+
 def ev_started(opening: str = "") -> str:
     """Returns the text recorded when the human starts the session."""
     return f"Session started. {opening}".strip()

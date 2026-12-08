@@ -23,7 +23,7 @@ from roundtable.entry import Entry, Kind
 
 # Event types that start a lease, and that end one.
 EV_START = "heads_down"
-EV_ENDS = frozenset({"heads_down_end", "lease_expired", "tasks_released"})
+EV_ENDS = frozenset({"heads_down_end", "lease_expired", "tasks_released", "leave"})
 
 
 @dataclass

@@ -85,6 +85,11 @@ COMMANDS: tuple[Command, ...] = (
         "/release <task>",
         "Return a claimed or pushed task to open immediately, keeping its branch",
     ),
+    Command(
+        "/remove",
+        "/remove <seat>",
+        "Remove a seat from the roster, release its claimed tasks, and drop its kept key",
+    ),
     Command("/end", "/end", "End the session for good"),
     Command(
         "/restart",
@@ -167,6 +172,10 @@ def handle_line(engine: Engine, line: str) -> Reply:
                 if not rest:
                     return Reply(False, "Usage: /release <task>.")
                 return Reply(True, engine.release_task(rest))
+            case "/remove":
+                if not rest:
+                    return Reply(False, "Usage: /remove <seat>. /who lists seats.")
+                return Reply(True, engine.remove_seat(rest))
             case "/done":
                 return done_text(engine, rest)
             case "/msg":

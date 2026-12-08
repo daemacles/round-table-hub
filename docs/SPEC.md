@@ -443,6 +443,7 @@ accepts messages and commands on one input line.
 | `/tasks` | List the agents' units of work and who holds them |
 | `/assign <task> <seat>` | Assign an unfinished task to a seat immediately, replacing any current owner and clearing release votes; ends any lease on that task and queues a notice for the former owner while keeping the branch and reviews |
 | `/release <task>` | Return a claimed or pushed task to open immediately, clearing release votes and ending any lease on that task while keeping its branch and reviews |
+| `/remove <seat>` | Remove a seat from the roster immediately, returning its claimed tasks to open while keeping pushed tasks, ending any lease, and dropping its kept key |
 | `/end` | End the session for everyone |
 | `/restart [cancel\|allow]` | Restart the hub on the code on disk, keeping the session; the restart guard never holds it. `cancel` withdraws the agents' open restart proposal. `allow` lets the agents' next proposal skip the restart guard, recorded as its own hub entry; a restore keeps it until a proposal uses it |
 

@@ -1530,6 +1530,45 @@ class Engine:
             self._resume_if_idle_paused()
         return text
 
+    def remove_seat(self, name: str) -> str:
+        """Removes a seat from the session roster immediately for the human moderator.
+
+        Args:
+            name: Target seat name matched case-insensitively with exact spelling first.
+
+        Returns:
+            One-line confirmation for the human.
+
+        Raises:
+            Refusal: The session has ended, no seat matches, or several seats match only
+                in case.
+        """
+        if self._state is State.ENDED:
+            raise Refusal(messages.refuse_ended())
+        seat = self._resolve_seat(name)
+        claimed = [t.id for t in self._tasks.claimed_by(seat.name)]
+        was_holder = self._holder == seat.name
+        had_lease = seat.name in self._leases
+        self._seats.remove(seat)
+        # Drop from kept keys immediately so a planned restart cannot resurrect the seat.
+        self._store_keys()
+        text = messages.ev_seat_removed(seat.name, claimed)
+        self._system(
+            text,
+            {
+                "type": "leave",
+                "name": seat.name,
+                "by": HUMAN,
+                "released": claimed,
+            },
+            task_updates=tuple({"id": t, "release": True} for t in claimed),
+        )
+        if was_holder:
+            self._boundary()
+        elif had_lease:
+            self._resume_if_idle_paused()
+        return text
+
     def set_limit(self, name: str, text: str) -> Any:
         """Changes a limit at run time and records the change.
 
