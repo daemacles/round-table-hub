@@ -401,6 +401,7 @@ class Hub:
                 last_pause_seq=self.engine.last_pause_seq(seq),
                 merged_tasks=merged,
                 latest_return=self.engine.latest_return(name, seq),
+                stretch_returns=self.engine.stretch_returns(name, seq),
                 task_statuses=statuses,
             )
             notes = messages.ReplyNotes(

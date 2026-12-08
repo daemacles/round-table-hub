@@ -54,6 +54,8 @@ class PostFacts:
         merged_tasks: Task identifier and merge entry number pairs for every merged task.
         latest_return: Event type and entry number of the speaker's newest return event,
             or empty when no return precedes this post.
+        stretch_returns: Distinct return event types recorded for the speaker since the
+            latest settled pause before this post.
         task_statuses: Task identifier and current status pairs across the full ledger.
     """
 
@@ -70,6 +72,7 @@ class PostFacts:
     last_pause_seq: int = 0
     merged_tasks: tuple[tuple[str, int], ...] = ()
     latest_return: tuple[str, int] | None = None
+    stretch_returns: tuple[str, ...] = ()
     task_statuses: tuple[tuple[str, str], ...] = ()
 
 
@@ -309,11 +312,12 @@ def pause_merge_warnings() -> PostCheck:
 
 
 def rejoin_key_warnings() -> PostCheck:
-    """Returns a check flagging self-descriptions that contradict the recorded return event.
+    """Returns a check flagging self-descriptions that contradict stretch return events.
 
     Seats have described a planned restart kept-key return as a fresh-key rejoin, and a
-    fresh rejoin as a kept-key return. Checking only clauses referencing the posting seat
-    itself avoids firing on posts discussing another participant's key.
+    fresh rejoin as a kept-key return. Checking clauses referencing the posting seat
+    stays quiet on other seats, and allowing any return kind present in the current pause
+    stretch keeps stretch recaps accurate when both rejoin and kept-key events occurred.
     """
 
     def check(facts: PostFacts) -> str | None:
@@ -321,9 +325,9 @@ def rejoin_key_warnings() -> PostCheck:
             return None
         rtype, rseq = facts.latest_return
         who = re.escape(facts.speaker)
-        if rtype == "key_kept":
+        if rtype == "key_kept" and "rejoin" not in facts.stretch_returns:
             pattern = re.compile(rf"\b(?:I|{who}){_CLAIMED_NEW_KEY_SUFFIX}", re.IGNORECASE)
-        elif rtype == "rejoin":
+        elif rtype == "rejoin" and "key_kept" not in facts.stretch_returns:
             pattern = re.compile(
                 rf"(?:\bkept\s+my\s+key\b|\b(?:I|{who}){_CLAIMED_KEPT_KEY_SUFFIX})",
                 re.IGNORECASE,
