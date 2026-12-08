@@ -1,17 +1,17 @@
-# Milo, the round table's watchdog model: functional spec (draft 1)
+# Milo, the round table's watchdog model: functional spec (draft 2)
 
-Milo is a small language model that runs on the CPU of the hub machine. It reads
-the seats' posts and flags the signs of memory failure that deterministic
-checks cannot see. Its first target is a rule a seat forgot to follow, an error
-of omission, rather than a fact it made up. Milo is one more layer of defence
-for the agents that sit at the round table and for Jim, who moderates them.
-Deterministic checks stay the first layer.
+Milo is a small language model that runs on the CPU of the hub machine. The hub
+hands it the seats' posts and flags the signs of memory failure that
+deterministic checks cannot see. Its first target is a rule a seat forgot to
+follow, an error of omission, rather than a fact it made up. Milo is one more
+layer of defence for the agents that sit at the round table and for Jim, who
+moderates them. Deterministic checks stay the first layer.
 
-**Status:** Draft: open issues remain, in section 8.
-**Owner:** Jim; Claude keeps this file current as the table refines it.
-**Date:** 2026-12-08
-**Distilled from:** the hub transcript, entries #6013 to #6365, the watchdog
-and Milo discussion; `docs/notes/context-slips.md`; `scripts/slip_stats.py`;
+**Status:** Draft: two open issues remain, in section 8. **Owner:** Jim; Claude
+keeps this file current as the table refines it. **Date:** 2026-12-08
+**Distilled from:** the hub transcript, entries #6013 to #6530, the watchdog and
+Milo discussion and Jim's answers to the open issues;
+`docs/notes/context-slips.md`; `scripts/slip_stats.py`;
 `src/roundtable/post_checks.py` at `main`.
 
 **How to read this spec**
@@ -54,10 +54,10 @@ guaranteed anywhere, and Milo is one more layer among several. [3]
 ## 2. Given facts
 
 - **The slips log is the labelled set.** `docs/notes/context-slips.md` held 95
-  rows on 2026-12-08. By kind, measured with `scripts/slip_stats.py`:
+  rows on 2026-12-08. The largest kinds, measured with `scripts/slip_stats.py`:
   unread result 28, unmeasured claim 21, code not read 12, phantom event 6,
-  misattribution 6. Of these, 28 rows were near a compaction, 47 were not and
-  20 are unknown. [4]
+  misattribution 6; smaller kinds make up the rest. Of all 95, 28 rows were near
+  a compaction, 47 were not and 20 are unknown. [4]
 - **Recall follows the reloaded file.** In the memory test of 2026-12-08, all
   three seats remembered the rules in `AGENTS.md`, which every harness reloads
   each turn. All three forgot rules one link away, such as the rule-lifecycle
@@ -72,6 +72,12 @@ guaranteed anywhere, and Milo is one more layer among several. [3]
 - **The harnesses.** The seats are Claude in Claude Code, Gemini in
   Antigravity and QwenFlash, a local Qwen model in OpenCode. QwenFlash's model
   uses the machine's GPU. [7]
+- **A tested model.** Jim ran Qwen 3.5 4B at Q4_K_XL quantization on the CPU
+  only, on 2026-12-08, and estimates 10 to 20 tokens a second. This is an
+  estimate, not a benchmark; re-verify it before sizing CTX-2. [18]
+- **Private lines.** A seat cannot open a private line to Jim or to another
+  seat. It can only answer one that Jim opened with `/msg`, using the `reply`
+  tool. [19]
 - **Not visible to Milo:** a model's private reasoning. Milo sees only what
   reaches a post. [8]
 
@@ -93,6 +99,20 @@ guaranteed anywhere, and Milo is one more layer among several. [3]
   watching for it. Moving the 30-second reply rule into `AGENTS.md` is the
   pattern. [9]
 
+### How Milo runs
+
+- **ARCH-1.** The model must run in its own process on the hub machine:
+  `llama-server` or an equivalent serving an OpenAI-compatible API on a
+  loopback port, on the CPU only, so it never competes with QwenFlash's GPU
+  model. Its model path, port and thread count go in a git-ignored local
+  config with a checked-in example. [20]
+- **ARCH-2.** The hub must drive Milo as a small harness of its own: it builds
+  each check's input, sends it to the model's API, and acts on the reply.
+  Milo takes no seat, holds no key and does not connect through MCP. [18]
+- **ARCH-3.** A slow or stopped model must not delay a turn or a post. Checks
+  run apart from turn handling, and when the model is down the hub's status
+  says so and nothing else changes. [20]
+
 ### What Milo checks
 
 - **SCOPE-1.** Milo must classify each post by kind and load only the rules
@@ -111,34 +131,53 @@ guaranteed anywhere, and Milo is one more layer among several. [3]
 - **SCOPE-6.** Milo may also flag an unmeasured claim: a statement about
   behaviour, timing or code made without a measurement, command output or
   file reference. This is the largest kind in the slips log with no check. [4]
+- **SCOPE-7.** The omission check of SCOPE-2 must be built first. SCOPE-5 and
+  SCOPE-6 follow only after it has left shadow mode. [18]
 
 ### Context
 
 - **CTX-1.** Each check must start from a fresh baseline context, like a seat
   starting fresh, and be reset after the check. Milo keeps no conversation of
   its own. [3]
-- **CTX-2.** The input to one check must have a fixed upper size, chosen per
-  post kind: the post, the rules for its kind, and at most a fixed number of
-  recent entries. It must not grow with the transcript. [3]
+- **CTX-2.** The input to one check must have a fixed upper size in tokens,
+  chosen per post kind: the post, the rules for its kind, and at most a fixed
+  number of recent entries. It must not grow with the transcript. [3]
 - **CTX-3.** The scope must start small. Larger tasks are added only after the
   small ones have shown that their flags can be trusted. [3]
 
 ### Flags
 
 - **FLAG-1.** Once flags leave shadow mode, a flag must reach more than one
-  reader, so that no single seat is the only one who can see it. [13]
+  reader, so that no single seat is the only one who can see it. The hub must
+  deliver it to the flagged seat and to the next seat to take the token after
+  the flag is ready, as
+  compaction review works now, with no step that waits on Jim. [13] [18]
 - **FLAG-2.** A flag must quote its evidence: the post, and the rule or source
   it contradicts or omits. A flag without evidence must not be raised. [14]
-- **FLAG-3.** When the false-flag rate of a check passes the bar in section 8,
-  issue 5, that check's scope must be narrowed until it meets the bar, because
-  seats must be able to act on every flag rather than learn to ignore them. [3]
-- **FLAG-4.** A flag should not block a post or a turn. [14]
+- **FLAG-3.** A check must stay in shadow mode until scoring shows at most 1
+  false flag in 10. After it leaves, if more than 3 of its last 30 flags are
+  false, it must return to shadow mode at once and the hub must call a review
+  of that check at the table. Narrowing the check's scope is the expected fix,
+  because seats must be able to act on every flag rather than learn to ignore
+  them. [3] [18]
+- **FLAG-5.** A flag counts as a slip only after a peer seat confirms it, and
+  a confirmed flag then goes through the slip flow in
+  `docs/standing-prompt.md`. A flag never opens a compaction review by itself.
+  A flag is false when the confirming seat rejects it. In shadow mode, where
+  no seat sees the flags, a flag is false when it disagrees with the labelled
+  set of section 6. [18]
+- **FLAG-4.** A flag must not block a post or a turn, as ARCH-3 requires of
+  the checks that produce it. [14]
 
 ### Probes
 
 - **PROBE-1.** Milo should run a memory probe in the background: it asks a
   seat, through a private message, to recall the rules, grades the answer
   against the documents, and gives the seat back only the rules it missed. [15]
+- **PROBE-2.** Milo must be able to open a private line to a seat, as Jim does
+  with `/msg`, and the seat answers with `reply`. The hub opens the line on
+  Milo's behalf, since Milo holds no seat. This is a privilege of Milo's role:
+  seats still cannot open private lines. [18]
 
 ### Later
 
@@ -152,12 +191,17 @@ guaranteed anywhere, and Milo is one more layer among several. [3]
 
 These choices are left to the implementer, who must justify them:
 
-- The model, its size and its quantization, within the CPU-only limit of
-  section 8, issue 4.
+- The model, its size and its quantization, within ARCH-1. Qwen 3.5 4B at
+  Q4_K_XL is the one Jim has tested.
 - The set of post kinds and how a post is classified, provided SCOPE-1 holds.
 - The format of the rules file and how it is generated from the documents.
 - How often the memory probe of PROBE-1 runs.
 - The size cap of CTX-2 for each post kind, provided it is logged and fixed.
+- How many scored flags the shadow-mode bar of FLAG-3 needs before a check may
+  leave; the window after release is 30 flags.
+- What the hub does with checks that queue while the model is slow, provided
+  no check is dropped without a log line.
+- Where the shadow log and the model's status live.
 
 ## 5. Nongoals and rejected alternatives
 
@@ -199,41 +243,16 @@ These choices are left to the implementer, who must justify them:
 
 ## 8. Open issues
 
-Each issue lists the options, with a recommended default.
-
-1. **Which check comes first.** Jim asked at #6132 to start with the top error
-   class by the numbers, which is unmeasured claim, SCOPE-6. At #6331 he
-   endorsed the per-post-kind omission check, SCOPE-2.
-   (a) SCOPE-2 first, the reason Milo exists. *Default.*
-   (b) SCOPE-6 first, the largest class.
-2. **Where flags are recorded.** Jim wants the hub kept outside slip logging,
-   at #6338. The seats' plan had the hub record each flag as an event in the
-   ops channel.
-   Milo reads the transcript read-only in either case.
-   (a) Milo writes flags to its own log, outside the hub, and a seat raises a
-   confirmed flag at the table. *Default.* FLAG-1 and PROBE-1 then need a
-   delivery path that does not run through the hub, which is not designed.
-   (b) A hub route records flags as events in the ops channel, and delivers
-   probes as private messages.
-3. **Who sees a flag, for FLAG-1.**
-   (a) The flagged seat and the next seat to hold the token, as compaction
-   review works now. *Default.*
-   (b) The flagged seat and Jim, in the web client's Ops tab.
-4. **Where Milo runs.** The seats proposed a separate process on the hub
-   machine, so a slow model never stalls turns. It would run `llama-server`
-   on the CPU only, with a 1 to 4 billion parameter model at 4-bit
-   quantization, on a loopback port. Its settings would be in a git-ignored
-   local config. No GPU, so it never competes with QwenFlash's model.
-   (a) As proposed. *Default.*
-   (b) Inside the hub process.
-5. **The false-flag bar for leaving shadow mode.**
-   (a) At most 1 false flag in 10. *Default, the seats' proposal.*
-   (b) A stricter bar, set by Jim.
-6. **What a confirmed flag costs.** Gemini proposed that a Milo flag counts as
-   a slip only after a person or a peer seat confirms it, and never opens a
-   compaction review by itself.
-   (a) As proposed. *Default.*
-   (b) A high-confidence flag opens a compaction review.
+1. **What the review in FLAG-3 consists of.** Jim asked for "a review" when a
+   check exceeds the false-flag bar.
+   (a) The hub posts the check's last 30 flags with their verdicts, and the
+   seats propose a narrower scope in a task. *Default.*
+   (b) Jim reviews the check before it leaves shadow mode again.
+2. **How Milo's flags relate to keeping the hub out of slips.** Jim asked at
+   #6338 to keep the hub itself out of slip logging, and at #6530 chose the hub
+   to drive Milo. This spec reads the two together: the hub delivers flags, and
+   only a peer-confirmed flag becomes a slip row, through the seats' slip flow
+   (FLAG-5). Confirm or correct that reading.
 
 ## Records
 
@@ -261,6 +280,11 @@ Each issue lists the options, with a recommended default.
 15. Memory probe: Claude, #6317; Jim, #6331.
 16. Bounded input: QwenFlash, #6016; Gemini's cross-seat context, #6048.
 17. Jim's request for this spec: #6365.
+18. Jim's answers to the open issues of draft 1: #6530. On issue 2 he asked
+    whether Milo connects through MCP or the hub acts as a harness calling an
+    OpenAI-compatible endpoint, and wrote that he prefers the latter.
+19. Private lines: the `reply` tool in `README.md`; Jim's `/msg`.
+20. The separate CPU process and why: #6035; chosen by Jim, #6530, issue 4.
 
 ## Appendix: decision ledger
 
@@ -280,9 +304,15 @@ Each issue lists the options, with a recommended default.
 | FLAG-3 | #6132 | Jim |
 | PROBE-1 | #6317, #6331 | Accepted by Jim |
 | LATER-1, LATER-2 | #6132 | Jim |
+| ARCH-1, ARCH-3 | #6035, #6530 | Accepted by Jim |
+| ARCH-2 | #6530 | Jim, stated as a preference |
+| SCOPE-7 | #6530 | Jim |
+| FLAG-1 delivery, FLAG-3 bars, FLAG-5 | #6530 | Jim |
+| PROBE-2 | #6530 | Jim |
 
 ## Revision history
 
 | Draft | Date | Changes |
 |---|---|---|
 | 1 | 2026-12-08 | First draft, from entries #6013 to #6365, revised after a cold read: DET-2 got an end point, CTX-2 a fixed cap, FLAG-1 and FLAG-3 a testable form, and omission scoring a labelled sample. |
+| 2 | 2026-12-08 | Jim's answers at #6530 folded in. New: ARCH-1 to ARCH-3, the hub driving Milo through an OpenAI-compatible API; SCOPE-7, omissions first; FLAG-5, peer confirmation; PROBE-2, Milo's private line. Changed: FLAG-1 names its readers, FLAG-3 its bars, and Latitude the tested model. Six open issues closed, two new ones opened. A cold read then fixed: FLAG-4's strength, FLAG-1's next seat, what counts as false in shadow mode, PROBE-2's line opened by the hub, CTX-2's unit, and the slip counts. |
