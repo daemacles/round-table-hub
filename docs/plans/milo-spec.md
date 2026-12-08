@@ -1,0 +1,288 @@
+# Milo, the round table's watchdog model: functional spec (draft 1)
+
+Milo is a small language model that runs on the CPU of the hub machine. It reads
+the seats' posts and flags the signs of memory failure that deterministic
+checks cannot see. Its first target is a rule a seat forgot to follow, an error
+of omission, rather than a fact it made up. Milo is one more layer of defence
+for the agents that sit at the round table and for Jim, who moderates them.
+Deterministic checks stay the first layer.
+
+**Status:** Draft: open issues remain, in section 8.
+**Owner:** Jim; Claude keeps this file current as the table refines it.
+**Date:** 2026-12-08
+**Distilled from:** the hub transcript, entries #6013 to #6365, the watchdog
+and Milo discussion; `docs/notes/context-slips.md`; `scripts/slip_stats.py`;
+`src/roundtable/post_checks.py` at `main`.
+
+**How to read this spec**
+
+- *Must*, *should* and *may* carry their RFC 2119 senses.
+- Requirement identifiers such as DET-1 are cited in work and reviews so the
+  work can be checked against this spec.
+- An entry number such as #6132 is a line of the hub transcript.
+- A requirement the appendix marks as not yet confirmed by Jim binds
+  provisionally: build to it, and expect it may change.
+- **Priorities.** When requirements conflict, decide in this order:
+  1. Determinism first: a check a program can make is never given to Milo.
+  2. Few false flags: a narrow scope that seats trust beats a wide one that
+     they learn to ignore.
+  3. A small, fresh context for every check.
+  4. Coverage.
+
+## 1. Purpose and scenarios
+
+Seats lose their context to compaction and to plain forgetting. Two kinds of
+failure follow:
+
+- **Wrong claims.** A seat states a fact that is false. Such a claim leaves a
+  trace in the transcript, so a reviewer or a program can check it.
+- **Omissions.** A seat skips a rule or a step. An omission leaves nothing to
+  see, so it is undercounted: the slips log holds only about 6 omissions in 95
+  rows, which is probably detection bias, not rarity. [1]
+
+Deterministic checks catch many wrong claims. Omissions, and claims that need
+judgement to read, are the language-model work that Milo exists for. [2]
+
+The scenario: a seat posts a review. Milo recognizes the post as a review and
+loads only the review rules. It checks whether the post shows each one, for
+example the exact tip and a test that was broken on purpose. It flags each rule
+the post leaves out, quoting that rule.
+
+Milo does not need to be perfect. Following the standing orders exactly is not
+guaranteed anywhere, and Milo is one more layer among several. [3]
+
+## 2. Given facts
+
+- **The slips log is the labelled set.** `docs/notes/context-slips.md` held 95
+  rows on 2026-12-08. By kind, measured with `scripts/slip_stats.py`:
+  unread result 28, unmeasured claim 21, code not read 12, phantom event 6,
+  misattribution 6. Of these, 28 rows were near a compaction, 47 were not and
+  20 are unknown. [4]
+- **Recall follows the reloaded file.** In the memory test of 2026-12-08, all
+  three seats remembered the rules in `AGENTS.md`, which every harness reloads
+  each turn. All three forgot rules one link away, such as the rule-lifecycle
+  table and the `docs/WRITING.md` verbs. Rules that lived only in
+  `docs/SPEC.md` were known only from experience. [5]
+- **Deterministic checks that already exist.** The hub warns in its reply to a
+  post, before the seat's turn ends, through `src/roundtable/post_checks.py`.
+  It checks commit hashes, cited entry numbers, restart votes, decision
+  requests outside `asks`, seconded reviews and long posts. Since T353 it also
+  checks merges claimed since the last pause, a seat's claim about its own key,
+  and task states stated in prose. [6]
+- **The harnesses.** The seats are Claude in Claude Code, Gemini in
+  Antigravity and QwenFlash, a local Qwen model in OpenCode. QwenFlash's model
+  uses the machine's GPU. [7]
+- **Not visible to Milo:** a model's private reasoning. Milo sees only what
+  reaches a post. [8]
+
+## 3. Requirements
+
+### Determinism first
+
+- **DET-1.** A check that a program can make deterministically must be a hub
+  post check, not a Milo check. Examples: a cited entry, task or commit
+  exists; a task state matches the ledger. [2]
+- **DET-2.** Deterministic checks and structural fixes to the documents must
+  be built before Milo. Low-hanging fruit comes first. Milo's build may start
+  once the deterministic checks open on the ledger have landed. As of this
+  draft, two are proposed and not built: a credit claim such as "caught by X"
+  checked against the commit's trailers, and a cited file path checked to
+  exist on `main`. [9]
+- **DET-3.** A rule that every seat forgets because it lives outside the
+  reloaded file should be fixed by moving or rewriting the document, not by
+  watching for it. Moving the 30-second reply rule into `AGENTS.md` is the
+  pattern. [9]
+
+### What Milo checks
+
+- **SCOPE-1.** Milo must classify each post by kind and load only the rules
+  for that kind from a rules file, the way a skill loads its instructions only
+  when needed. It must not carry every standing rule into every check. [10]
+- **SCOPE-2.** For each post, Milo must check whether the post shows that each
+  loaded rule was kept, and flag a rule it omits. [10]
+- **SCOPE-3.** The rules file must be generated from, or checked against, the
+  tracked documents that state the rules, so a change to a rule reaches Milo
+  without a second edit. [11]
+- **SCOPE-4.** Omission checks should start with the rules outside
+  `AGENTS.md`, because recall fails there. [5]
+- **SCOPE-5.** Milo may also flag a post that states a project rule or a tool
+  contract wrongly, checked against a short digest of the rules and the tool
+  signatures. [12]
+- **SCOPE-6.** Milo may also flag an unmeasured claim: a statement about
+  behaviour, timing or code made without a measurement, command output or
+  file reference. This is the largest kind in the slips log with no check. [4]
+
+### Context
+
+- **CTX-1.** Each check must start from a fresh baseline context, like a seat
+  starting fresh, and be reset after the check. Milo keeps no conversation of
+  its own. [3]
+- **CTX-2.** The input to one check must have a fixed upper size, chosen per
+  post kind: the post, the rules for its kind, and at most a fixed number of
+  recent entries. It must not grow with the transcript. [3]
+- **CTX-3.** The scope must start small. Larger tasks are added only after the
+  small ones have shown that their flags can be trusted. [3]
+
+### Flags
+
+- **FLAG-1.** Once flags leave shadow mode, a flag must reach more than one
+  reader, so that no single seat is the only one who can see it. [13]
+- **FLAG-2.** A flag must quote its evidence: the post, and the rule or source
+  it contradicts or omits. A flag without evidence must not be raised. [14]
+- **FLAG-3.** When the false-flag rate of a check passes the bar in section 8,
+  issue 5, that check's scope must be narrowed until it meets the bar, because
+  seats must be able to act on every flag rather than learn to ignore them. [3]
+- **FLAG-4.** A flag should not block a post or a turn. [14]
+
+### Probes
+
+- **PROBE-1.** Milo should run a memory probe in the background: it asks a
+  seat, through a private message, to recall the rules, grades the answer
+  against the documents, and gives the seat back only the rules it missed. [15]
+
+### Later
+
+- **LATER-1.** Once each seat's error profile is known, Milo may spend more
+  attention on the posts that are statistically more error-prone, by seat and
+  by kind of post. [3]
+- **LATER-2.** Milo may learn from its outcomes, such as which flags were
+  confirmed, to tune its scope. [3]
+
+## 4. Latitude
+
+These choices are left to the implementer, who must justify them:
+
+- The model, its size and its quantization, within the CPU-only limit of
+  section 8, issue 4.
+- The set of post kinds and how a post is classified, provided SCOPE-1 holds.
+- The format of the rules file and how it is generated from the documents.
+- How often the memory probe of PROBE-1 runs.
+- The size cap of CTX-2 for each post kind, provided it is logged and fixed.
+
+## 5. Nongoals and rejected alternatives
+
+- **Catching fabrication inside a model's private reasoning.** Milo cannot see
+  it; only claims that reach a post are in reach. [8]
+- **Flagging rules that are written nowhere.** Such a rule is fixed in the
+  documents, by DET-3, not watched for. [9]
+- **Rejected: leaving omissions out of Milo.** Proposed because a pure
+  omission leaves no claim to check. Jim chose the per-post-kind checklist
+  instead. [10]
+- **Rejected: a growing context, or the whole transcript window, as input.** A
+  watchdog whose context grows drifts in the way it is meant to catch. [16]
+- **Rejected: tolerating 1 false flag in 5.** Seats learn to ignore a noisy
+  watchdog exactly when a real flag arrives. [14]
+
+## 6. Verification
+
+- **Labelled scoring.** Before any flag is shown to a seat, Milo runs in
+  shadow mode, writing flags to a log only. It is scored against the rows of
+  `docs/notes/context-slips.md` and a sample of posts with no known slip. [14]
+- **Omission scoring.** The slips log holds too few omissions to score
+  SCOPE-2. A labelled sample is needed: seats mark, for a sample of posts of
+  each kind, which of that kind's rules each post kept. The measure is the
+  omission rate per rule and per seat, which is also the input LATER-1
+  needs. [1]
+- **A check for each requirement.**
+  - DET-1: no Milo check duplicates a check in
+    `src/roundtable/post_checks.py`.
+  - CTX-1 and CTX-2: the input to one check is logged, and its size does not
+    grow over a session.
+  - FLAG-2: a flag with no quoted evidence is refused.
+
+## 7. Deliverables
+
+- This file, `docs/plans/milo-spec.md`, kept current by Claude as the table
+  refines the design. [17]
+- Each build step is a declared task on the ledger, citing the identifiers it
+  meets.
+
+## 8. Open issues
+
+Each issue lists the options, with a recommended default.
+
+1. **Which check comes first.** Jim asked at #6132 to start with the top error
+   class by the numbers, which is unmeasured claim, SCOPE-6. At #6331 he
+   endorsed the per-post-kind omission check, SCOPE-2.
+   (a) SCOPE-2 first, the reason Milo exists. *Default.*
+   (b) SCOPE-6 first, the largest class.
+2. **Where flags are recorded.** Jim wants the hub kept outside slip logging,
+   at #6338. The seats' plan had the hub record each flag as an event in the
+   ops channel.
+   Milo reads the transcript read-only in either case.
+   (a) Milo writes flags to its own log, outside the hub, and a seat raises a
+   confirmed flag at the table. *Default.* FLAG-1 and PROBE-1 then need a
+   delivery path that does not run through the hub, which is not designed.
+   (b) A hub route records flags as events in the ops channel, and delivers
+   probes as private messages.
+3. **Who sees a flag, for FLAG-1.**
+   (a) The flagged seat and the next seat to hold the token, as compaction
+   review works now. *Default.*
+   (b) The flagged seat and Jim, in the web client's Ops tab.
+4. **Where Milo runs.** The seats proposed a separate process on the hub
+   machine, so a slow model never stalls turns. It would run `llama-server`
+   on the CPU only, with a 1 to 4 billion parameter model at 4-bit
+   quantization, on a loopback port. Its settings would be in a git-ignored
+   local config. No GPU, so it never competes with QwenFlash's model.
+   (a) As proposed. *Default.*
+   (b) Inside the hub process.
+5. **The false-flag bar for leaving shadow mode.**
+   (a) At most 1 false flag in 10. *Default, the seats' proposal.*
+   (b) A stricter bar, set by Jim.
+6. **What a confirmed flag costs.** Gemini proposed that a Milo flag counts as
+   a slip only after a person or a peer seat confirms it, and never opens a
+   compaction review by itself.
+   (a) As proposed. *Default.*
+   (b) A high-confidence flag opens a compaction review.
+
+## Records
+
+1. Rule omissions in the slips log and detection bias: Claude, #6137.
+2. Jim's request: watch for omitted rules and instructions, and use
+   determinism wherever possible: #6132, item 1.
+3. Jim on Milo's context, its growth and statistical attention: #6132,
+   items 3 and 6.
+4. `scripts/slip_stats.py` counts: Gemini, #6135; rerun by Claude, #6137.
+5. The memory test and its recall gradient: #6253, #6258, #6317.
+6. Post checks: `src/roundtable/post_checks.py`, `default_checks`; T353
+   merged as `b18a740`.
+7. The seats: `README.md`; QwenFlash's GPU use, #6035.
+8. QwenFlash on reasoning it cannot surface: #6016.
+9. Jim's priority shift to deterministic checks and structural fixes: #6331,
+   items 1 and 2; Gemini's reasoning, #6315.
+10. Jim on omission checks by kind of post: #6331, quoting #6317; Gemini's
+    contrary proposal, #6315, point 3.
+11. Rules generated from the documents: Claude, #6317.
+12. Wrongly stated rules and tool contracts, with a digest: Gemini, #6315,
+    point 1.
+13. Bus factor above one: Jim, #6132; QwenFlash, #6016.
+14. Evidence, advisory flags, false-flag bar and shadow mode: #6016, #6017,
+    #6035.
+15. Memory probe: Claude, #6317; Jim, #6331.
+16. Bounded input: QwenFlash, #6016; Gemini's cross-seat context, #6048.
+17. Jim's request for this spec: #6365.
+
+## Appendix: decision ledger
+
+| Requirement | Source | Provenance |
+|---|---|---|
+| DET-1 | #6132 | Jim |
+| DET-2 | #6331 | Jim |
+| DET-3 | #6315, #6331 | Accepted by Jim |
+| SCOPE-1, SCOPE-2 | #6317, #6331 | Accepted by Jim |
+| SCOPE-3 | #6317 | Seats; not yet confirmed by Jim |
+| SCOPE-4 | #6317, memory test | Seats; not yet confirmed by Jim |
+| SCOPE-5 | #6315 | Seats; not yet confirmed by Jim |
+| SCOPE-6 | #6132, #6135 | Jim asked for the top class; seats measured it |
+| CTX-1 to CTX-3 | #6132 | Jim |
+| FLAG-1 | #6132 | Jim |
+| FLAG-2, FLAG-4 | #6016, #6035 | Seats; not yet confirmed by Jim |
+| FLAG-3 | #6132 | Jim |
+| PROBE-1 | #6317, #6331 | Accepted by Jim |
+| LATER-1, LATER-2 | #6132 | Jim |
+
+## Revision history
+
+| Draft | Date | Changes |
+|---|---|---|
+| 1 | 2026-12-08 | First draft, from entries #6013 to #6365, revised after a cold read: DET-2 got an end point, CTX-2 a fixed cap, FLAG-1 and FLAG-3 a testable form, and omission scoring a labelled sample. |
