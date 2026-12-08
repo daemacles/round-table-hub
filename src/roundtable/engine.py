@@ -3885,6 +3885,40 @@ class Engine:
                 return (str(event_type), entry.seq)
         return None
 
+    def stretch_returns(self, name: str, before_seq: int) -> tuple[str, ...]:
+        """Returns distinct seat return event types recorded since the latest settled pause.
+
+        Planned restart pauses stop the hub only to reload code, so stretch recaps and
+        work carry across them back to the latest non-restart pause.
+
+        Args:
+            name: Exact seat speaker name to inspect.
+            before_seq: Exclusive upper bound on transcript entry numbers.
+
+        Returns:
+            Distinct return event types for the speaker after the latest pause and before the bound.
+        """
+        ignored = (*catchup_mod._TRANSIENT_PAUSES, messages.reason_restart_agreed())
+        seen: dict[str, None] = {}
+        for entry in reversed(self._entries):
+            if entry.seq >= before_seq:
+                continue
+            event = entry.event or {}
+            event_type = event.get("type")
+            if (
+                entry.kind is Kind.SYSTEM
+                and event_type == "pause"
+                and event.get("reason") not in ignored
+            ):
+                break
+            if (
+                entry.kind is Kind.SYSTEM
+                and event_type in ("rejoin", "key_kept")
+                and event.get("name") == name
+            ):
+                seen.setdefault(str(event_type), None)
+        return tuple(seen)
+
     def task_facts(self) -> tuple[tuple[tuple[str, str], ...], tuple[tuple[str, int], ...]]:
         """Returns current task statuses and merge entry numbers from the ledger.
 

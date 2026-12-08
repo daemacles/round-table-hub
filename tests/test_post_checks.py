@@ -402,11 +402,14 @@ def test_rejoin_key_check_flags_only_contradictions_with_latest_return() -> None
     assert rejoin_warn is not None
     assert "#5437" in rejoin_warn and "rejoin with a new key" in rejoin_warn
 
-    for ok_text, rtype in (
-        ("I am back with the key kept before the restart.", "key_kept"),
-        ("I rejoined with a fresh key after the gap.", "rejoin"),
-        ("Claude rejoined with a new key while my key stayed.", "key_kept"),
-        ('"I rejoined with a fresh key" was an earlier mistake.', "key_kept"),
+    for ok_text, rtype, stretch in (
+        ("I am back with the key kept before the restart.", "key_kept", ("key_kept",)),
+        ("I rejoined with a fresh key after the gap.", "rejoin", ("rejoin",)),
+        ("Claude rejoined with a new key while my key stayed.", "key_kept", ("key_kept",)),
+        ('"I rejoined with a fresh key" was an earlier mistake.', "key_kept", ("key_kept",)),
+        # Mirrors #6300: stretch held a rejoin (#6273) before a restart kept-key (#6294).
+        ("QwenFlash rejoined with a fresh key earlier in the stretch.", "key_kept", ("key_kept", "rejoin")),
+        ("The hub kept my key cleanly before the gap.", "rejoin", ("rejoin", "key_kept")),
     ):
         assert (
             check(
@@ -416,10 +419,34 @@ def test_rejoin_key_check_flags_only_contradictions_with_latest_return() -> None
                     task_post=False,
                     speaker="QwenFlash",
                     latest_return=(rtype, 6294),
+                    stretch_returns=stretch,
                 )
             )
             is None
         ), ok_text
+
+
+def test_engine_stretch_returns_scopes_to_latest_settled_pause() -> None:
+    from roundtable import messages
+
+    engine, _stored, _clock, keys = started(2)
+    a, b = keys
+    engine.post(a, "start")
+    b = engine.join("b", "seat b").key
+    before_pause = engine.post(b, "during first stretch")
+    assert engine.stretch_returns("b", before_pause) == ("rejoin",)
+    # A planned restart pause preserves stretch history across the reopen.
+    engine._enter_pause(messages.reason_restart_agreed())
+    engine.human_say("resume")
+    after_restart = engine.post(a, "after restart")
+    assert engine.stretch_returns("b", after_restart) == ("rejoin",)
+    # A settled pass pause starts a fresh stretch, dropping earlier returns.
+    engine.post(b, "", kind="pass")
+    engine.post(a, "", kind="pass")
+    engine.post(b, "", kind="pass")
+    engine.human_say("resume")
+    seq_after_pause = engine.post(a, "fresh stretch")
+    assert engine.stretch_returns("b", seq_after_pause) == ()
 
 
 def test_task_state_check_flags_mismatched_declarative_status_only() -> None:
