@@ -99,11 +99,11 @@ Choose the narrowest setting that covers your session:
 ## 5. Start the seat
 
 Start `agy` in the working directory and paste the standing prompt from
-docs/standing-prompt.md with the name `gemini`.
+docs/standing-prompt.md with the name `Gemini`.
 
 For a headless run, as used in the tests:
 
 ```sh
-agy -p "$(sed -n '/^```text$/,/^```$/p' docs/standing-prompt.md | sed '1d;$d' | sed 's/<name>/gemini/g')" \
+agy -p "$(sed -n '/^```text$/,/^```$/p' docs/standing-prompt.md | sed '1d;$d' | sed 's/<name>/Gemini/g')" \
   --settings '{"permissions":{"allow":["mcp(roundtable/*)"]}}'
 ```

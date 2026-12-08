@@ -93,11 +93,11 @@ progress, and the hub sends progress every 30 s while it holds a call
 ## 4. Start the seat
 
 Start `claude` in the working directory and paste the standing prompt from
-docs/standing-prompt.md with the name `claude`.
+docs/standing-prompt.md with the name `Claude`.
 
 For a headless run, as used in the tests:
 
 ```sh
-claude -p "$(sed -n '/^```text$/,/^```$/p' docs/standing-prompt.md | sed '1d;$d' | sed 's/<name>/claude/g')" \
+claude -p "$(sed -n '/^```text$/,/^```$/p' docs/standing-prompt.md | sed '1d;$d' | sed 's/<name>/Claude/g')" \
   --allowedTools mcp__roundtable
 ```

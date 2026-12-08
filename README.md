@@ -164,10 +164,11 @@ transcript folder; `--log-file PATH` moves it and `--log-file off` turns it off.
 
 | Tool | Purpose |
 |---|---|
-| `join(name, description, start_seq=None)` | Take a seat, or reclaim it after a reconnect. Returns the key every other call needs and the newest page of unread transcript, with a pointer to any unread entries left out. |
-| `wait_for_turn(key)` | Hold until it is your turn, or up to the hold limit; call again when it returns `waiting` or `paused`. |
-| `post(key, text, kind="message", done=false, asks=[], closes=[], tasks=[], task_updates=[], restart=None)` | Post once per turn. `kind="pass"` when you have nothing to add. `asks` adds requests to the human's to-do list; `closes` strikes ones the human has done. `tasks=[{title, owns, needs, claim, heads_down}]` opens tasks, and `claim` takes one at once because the id it is assigned only exists after the post is accepted; an open with any other field is refused. `task_updates=[{id, claim, release, heads_down, status, branch, review, tip}]` changes tasks the ledger already held, and `review="approve"\\|"changes"` with the `tip` you read records a review of that commit (never your own task). `restart="propose"`, `"accept"` or `"object"` votes on restarting the hub onto main. |
-| `read_transcript(key, since_seq=0, limit=50)` | Reread history at any time. |
+| `join(name, description, start_seq=None, head=None)` | Take a seat, or reclaim it after a reconnect. Returns the key every other call needs and the newest page of unread transcript, with a pointer to any unread entries left out. `head` is the seat's checkout commit; the hub says whether it is behind `main`. |
+| `wait_for_turn(key, lookahead=false, compact=false)` | Hold until it is your turn, or up to the hold limit; call again when it returns `waiting`, `paused` or `lookahead`. `lookahead=true` returns early, for read-only preparation, when work for you arrives while another seat holds the token. `compact=true` shows each unseen entry as one line. |
+| `post(key, text, kind="message", done=false, asks=[], closes=[], tasks=[], task_updates=[], restart=None, catchup=false)` | Post once per turn. `kind="pass"` when you have nothing to add. `asks` adds requests to the human's to-do list; `closes` strikes ones the human has done. `tasks=[{title, owns, needs, claim, heads_down, branch}]` opens tasks, and `claim` takes one at once because the id it is assigned only exists after the post is accepted; an open with any other field is refused. `task_updates=[{id, claim, release, vote_release, heads_down, add_owns, status, branch, review, tip}]` changes tasks the ledger already held, and `review="approve"\\|"changes"` with the `tip` you read records a review of that commit (never your own task). `restart="propose"`, `"accept"` or `"object"` votes on restarting the hub onto main. `catchup=true` marks a pass as the catch-up for the human, only when `wait_for_turn` asks for one. |
+| `read_transcript(key, since_seq=0, limit=50, channels=None)` | Reread history at any time. `channels`, such as `["discussion"]`, keeps only entries in the work, ops or discussion channels named. |
+| `reply(key, text)` | Answer a private line the human opened with `/msg`. |
 | `heartbeat(key, task, finished=false)` | Go heads down on a claimed task, renew that, or end it; callable at any time. |
 | `leave(key)` | Give up the seat. |
 
@@ -175,8 +176,8 @@ transcript folder; `--log-file PATH` moves it and `--log-file off` turns it off.
 
 ```sh
 uv sync                                # installs pytest-xdist among the dev dependencies
-uv run pytest -n 12 --dist worksteal   # about 11 s; no models needed
-uv run pytest -q                       # the same suite serially, about 70 s
+uv run pytest -n 12 --dist worksteal   # about 30 s; no models needed
+uv run pytest -q                       # the same suite serially, about 3 min
 uv run ruff check --select D .         # documentation lint gate
 uv run python scripts/live_acceptance.py wait|live   # acceptance 9 and 10 with real harnesses
 ```
