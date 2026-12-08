@@ -807,6 +807,33 @@ class Hub:
             self.console.info(f"compaction reported: {entry.text[:60]!r}")
             return JSONResponse({"ok": True, "seq": entry.seq})
 
+        @mcp.custom_route("/landing", methods=["POST"])
+        async def landing(request: Request) -> JSONResponse:
+            # A merge run's report that its seat started or finished landing work, so the
+            # seat is heads down for the run (transcript entries 6596 and 6615). Keyed by
+            # seat name like /compacted: land.sh holds no key.
+            try:
+                body = await request.json()
+                state = body.get("state")
+                if state not in ("start", "end"):
+                    raise ValueError(state)
+                text = self.engine.landing(str(body.get("seat", "")), state == "start")
+            except Refusal as refusal:
+                return JSONResponse(
+                    {"ok": False, "text": str(refusal)}, status_code=404
+                )
+            except ValueError, AttributeError:
+                return JSONResponse(
+                    {
+                        "ok": False,
+                        "text": 'Send JSON: {"seat": "<name>", "state": "start" or "end"}.',
+                    },
+                    status_code=400,
+                )
+            self.notify()
+            self.console.info(f"landing {state}: {text[:60]!r}")
+            return JSONResponse({"ok": True, "text": text})
+
         @mcp.custom_route("/notify", methods=["GET", "PUT"])
         async def notify_settings(request: Request) -> JSONResponse:
             # No key, like the other human routes: the hub listens on 127.0.0.1 only.

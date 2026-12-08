@@ -1050,8 +1050,16 @@ def render_restart_proposal(by: str, seq: int, reason: str) -> str:
     )
 
 
-def ev_lease_expired(name: str, task_id: str | None) -> str:
-    """Returns the event text for a heads-down lease lapsing without a heartbeat."""
+def ev_lease_expired(name: str, task_id: str | None, landing: bool = False) -> str:
+    """Returns the event text for a heads-down lease lapsing without a heartbeat.
+
+    Args:
+        name: The seat whose lease lapsed.
+        task_id: The task the lease was on, or `None` for a lease that names no task.
+        landing: True when the lease was the one a landing run takes.
+    """
+    if landing:
+        return f"{name}'s landing spell lapsed; {name} takes turns again."
     if task_id is None:
         return (
             f"{name}'s automatic heads-down spell lapsed; {name} takes turns again."
@@ -1078,11 +1086,54 @@ def ev_auto_heads_down(name: str, after_s: int, until: str) -> str:
     )
 
 
-def ev_back_from_heads_down(name: str, task_id: str | None) -> str:
-    """Returns the event text for an agent ending its heads-down spell."""
+def ev_back_from_heads_down(
+    name: str, task_id: str | None, landing: bool = False
+) -> str:
+    """Returns the event text for an agent ending its heads-down spell.
+
+    Args:
+        name: The seat returning to the rotation.
+        task_id: The task the spell was on, or `None` for a spell that names no task.
+        landing: True when the spell was the one a landing run takes.
+    """
+    if landing:
+        return ev_landing_end(name)
     if task_id is None:
         return f"{name} returned from automatic heads-down and takes turns again."
     return f"{name} finished heads-down work on {task_id} and takes turns again."
+
+
+def ev_landing_start(name: str, until: str) -> str:
+    """Returns the event text for a seat going heads down while its merge run lands work."""
+    return f"{name} is landing and is passed over in the rotation until {until}."
+
+
+def ev_landing_end(name: str) -> str:
+    """Returns the event text for a seat whose merge run has finished."""
+    return f"{name} finished landing and takes turns again."
+
+
+def landing_started(until: str) -> str:
+    """Returns the reply to a merge run that started a landing spell."""
+    return f"Heads down while landing, until {until} or until the run ends."
+
+
+def landing_kept_task_lease(task_id: str) -> str:
+    """Returns the reply to a landing start that found the seat heads down on a task."""
+    return (
+        f"Already heads down on {task_id}; that spell keeps you out of the rotation "
+        "while you land, so it stays as it is."
+    )
+
+
+def landing_ended() -> str:
+    """Returns the reply to a merge run that ended its landing spell."""
+    return "Landing spell ended; the seat takes turns again."
+
+
+def landing_not_running() -> str:
+    """Returns the reply to ending a landing spell that was not running."""
+    return "No landing spell was running; nothing changed."
 
 
 def reason_all_heads_down() -> str:
