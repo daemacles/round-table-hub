@@ -386,6 +386,7 @@ class Hub:
                 self._call(self.engine.note_long_post, name, seq, note)
             # That note goes to every seat through the transcript rather than into this
             # reply, so it is deliberately not one of the reply checks below.
+            statuses, merged = self.engine.task_facts()
             facts = pc.PostFacts(
                 seq=seq,
                 text=text,
@@ -396,6 +397,11 @@ class Hub:
                 seconded=self.engine.seconded_reviews(seq),
                 unnamed_reviews=self.engine.unnamed_claimants(seq),
                 human=HUMAN,
+                speaker=name,
+                last_pause_seq=self.engine.last_pause_seq(seq),
+                merged_tasks=merged,
+                latest_return=self.engine.latest_return(name, seq),
+                task_statuses=statuses,
             )
             notes = messages.ReplyNotes(
                 warnings=pc.collect(self.post_checks, facts),

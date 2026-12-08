@@ -42,6 +42,34 @@ _TRANSIENT_PAUSES = (
 )
 
 
+def _is_settled_pause(entry: Entry) -> bool:
+    """Reports whether one transcript entry marks a settled session pause."""
+    event = entry.event or {}
+    return (
+        entry.kind is Kind.SYSTEM
+        and event.get("type") == _PAUSE
+        and event.get("reason") not in _TRANSIENT_PAUSES
+    )
+
+
+def last_pause_seq(entries: Sequence[Entry], before_seq: int | None = None) -> int:
+    """Returns the sequence number of the latest settled pause, or zero when none exists.
+
+    Args:
+        entries: The whole transcript, oldest first.
+        before_seq: Exclusive upper bound on entry numbers, or empty for the full list.
+
+    Returns:
+        The sequence number of the matching pause, or zero when none matches.
+    """
+    for entry in reversed(entries):
+        if before_seq is not None and entry.seq >= before_seq:
+            continue
+        if _is_settled_pause(entry):
+            return entry.seq
+    return 0
+
+
 def span(entries: Sequence[Entry]) -> Sequence[Entry]:
     """Returns the entries the next catch-up covers: those since the last non-transient pause.
 
@@ -68,12 +96,7 @@ def span(entries: Sequence[Entry]) -> Sequence[Entry]:
         return entries[:0]
     start = 0
     for i in range(last_spoken - 1, -1, -1):
-        event = entries[i].event or {}
-        if (
-            entries[i].kind is Kind.SYSTEM
-            and event.get("type") == _PAUSE
-            and event.get("reason") not in _TRANSIENT_PAUSES
-        ):
+        if _is_settled_pause(entries[i]):
             start = i + 1
             break
     return entries[start:]

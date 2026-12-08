@@ -3851,6 +3851,52 @@ class Engine:
             return tuple(t["id"] for t in self._entries[seq - 1].tasks if "id" in t)
         return ()
 
+    def last_pause_seq(self, before_seq: int) -> int:
+        """Returns the latest settled pause sequence number before a given entry.
+
+        Args:
+            before_seq: Exclusive upper bound on transcript entry numbers.
+
+        Returns:
+            The matching pause sequence number, or zero when none precedes the bound.
+        """
+        return catchup_mod.last_pause_seq(self._entries, before_seq=before_seq)
+
+    def latest_return(self, name: str, before_seq: int) -> tuple[str, int] | None:
+        """Returns the newest rejoin or kept-key event recorded for a participant.
+
+        Args:
+            name: Exact seat speaker name to look up.
+            before_seq: Exclusive upper bound on transcript entry numbers.
+
+        Returns:
+            A pair of event type and sequence number, or empty when none exists.
+        """
+        for entry in reversed(self._entries):
+            if entry.seq >= before_seq:
+                continue
+            event = entry.event or {}
+            event_type = event.get("type")
+            if (
+                entry.kind is Kind.SYSTEM
+                and event_type in ("rejoin", "key_kept")
+                and event.get("name") == name
+            ):
+                return (str(event_type), entry.seq)
+        return None
+
+    def task_facts(self) -> tuple[tuple[tuple[str, str], ...], tuple[tuple[str, int], ...]]:
+        """Returns current task statuses and merge entry numbers from the ledger.
+
+        Returns:
+            A tuple containing all task-to-status pairs and all merged task-to-sequence
+            pairs in ledger order.
+        """
+        tasks = self._tasks.listing(include_finished=True)
+        statuses = tuple((t.id, t.status) for t in tasks)
+        merged = tuple((t.id, t.updated_seq) for t in tasks if t.status == tasks_mod.MERGED)
+        return statuses, merged
+
     def _seat_by_name(self, name: str | None) -> Seat | None:
         """Finds a seat by participant name."""
         return next((s for s in self._seats if s.name == name), None)

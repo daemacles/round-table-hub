@@ -45,9 +45,16 @@ class PostFacts:
         has_asks: Whether the post carried any entries in its `asks` field.
         seconded: Tasks whose verdict in this post seconds an earlier seat's verdict on
             the same tip while citing no evidence, as the engine found them.
-        unnamed_reviews: (task, claimant) pairs whose verdict in this post was written
-            without @-naming the claimant, as the engine found them.
+        unnamed_reviews: Pairs of task identifier and claimant whose verdict in this post
+            was written without naming the claimant, as the engine found them.
         human: Configured participant name of the human moderator.
+        speaker: Participant name of the seat that authored this post.
+        last_pause_seq: Sequence number of the latest settled pause before this post,
+            or zero when none precedes it.
+        merged_tasks: Task identifier and merge entry number pairs for every merged task.
+        latest_return: Event type and entry number of the speaker's newest return event,
+            or empty when no return precedes this post.
+        task_statuses: Task identifier and current status pairs across the full ledger.
     """
 
     seq: int
@@ -59,6 +66,11 @@ class PostFacts:
     seconded: tuple[str, ...] = ()
     unnamed_reviews: tuple[tuple[str, str], ...] = ()
     human: str = "jim"
+    speaker: str = ""
+    last_pause_seq: int = 0
+    merged_tasks: tuple[tuple[str, int], ...] = ()
+    latest_return: tuple[str, int] | None = None
+    task_statuses: tuple[tuple[str, str], ...] = ()
 
 
 # One check: the line it would add to the reply, or `None` for nothing to say.
@@ -223,6 +235,139 @@ def length_warnings() -> PostCheck:
     return check
 
 
+# Fenced code blocks and single-line double-quoted spans are masked so quoted examples stay quiet.
+_CODE_FENCE = re.compile(r"^ {0,3}(```|~~~).*?(?:^ {0,3}\1[ \t]*$|\Z)", re.MULTILINE | re.DOTALL)
+_DOUBLE_QUOTED = re.compile(r'"[^"\n]*"')
+_CLAUSE_SPLIT = re.compile(r"[\n.!?]+")
+_TASK_ID = re.compile(r"(?<![A-Za-z0-9_])T(\d+)(?![A-Za-z0-9_])")
+_PAUSE_WINDOW = re.compile(r"\bsince\s+(?:the\s+)?last\s+pause\b", re.IGNORECASE)
+_PAUSE_NEGATION = re.compile(
+    r"\b(?:not\s+since|before\s+(?:the\s+)?(?:last\s+)?pause|"
+    r"prior\s+to\s+(?:the\s+)?(?:last\s+)?pause)\b",
+    re.IGNORECASE,
+)
+_MERGE_VERB = re.compile(r"\b(?:merged|landed)\b", re.IGNORECASE)
+_CLAIMED_NEW_KEY_SUFFIX = (
+    r"\b[^.\n,;:]{0,30}\b(?:rejoined|reclaimed|back|returned)\b[^.\n]{0,45}\b(?:new|fresh)\s+key\b"
+)
+_CLAIMED_KEPT_KEY_SUFFIX = (
+    r"\b[^.\n,;:]{0,30}\b(?:kept\s+(?:its|the|our)\s+key|back\s+with\s+the\s+key)\b"
+)
+_STATE_ACTIVE_OR_DONE = re.compile(
+    r"(?<![A-Za-z0-9_])`?(T\d+)`?\s+(?:is|remains|was\s+already|is\s+already|is\s+still)\s+"
+    r"`?(claimed|pushed|merged|cancelled)`?(?![A-Za-z0-9_])",
+    re.IGNORECASE,
+)
+_STATE_OPEN_TO_CLAIM = re.compile(
+    r"(?<![A-Za-z0-9_])`?(T\d+)`?\s+(?:is|remains|is\s+still)\s+`?(open)`?\s+"
+    r"(?:for\s+[^.\n]{1,30}?\s+)?to\s+claim\b",
+    re.IGNORECASE,
+)
+_STATE_PREFIX_GUARD = re.compile(
+    r"\b(?:not|never|until|if|when|once|before|while|whether|mark(?:ed|ing)?|set(?:ting)?|"
+    r"becomes?)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _strip_examples(text: str) -> str:
+    """Removes fenced code blocks and double-quoted spans from post Markdown."""
+    return _DOUBLE_QUOTED.sub(" ", _CODE_FENCE.sub(" ", text))
+
+
+def pause_merge_warnings() -> PostCheck:
+    """Returns a check flagging pre-pause task merges cited as happening since the last pause.
+
+    Seats reusing the hub's fixed recent-merges summary have folded earlier merges into a
+    since-last-pause recap without reading merge entry numbers. The check only warns when
+    a clause positively claims a task merged or landed since the last pause and the ledger
+    records that merge before that pause.
+    """
+
+    def check(facts: PostFacts) -> str | None:
+        if facts.last_pause_seq <= 0 or not facts.merged_tasks:
+            return None
+        merged = dict(facts.merged_tasks)
+        early: dict[str, int] = {}
+        for clause in _CLAUSE_SPLIT.split(_strip_examples(facts.text)):
+            if not _PAUSE_WINDOW.search(clause) or not _MERGE_VERB.search(clause):
+                continue
+            if _PAUSE_NEGATION.search(clause):
+                continue
+            for num in _TASK_ID.findall(clause):
+                tid = f"T{num}"
+                merge_seq = merged.get(tid)
+                if merge_seq is not None and merge_seq < facts.last_pause_seq:
+                    early.setdefault(tid, merge_seq)
+        return (
+            messages.warn_pause_merges(tuple(early.items()), facts.last_pause_seq)
+            if early
+            else None
+        )
+
+    return check
+
+
+def rejoin_key_warnings() -> PostCheck:
+    """Returns a check flagging self-descriptions that contradict the recorded return event.
+
+    Seats have described a planned restart kept-key return as a fresh-key rejoin, and a
+    fresh rejoin as a kept-key return. Checking only clauses referencing the posting seat
+    itself avoids firing on posts discussing another participant's key.
+    """
+
+    def check(facts: PostFacts) -> str | None:
+        if facts.latest_return is None or not facts.speaker:
+            return None
+        rtype, rseq = facts.latest_return
+        who = re.escape(facts.speaker)
+        if rtype == "key_kept":
+            pattern = re.compile(rf"\b(?:I|{who}){_CLAIMED_NEW_KEY_SUFFIX}", re.IGNORECASE)
+        elif rtype == "rejoin":
+            pattern = re.compile(
+                rf"(?:\bkept\s+my\s+key\b|\b(?:I|{who}){_CLAIMED_KEPT_KEY_SUFFIX})",
+                re.IGNORECASE,
+            )
+        else:
+            return None
+        for clause in _CLAUSE_SPLIT.split(_strip_examples(facts.text)):
+            if pattern.search(clause):
+                return messages.warn_rejoin_key(facts.speaker, rtype, rseq)
+        return None
+
+    return check
+
+
+def task_state_warnings() -> PostCheck:
+    """Returns a check flagging prose task statuses that contradict the current ledger.
+
+    High-precision wording patterns check declarative status statements against the ledger
+    snapshot after this post's own updates are applied. Negated, conditional, quoted, and
+    colloquial phrases are left alone so benign discussion posts stay silent.
+    """
+
+    def check(facts: PostFacts) -> str | None:
+        if not facts.task_statuses:
+            return None
+        statuses = dict(facts.task_statuses)
+        cleaned = _strip_examples(facts.text)
+        seen: dict[tuple[str, str, str], None] = {}
+        for pattern in (_STATE_ACTIVE_OR_DONE, _STATE_OPEN_TO_CLAIM):
+            for match in pattern.finditer(cleaned):
+                tid = match.group(1).upper()
+                claimed = match.group(2).lower()
+                actual = statuses.get(tid)
+                if actual is None or actual == claimed:
+                    continue
+                prefix = cleaned[max(0, match.start() - 35) : match.start()]
+                if _STATE_PREFIX_GUARD.search(prefix):
+                    continue
+                seen.setdefault((tid, claimed, actual), None)
+        return messages.warn_task_states(tuple(seen)) if seen else None
+
+    return check
+
+
 def default_checks(
     read_commit_exists: Callable[[], hc.CommitExists | None],
 ) -> tuple[PostCheck, ...]:
@@ -232,8 +377,9 @@ def default_checks(
     site: hashes first, because a hash that is not this repository's is the mistake a
     seat can only correct once it is named; then citations the transcript cannot hold;
     then a restart vote the hub did not record, which costs a round when missed; then a
-    human decision request missing from `asks`; then the length advice, which moved to
-    last after occupying the first position and being skimmed.
+    human decision request missing from `asks`; then deterministic factual checks on
+    pause-window merges, return keys, and task state; then the length advice, which moved
+    to last after occupying the first position and being skimmed.
     """
     return (
         hash_warnings(read_commit_exists),
@@ -242,6 +388,9 @@ def default_checks(
         prose_ask_warnings(),
         review_seconding_warnings(),
         review_claimant_warnings(),
+        pause_merge_warnings(),
+        rejoin_key_warnings(),
+        task_state_warnings(),
         length_warnings(),
     )
 

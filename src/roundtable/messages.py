@@ -707,6 +707,64 @@ def warn_prose_ask(human: str) -> str:
     )
 
 
+def warn_pause_merges(early: Sequence[tuple[str, int]], pause_seq: int) -> str:
+    """Returns a warning when a post cites pre-pause merges as happening since the last pause.
+
+    Args:
+        early: Sequence of task identifier and merge entry number pairs before the pause.
+        pause_seq: Sequence number of the latest settled session pause.
+
+    Returns:
+        A warning naming each task, when it merged, and the pause entry it preceded.
+    """
+    items = ", ".join(f"{tid} (merged at #{seq})" for tid, seq in early)
+    return (
+        f"This post places {items} since the last pause, but each merged before the last "
+        f"pause (#{pause_seq}). Read those merge entries before summarizing the stretch."
+    )
+
+
+def warn_rejoin_key(speaker: str, actual_kind: str, event_seq: int) -> str:
+    """Returns a warning when prose contradicts the recorded seat return event.
+
+    Args:
+        speaker: Seat name whose return event disagrees with the post prose.
+        actual_kind: Recorded system event type, either kept key or new-key rejoin.
+        event_seq: Transcript entry number of that recorded hub event.
+
+    Returns:
+        A warning naming the recorded hub event number and whether the key was kept.
+    """
+    if actual_kind == "key_kept":
+        return (
+            f"This post describes {speaker} rejoining with a new key, but #{event_seq} "
+            "recorded the seat returning with its existing key kept. Read the hub event "
+            "before reporting your key state."
+        )
+    return (
+        f"This post says {speaker} kept its existing key, but #{event_seq} recorded a "
+        "rejoin with a new key. Read the hub event before reporting your key state."
+    )
+
+
+def warn_task_states(mismatches: Sequence[tuple[str, str, str]]) -> str:
+    """Returns a warning when prose task statuses disagree with the recorded ledger.
+
+    Args:
+        mismatches: Sequence of triples giving task id, claimed status, and ledger status.
+
+    Returns:
+        A warning naming each mismatched task status against its actual ledger state.
+    """
+    items = ", ".join(
+        f"{tid} is {actual} in the ledger, not {claimed}" for tid, claimed, actual in mismatches
+    )
+    return (
+        f"{items}. Check the current task ledger or include `task_updates` before stating "
+        "task state."
+    )
+
+
 @dataclass(frozen=True)
 class ReplyNotes:
     """What the hub adds to a post reply beyond the entry number that leads it.
