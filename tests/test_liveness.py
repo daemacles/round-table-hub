@@ -10,6 +10,8 @@ for the whole turn timeout. The suite covers the rules task T337 set:
   out from the current limits;
 - the hub writes one entry when a seat is disconnected and one when it next calls, and a
   restore rebuilds the mark from those entries;
+- a seat that kept its key through a planned restart and never calls again is marked as
+  well, its silence counted from the hub's start (task T339, entry 5561);
 - a pause for want of a live speaker names the disconnected seats, and a return resumes it;
 - the roster data, the join and wait replies, and the web badge show the mark.
 
@@ -22,6 +24,7 @@ import subprocess
 from pathlib import Path
 
 from test_engine import FakeClock, events, seated
+from test_key_store import agreed_restart, reopen
 from test_replay_equivalence import durable
 
 from roundtable import messages
@@ -292,6 +295,35 @@ def test_a_restore_rebuilds_the_mark_and_writes_nothing_more() -> None:
     again.join("c", "agent 2")
     assert roster_row(again, "c")["disconnected"] is False
     assert not [e for e in written if (e.event or {}).get("type") == "reconnected"]
+
+
+def test_a_seat_that_never_returns_after_a_restart_is_marked() -> None:
+    kept: dict[str, str] = {}
+    stored, clock, (a, b, c) = agreed_restart(kept)
+    restored = reopen(stored, clock, kept)
+    started = clock.now
+    restored.status_for(a)
+    restored.status_for(b)
+    threshold = restored.liveness_threshold()
+    # The hub wakes for c's silence even though c has never called since the restart.
+    due = restored.next_deadline()
+    assert due is not None and due <= started + threshold
+
+    # a and b keep calling; c, which kept its key, never does.
+    while clock.now < started + threshold:
+        clock.advance(threshold / 10)
+        restored.status_for(a)
+        restored.status_for(b)
+        restored.tick()
+
+    marked = events(stored, "disconnected")
+    assert [e.event["name"] for e in marked] == ["c"]
+    assert roster_row(restored, "c")["disconnected"] is True
+    assert roster_row(restored, "a")["disconnected"] is False
+
+    # c's first call with its kept key brings it back through its own entry.
+    restored.status_for(c)
+    assert roster_row(restored, "c")["disconnected"] is False
 
 
 # ----- Behaviour 4: a pause for want of a live seat ------------------------------------------

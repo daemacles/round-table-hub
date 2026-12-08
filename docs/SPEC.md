@@ -330,7 +330,10 @@ and posting passes the token to the next seat.
   quiet by design; it is checked again when the lease ends. The seat's next
   call records one return entry and puts it back in the rotation, and a rejoin
   does the same through its own entry. Nothing more is written while the seat
-  stays silent, and a restore rebuilds the marks from these entries.
+  stays silent, and a restore rebuilds the marks from these entries. A seat
+  that kept its key through a planned restart and has not called since counts
+  as silent from the hub's start, so one that never comes back is marked too
+  (task T339, entry 5561).
 - **The liveness threshold** is the larger of `liveness_s` and a floor that
   the hub works out from the current limits each time, so a `/set` of one of
   them moves the floor. The floor is the longest silence of a seat working

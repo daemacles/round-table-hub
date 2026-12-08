@@ -148,7 +148,8 @@ class Seat:
             and is skipped in the rotation until it calls `status_for` again.
         last_seen: When the agent last made a call with its key, in Unix-epoch seconds; `None`
             since a restart until it calls again. A seat holding a key with no `last_seen`
-            kept that key through a planned restart and has not used it yet.
+            kept that key through a planned restart and has not used it yet; the liveness
+            check counts its silence from the hub's start.
         auto_return_seq: Sequence number of an unacknowledged automatic heads-down event,
             cleared once delivered or once `post` refuses with that entry number.
     """
@@ -1609,9 +1610,7 @@ class Engine:
         due = [lease.until for _name, lease in self._leases.items()]
         threshold = self.liveness_threshold()
         due.extend(
-            seat.last_seen + threshold
-            for seat in self._liveness_candidates()
-            if seat.last_seen is not None
+            self._silent_since(seat) + threshold for seat in self._liveness_candidates()
         )
         if self._deadline is not None:
             due.append(self._deadline)
@@ -1654,10 +1653,11 @@ class Engine:
     def _liveness_candidates(self) -> list[Seat]:
         """Returns the seats the liveness check watches, in seat order.
 
-        A seat qualifies while the session is running or paused, it holds a key it has
-        used, it is not leaving, not heads down and not already disconnected. A heads-down
-        seat is exempt because it goes quiet by design; it is checked again once its
-        lease ends.
+        A seat qualifies while the session is running or paused, it holds a key, it is not
+        leaving, not heads down and not already disconnected. A seat that kept its key
+        through a planned restart qualifies before it calls, so one that never comes back
+        is marked too (task T339, entry 5561). A heads-down seat is exempt because it goes
+        quiet by design; it is checked again once its lease ends.
         """
         if self._state not in (State.RUNNING, State.PAUSED):
             return []
@@ -1665,11 +1665,18 @@ class Engine:
             s
             for s in self._seats
             if s.key
-            and s.last_seen is not None
             and not s.leaving
             and s.name not in self._leases
             and s.name not in self._disconnected
         ]
+
+    def _silent_since(self, seat: Seat) -> float:
+        """Returns when a seat's current silence began, in Unix-epoch seconds.
+
+        That is its last call, or for a seat that has not called since this process
+        started, the start: a seat that kept its key through a restart is silent from then.
+        """
+        return seat.last_seen if seat.last_seen is not None else self._started_at
 
     def _disconnect_silent_seats(self, now: float) -> str | None:
         """Marks every seat silent past the liveness threshold as disconnected, and says so.
@@ -1687,8 +1694,7 @@ class Engine:
         threshold = self.liveness_threshold()
         lost_holder = None
         for seat in self._liveness_candidates():
-            assert seat.last_seen is not None
-            silent_s = now - seat.last_seen
+            silent_s = now - self._silent_since(seat)
             if silent_s < threshold:
                 continue
             self._system(
