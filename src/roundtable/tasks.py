@@ -589,19 +589,24 @@ class TaskBook:
         add_owns = update.get("add_owns") or []
         if add_owns:
             new_paths = [p for p in add_owns if p not in target.owns]
-            if new_paths and (trusted or check_step(self._check_add_owns, target, new_paths, actor)):
+            if not trusted and target.status in (MERGED, CANCELLED):
+                check_step(self._check_add_owns, target, new_paths, actor)
+            elif new_paths and (
+                trusted or check_step(self._check_add_owns, target, new_paths, actor)
+            ):
                 target.owns = (*target.owns, *new_paths)
                 changed = True
         branch_changed = False
         branch = update.get("branch")
-        if (
-            branch
-            and branch != target.branch
-            and (trusted or check_step(self._check_branch_free, task.id, branch))
-        ):
-            target.branch = branch
-            changed = True
-            branch_changed = True
+        if branch:
+            if not trusted and target.status in (MERGED, CANCELLED):
+                check_step(self._check_branch, target, branch)
+            elif branch != target.branch and (
+                trusted or check_step(self._check_branch_free, task.id, branch)
+            ):
+                target.branch = branch
+                changed = True
+                branch_changed = True
         pushed_now = False
         status = update.get("status")
         if (
@@ -655,6 +660,23 @@ class TaskBook:
             target.updated_seq = seq
             self._tasks[task.id] = target
         return changed
+
+    def _check_branch(self, task: Task, branch: str) -> None:
+        """Refuses setting a branch on a finished task or reusing an active task's branch.
+
+        Args:
+            task: Target ledger task being updated.
+            branch: Proposed branch name from the update payload.
+
+        Raises:
+            TaskError: The task is already merged or cancelled, or another unfinished task
+                names that branch.
+        """
+        if task.status in (MERGED, CANCELLED):
+            raise TaskError(
+                f"{task.id} is already {task.status}, so its branch cannot change."
+            )
+        self._check_branch_free(task.id, branch)
 
     def _check_branch_free(self, task_id: str, branch: str) -> None:
         """Refuses to point a task at a branch another unfinished task already uses.

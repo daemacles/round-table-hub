@@ -15,6 +15,7 @@ from conftest import Agent, HubProcess
 from test_engine import seated
 
 from roundtable.engine import Engine, Refusal, State
+from roundtable.entry import Entry, Kind
 from roundtable.human_commands import handle_line
 from roundtable.limits import Limits
 from roundtable.messages import render_entry
@@ -434,3 +435,71 @@ def test_one_unfinished_task_per_branch() -> None:
         b, "y", task_updates=[{"id": "T2", "claim": True, "branch": "agents/x"}]
     )
     assert engine.tasks()[0].branch == "agents/x"
+
+
+def test_finished_tasks_refuse_branch_and_add_owns_updates() -> None:
+    # Escaped defect (#6182/#6183): updating a finalized task with `branch` or repeating an
+    # already-owned path in `add_owns` must be refused, while transcript restore replays
+    # historical recorded updates via trusted=True without failing.
+    engine, stored, clock, (a, b, c) = started()
+    engine.post(
+        a,
+        "open two",
+        tasks=[
+            {"title": "done", "owns": ["a.py"], "claim": True, "branch": "agents/done"},
+            {"title": "drop", "owns": ["b.py"], "claim": True, "branch": "agents/drop"},
+        ],
+    )
+    engine.post(b, "", kind="pass")
+    engine.post(c, "", kind="pass")
+    engine.post(
+        a,
+        "finish both",
+        task_updates=[
+            {"id": "T1", "status": "merged"},
+            {"id": "T2", "status": "cancelled"},
+        ],
+    )
+    by_id = {t.id: t for t in engine.tasks(include_finished=True)}
+    orig_seqs = {tid: t.updated_seq for tid, t in by_id.items()}
+
+    cases = [
+        ("T1", "merged", {"id": "T1", "branch": "agents/new-branch"}, "agents/done", ("a.py",)),
+        ("T1", "merged", {"id": "T1", "branch": "agents/done"}, "agents/done", ("a.py",)),
+        ("T1", "merged", {"id": "T1", "add_owns": ["extra.py"]}, "agents/done", ("a.py",)),
+        ("T1", "merged", {"id": "T1", "add_owns": ["a.py"]}, "agents/done", ("a.py",)),
+        ("T2", "cancelled", {"id": "T2", "branch": "agents/new-branch"}, "agents/drop", ("b.py",)),
+        ("T2", "cancelled", {"id": "T2", "branch": "agents/drop"}, "agents/drop", ("b.py",)),
+        ("T2", "cancelled", {"id": "T2", "add_owns": ["extra.py"]}, "agents/drop", ("b.py",)),
+        ("T2", "cancelled", {"id": "T2", "add_owns": ["b.py"]}, "agents/drop", ("b.py",)),
+    ]
+    for tid, state_word, update, exp_branch, exp_owns in cases:
+        with pytest.raises(Refusal) as exc_info:
+            engine.post(b, "late update", task_updates=[update])
+        msg = str(exc_info.value)
+        assert tid in msg and f"already {state_word}" in msg, msg
+        cur = next(t for t in engine.tasks(include_finished=True) if t.id == tid)
+        assert (cur.branch, cur.owns, cur.updated_seq) == (
+            exp_branch,
+            exp_owns,
+            orig_seqs[tid],
+        )
+
+    # A historical entry recorded before this guard (such as #6182) still restores cleanly.
+    history = list(stored)
+    history.append(
+        Entry(
+            seq=history[-1].seq + 1,
+            ts=history[-1].ts,
+            speaker="a",
+            kind=Kind.MESSAGE,
+            text="historical post-merge branch update",
+            round=history[-1].round,
+            task_updates=({"id": "T1", "branch": "agents/legacy-after-merge"},),
+        )
+    )
+    rebuilt = Engine.restore(history, Limits(), sink=lambda _e: None, clock=clock)
+    assert next(t for t in rebuilt.tasks(include_finished=True) if t.id == "T1").branch == (
+        "agents/legacy-after-merge"
+    )
+
