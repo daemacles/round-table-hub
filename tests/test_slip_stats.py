@@ -147,7 +147,13 @@ def test_live_log_caught_by_matrix_matches_verified_counts() -> None:
     through_88 = [r for r in rows if r["#"].isdigit() and int(r["#"]) <= 88]
     matrix = slip_stats.caught_by_matrix(through_88)
     assert "Jim" not in matrix["columns"]
-    assert "Jim" not in slip_stats.caught_by_matrix(rows)["columns"]
+    # Jim may catch a slip, but only a row whose Caught by cell credits him by name,
+    # such as `Jim, #5414`, may count him; a phrase like `Jim's repository` in a cell
+    # names a workspace, not a catcher.
+    for row in rows:
+        found = slip_stats.catchers(row["caught"], names, slip_stats.seats(row["seat"]))
+        if "Jim" in found:
+            assert row["caught"].startswith("Jim,"), f"row {row['#']}: {row['caught']}"
     assert matrix["counts"]["QwenFlash"]["check"] == 3
     assert matrix["counts"]["Claude"]["check"] == 2
     assert matrix["self_caught"]["Gemini"] == 3
