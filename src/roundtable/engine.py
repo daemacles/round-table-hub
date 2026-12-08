@@ -1095,6 +1095,61 @@ class Engine:
             return self._entries[seen - 1]
         return self._record_compaction(seat.name, "hook")
 
+    def landing(self, name: str, start: bool) -> str:
+        """Starts or ends the heads-down spell a seat takes while its merge run lands work.
+
+        A merge run takes longer than the automatic heads-down limit, so a seat that held
+        the token while landing kept being moved aside; Jim asked that the run itself place
+        its seat heads down for as long as it lasts (transcript entries 6596 and 6615).
+        `land.sh --seat` calls this through the hub's `/landing` route when it has the
+        merge lock, and again when it exits.
+
+        Args:
+            name: The seat, matched exactly first and otherwise ignoring case, as for
+                `human_msg`.
+            start: True to start the spell, False to end it.
+
+        Returns:
+            A line for the merge run saying what happened. A start on a seat already heads
+            down on a task keeps that spell, which already keeps the seat out of the
+            rotation; an end when no landing spell is running changes nothing.
+
+        Side effects:
+            A start records a heads-down entry, replacing an automatic spell or an earlier
+            landing spell. An end records the return and resumes a session paused only
+            because nobody could take a turn.
+
+        Raises:
+            Refusal: The session has ended, no seat has that name, or several seats match
+                it only in case.
+        """
+        if self._state is State.ENDED:
+            raise Refusal(messages.refuse_ended())
+        seat = self._resolve_seat(name)
+        lease = self._leases.get(seat.name)
+        if not start:
+            if lease is None or not lease.landing:
+                return messages.landing_not_running()
+            self._end_lease(seat.name)
+            self._resume_if_idle_paused()
+            return messages.landing_ended()
+        if lease is not None and lease.task is not None:
+            return messages.landing_kept_task_lease(lease.task)
+        until = self._clock() + self.limits.lease_s
+        # A new start replaces an automatic spell when its event is applied, and the event
+        # carries the end time so a replay rebuilds the same lease.
+        self._system(
+            messages.ev_landing_start(seat.name, format_ts(until)),
+            {
+                "type": "heads_down",
+                "name": seat.name,
+                "task": None,
+                "until": until,
+                "landing": True,
+            },
+        )
+        return messages.landing_started(format_ts(until))
+
     def _verdicts_for(self, entry: Entry, seat_name: str) -> list[tuple[str, str]]:
         """Lists the review verdicts one entry records on tasks this seat owns.
 
@@ -1958,7 +2013,7 @@ class Engine:
                 # Recording the lapse ends the lease, through the book's `apply`.
                 lapsed = True
                 self._system(
-                    messages.ev_lease_expired(name, lease.task),
+                    messages.ev_lease_expired(name, lease.task, lease.landing),
                     {"type": "lease_expired", "name": name, "task": lease.task},
                 )
         # Marked before an idle pause can resume, so a seat whose lease lapsed with no
@@ -2568,7 +2623,7 @@ class Engine:
         lease = self._leases.get(name)
         if lease is not None:
             self._system(
-                messages.ev_back_from_heads_down(name, lease.task),
+                messages.ev_back_from_heads_down(name, lease.task, lease.landing),
                 {"type": "heads_down_end", "name": name, "task": lease.task},
             )
 
@@ -2579,8 +2634,9 @@ class Engine:
         survives any number of posts by other seats: the seat fixing review comments on a
         tip it has already sent is the one most likely to be cut off (`docs/notes/meta-log.md`,
         row 46). `tasks_mod.ACTIVE` is the set, so this sweep, `heartbeat` and
-        `_heads_down_requests` agree on one rule. Automatic leases hold no task and end only
-        when the seat calls back or the lease expires.
+        `_heads_down_requests` agree on one rule. Automatic and landing leases hold no
+        task: an automatic one ends when the seat calls back or the lease expires, a
+        landing one when the merge run ends or the lease expires.
         """
         for name, lease in self._leases.items():
             if lease.auto or lease.task is None:
@@ -2787,7 +2843,7 @@ class Engine:
         return self._waiting_for(proposal.by, proposal.accepted, voters=proposal.voters)
 
     def _manual_leases(self) -> set[str]:
-        """Returns the seats holding a manual task lease."""
+        """Returns the seats holding a deliberate lease: a task lease or a landing lease."""
         return {n for n, lease in self._leases.items() if not lease.auto}
 
     def _waiting_for(
@@ -2874,6 +2930,7 @@ class Engine:
                 "until": lease.until,
                 "auto": lease.auto,
                 "seq": lease.seq,
+                "landing": lease.landing,
             }
             for n, lease in self._leases.items()
         }
@@ -2908,6 +2965,7 @@ class Engine:
                         lease["until"],
                         auto=bool(lease.get("auto", False)),
                         seq=int(lease.get("seq", 0)),
+                        landing=bool(lease.get("landing", False)),
                     ),
                 )
 

@@ -5,18 +5,25 @@ them, which only the script has: that it merges what the ledger allows, leaves h
 and says what the ledger still needs once a merge lands.
 """
 
+import http.server
 import json
 import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from test_task_order import commit_on, git
 
 _ROOT = Path(__file__).resolve().parent.parent
+
+# The seat every run names, and a hub address nothing listens on, so no run reaches a real hub.
+SEAT = "Test"
+NO_HUB = {"ROUNDTABLE_HUB_URL": "http://127.0.0.1:9"}
 
 
 @pytest.fixture
@@ -76,12 +83,12 @@ def run(
         env: Additional variables, for a run that must point a gate step at a stub.
     """
     return subprocess.run(
-        ["bash", "land.sh", "--no-test", *args],
+        ["bash", "land.sh", "--seat", SEAT, "--no-test", *args],
         cwd=repo,
         capture_output=True,
         text=True,
         check=False,
-        env={**os.environ, "LAND_PYTHON": sys.executable, **(env or {})},
+        env={**os.environ, "LAND_PYTHON": sys.executable, **NO_HUB, **(env or {})},
     )
 
 
@@ -395,13 +402,14 @@ def test_a_base_that_moved_mid_run_stops_the_run(repo: Path) -> None:
     rival.write_text("#!/usr/bin/env bash\ngit commit -q --allow-empty -m rival\n")
     rival.chmod(0o755)
     result = subprocess.run(
-        ["bash", "land.sh", "--no-test"],
+        ["bash", "land.sh", "--seat", SEAT, "--no-test"],
         cwd=repo,
         capture_output=True,
         text=True,
         check=False,
         env={
             **os.environ,
+            **NO_HUB,
             "LAND_PYTHON": sys.executable,
             "LAND_AFTER_PLAN": str(rival),
         },
@@ -532,13 +540,14 @@ def run_with_tests(
 ) -> subprocess.CompletedProcess[str]:
     """Runs the script with `tests` as the command used to test merged main."""
     return subprocess.run(
-        ["bash", "land.sh", *args],
+        ["bash", "land.sh", "--seat", SEAT, *args],
         cwd=repo,
         capture_output=True,
         text=True,
         check=False,
         env={
             **os.environ,
+            **NO_HUB,
             "LAND_PYTHON": sys.executable,
             "LAND_TESTS": tests,
         },
@@ -588,13 +597,14 @@ def test_the_default_test_command_fails_a_repository_with_no_tests(
         },
     )
     out = subprocess.run(
-        ["bash", "land.sh"],
+        ["bash", "land.sh", "--seat", SEAT],
         cwd=repo,
         capture_output=True,
         text=True,
         check=False,
         env={
             **os.environ,
+            **NO_HUB,
             "LAND_PYTHON": sys.executable,
             # Set to empty rather than left out, so a value in the developer's own shell cannot
             # replace the command this test exists to check.
@@ -689,7 +699,7 @@ def test_a_clone_says_how_to_land_onto_a_main_checkout(
     # The hint must run the script in origin, which takes that repository's merge lock — the
     # guard the hub watches before restarts — never a bare `git merge` around it (entry 467).
     assert (
-        f"cd {repo} && git fetch {clone} agents/a:agents/a && ./land.sh --only agents/a"
+        f"cd {repo} && git fetch {clone} agents/a:agents/a && ./land.sh --seat Test --only agents/a"
         in out.stdout
     )
 
@@ -959,3 +969,157 @@ def test_no_lint_skips_the_linters(repo: Path) -> None:
     assert out.returncode == 0, out.stdout + out.stderr
     assert "Linting the merged main" not in out.stdout
     assert merged_already(repo, "agents/a")
+
+
+# ----- The landing spell: the seat stays heads down for the run ---------------------------------
+#
+# A run outlasts the hub's limit on a silent token holder, so the script names its seat and the
+# hub keeps that seat heads down until the run exits (transcript entries 6596 and 6615). These
+# pin that the seat is required, that the hub hears start then end on every exit path, and that a
+# hub that cannot be reached never stops a merge.
+
+
+class _RecordingHub:
+    """A stand-in hub on a free loopback port that records every `/landing` body it gets.
+
+    Attributes:
+        url: The base URL to hand the script as `ROUNDTABLE_HUB_URL`.
+        bodies: Each JSON body received, in arrival order.
+        status: The HTTP status every request is answered with.
+    """
+
+    def __init__(self, status: int = 200) -> None:
+        """Starts serving on a background thread; `close` stops it."""
+        self.bodies: list[dict] = []
+        self.status = status
+        hub = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length", "0"))
+                if self.path == "/landing":
+                    hub.bodies.append(json.loads(self.rfile.read(length)))
+                self.send_response(hub.status)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *_args: object) -> None:
+                pass
+
+        self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self._server.server_address[1]}"
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread.start()
+
+    def close(self) -> None:
+        """Stops serving and frees the port."""
+        self._server.shutdown()
+        self._server.server_close()
+
+
+@pytest.fixture
+def hub() -> Iterator[_RecordingHub]:
+    """Yields a recording hub that answers every request with success."""
+    server = _RecordingHub()
+    yield server
+    server.close()
+
+
+def run_without_seat(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """Runs the script with no `--seat`, as a seat that forgot the flag would."""
+    return subprocess.run(
+        ["bash", "land.sh", "--no-test", *args],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "LAND_PYTHON": sys.executable, **NO_HUB},
+    )
+
+
+def test_a_run_without_a_seat_is_refused_before_it_changes_anything(repo: Path) -> None:
+    add_branch(repo, "agents/a", "src/a.py")
+    head = git(repo, "rev-parse", "main")
+    out = run_without_seat(repo)
+    assert out.returncode == 2, out.stdout + out.stderr
+    assert "--seat <your seat name>" in out.stderr
+    assert git(repo, "rev-parse", "main") == head
+    assert not merged_already(repo, "agents/a")
+    # Refused before the lock: a run that took it would have created the lock file.
+    lock = repo / git(repo, "rev-parse", "--git-common-dir").strip() / "merge.lock"
+    assert not lock.exists()
+
+
+def test_a_dry_run_needs_no_seat(repo: Path) -> None:
+    add_branch(repo, "agents/a", "src/a.py")
+    out = run_without_seat(repo, "-n")
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "agents/a" in out.stdout
+    assert not merged_already(repo, "agents/a")
+
+
+def test_an_unreachable_hub_gets_a_note_and_the_merge_still_lands(repo: Path) -> None:
+    add_branch(repo, "agents/a", "src/a.py")
+    out = run(repo)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert merged_already(repo, "agents/a")
+    assert "did not record landing start for Test" in out.stderr
+    assert "did not record landing end for Test" in out.stderr
+
+
+def test_a_refusing_hub_gets_a_note_and_the_merge_still_lands(repo: Path) -> None:
+    refusing = _RecordingHub(status=404)
+    try:
+        add_branch(repo, "agents/a", "src/a.py")
+        out = run(repo, env={"ROUNDTABLE_HUB_URL": refusing.url})
+    finally:
+        refusing.close()
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert merged_already(repo, "agents/a")
+    assert "did not record landing start" in out.stderr
+
+
+def test_a_run_that_lands_tells_the_hub_start_then_end(
+    repo: Path, hub: _RecordingHub
+) -> None:
+    add_branch(repo, "agents/a", "src/a.py")
+    out = run(repo, "--seat=Some Seat", env={"ROUNDTABLE_HUB_URL": hub.url})
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert hub.bodies == [
+        {"seat": "Some Seat", "state": "start"},
+        {"seat": "Some Seat", "state": "end"},
+    ]
+    assert "did not record" not in out.stderr
+
+
+def test_a_run_that_fails_still_ends_the_spell(repo: Path, hub: _RecordingHub) -> None:
+    # The base moving mid-run stops the run with a failure after the lock is taken, the path
+    # where a forgotten end would leave the seat out of the rotation until its lease lapsed.
+    add_branch(repo, "agents/a", "src/a.py")
+    rival = repo / "rival.sh"
+    rival.write_text("#!/usr/bin/env bash\ngit commit -q --allow-empty -m rival\n")
+    rival.chmod(0o755)
+    out = run(
+        repo, env={"ROUNDTABLE_HUB_URL": hub.url, "LAND_AFTER_PLAN": str(rival)}
+    )
+    assert out.returncode == 1, out.stdout + out.stderr
+    assert not merged_already(repo, "agents/a")
+    assert hub.bodies == [
+        {"seat": SEAT, "state": "start"},
+        {"seat": SEAT, "state": "end"},
+    ]
+
+
+def test_a_run_with_nothing_to_merge_still_ends_the_spell(
+    repo: Path, hub: _RecordingHub
+) -> None:
+    out = run(repo, env={"ROUNDTABLE_HUB_URL": hub.url})
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert [b["state"] for b in hub.bodies] == ["start", "end"]
+
+
+def test_a_dry_run_tells_the_hub_nothing(repo: Path, hub: _RecordingHub) -> None:
+    add_branch(repo, "agents/a", "src/a.py")
+    out = run(repo, "-n", env={"ROUNDTABLE_HUB_URL": hub.url})
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert hub.bodies == []

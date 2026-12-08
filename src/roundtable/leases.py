@@ -1,6 +1,7 @@
 """Heads-down leases, rebuilt from the transcript the same way they change live.
 
-A lease is a seat's leave from the rotation while it works on a claimed task. The
+A lease is a seat's leave from the rotation while it works on a claimed task, while
+the hub has moved it aside on a slow turn, or while its merge run lands work. The
 engine records each start, end and lapse as a system entry, and the book changes
 only by applying those entries, both as they are written and when a restart
 replays the transcript. Before this module the engine changed leases directly
@@ -31,11 +32,13 @@ class Lease:
     """A heads-down seat's leave from the rotation.
 
     Attributes:
-        task: The task being worked on, or `None` when placed heads down automatically.
+        task: The task being worked on, or `None` for an automatic or a landing lease.
         started: When the lease began, in Unix-epoch seconds; renewals cannot extend it past
             this plus the `lease_max_s` limit.
         until: When the lease lapses unless ended earlier, in Unix-epoch seconds.
         auto: True when the hub started this lease automatically on a slow turn.
+        landing: True when a merge run started this lease for the length of the run;
+            see `Engine.landing`.
         seq: Transcript sequence number of the entry that started this lease.
     """
 
@@ -44,6 +47,7 @@ class Lease:
     until: float
     auto: bool = False
     seq: int = 0
+    landing: bool = False
 
 
 class LeaseBook:
@@ -83,6 +87,7 @@ class LeaseBook:
                 until,
                 auto=bool(event.get("auto", False)),
                 seq=entry.seq,
+                landing=bool(event.get("landing", False)),
             )
         elif kind in EV_ENDS:
             self._by_name.pop(event["name"], None)

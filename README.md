@@ -185,24 +185,27 @@ uv run python scripts/live_acceptance.py wait|live   # acceptance 9 and 10 with 
 The live script spends real model calls on your Claude and Google logins.
 
 Agents push their work to `agents/*` branches in this repository.
-`./land.sh` merges them in the order the task ledger implies —
+`./land.sh --seat <name>` merges them in the order the task ledger implies —
 topological over each task's `needs`, committer date breaking ties — and only
 branches whose task says `pushed`, holding the rest back with the reason on the
 same line; a task whose `needs` are not landing this run is held too, unless git
-already shows them contained in main. `-n` only lists the plan, and `--prune`
-deletes what was merged. `--only agents/<name>`, repeatable, lands just the
-named branches, which is how one agent lands its own task without touching
-another seat's unreviewed work. `--check-owns` holds any branch whose real diff
-reaches outside its task's `owns`. One run happens at a time: the script holds
-an exclusive lock and a second run exits 75, and `main` is re-checked before
-every merge so nothing lands onto a base the run never looked at. Branches under
-`agents/wip/` are left alone. Despite the name the merges are `git merge --ff`,
-which fast-forwards only a branch already on main's tip and otherwise makes a
-merge commit — landing through a moved main is normal here, not a rebase. Run
-the script in a clone whose origin is a checkout with `main` in place — every
-agent clone pointed at the hub's directory — and the merge lands locally while
-the run prints the fetch-and-merge to repeat in origin, under that repository's
-own lock, because git refuses a push of `main` onto a checkout.
+already shows them contained in main. `--seat` names the hub seat running the
+merge, which the hub keeps heads down until the run exits, whether it passed or
+failed; every run but `-n` needs it, and an unreachable hub only costs a note.
+`-n` only lists the plan, and `--prune` deletes what was merged.
+`--only agents/<name>`, repeatable, lands just the named branches, which is how
+one agent lands its own task without touching another seat's unreviewed work.
+`--check-owns` holds any branch whose real diff reaches outside its task's
+`owns`. One run happens at a time: the script holds an exclusive lock and a
+second run exits 75, and `main` is re-checked before every merge so nothing
+lands onto a base the run never looked at. Branches under `agents/wip/` are left
+alone. Despite the name the merges are `git merge --ff`, which fast-forwards
+only a branch already on main's tip and otherwise makes a merge commit — landing
+through a moved main is normal here, not a rebase. Run the script in a clone
+whose origin is a checkout with `main` in place — every agent clone pointed at
+the hub's directory — and the merge lands locally while the run prints the
+fetch-and-merge to repeat in origin, under that repository's own lock, because
+git refuses a push of `main` onto a checkout.
 
 `jim/` is the human's own folder. The script lets it hold uncommitted edits,
 commits them as a separate `jim: snapshot` commit before it merges, and names

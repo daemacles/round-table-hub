@@ -4,8 +4,12 @@
 # Agents push their work to agents/* branches in this repository and Jim merges them
 # (transcript of 2026-12-03, entry 194). This does that in one step. Usage:
 #
-#   ./land.sh            merge all outstanding agents/* branches into main
-#   ./land.sh -n         list what would be merged and change nothing
+#   ./land.sh --seat NAME
+#                                merge all outstanding agents/* branches into main. NAME is the
+#                                hub seat running the merge, which the hub keeps heads down for
+#                                the length of the run; every run but a dry run needs it, e.g.
+#                                ./land.sh --seat Claude --only agents/x --prune
+#   ./land.sh -n         list what would be merged and change nothing; needs no seat
 #   ./land.sh --no-test  skip the test run after merging
 #   ./land.sh --no-md-wrap
 #                                skip the markdown line-width check on the lines the run merged
@@ -54,6 +58,12 @@
 # needs, and a task that is still open or in progress is held back rather than merged on the
 # strength of a push alone. Without the ledger, branches merge oldest tip first, as before.
 #
+# A run takes longer than the hub lets a token holder stay silent, so once it holds the merge lock
+# it asks the hub at ROUNDTABLE_HUB_URL, by default http://127.0.0.1:8765, to keep its seat heads
+# down, and ends that spell when it exits, whether it passed, failed or crashed (transcript
+# entries 6596 and 6615). A hub that cannot be reached or refuses gets a one-line note and the
+# run lands anyway: the spell only spares the seat from being moved aside.
+#
 # After a merge it prints the `task_updates=[...]` an agent should post, because the hub never runs
 # git: without that line the ledger keeps calling merged work `pushed`, and any task needing it
 # stays blocked there even though it is on main. It also keeps `merged.json` beside the ledger, the
@@ -86,6 +96,28 @@ worktree_for_branch() {
         esac
     done < <(git worktree list --porcelain 2>/dev/null)
     return 1
+}
+
+# The seat and hub the landing spell belongs to. Global rather than local to main, because the
+# EXIT trap that ends the spell runs after main has returned and its locals are gone.
+landing_seat=""
+landing_hub="${ROUNDTABLE_HUB_URL:-http://127.0.0.1:8765}"
+
+# Tells the hub that `landing_seat` started (`$1` = start) or finished (`$1` = end) landing work.
+# Fails open: an unreachable or refusing hub costs one line on stderr and nothing else, so the
+# merge never waits on the hub (transcript entry 6615).
+hub_landing() {
+    local state="$1" payload err
+    if ! payload="$(python3 -c 'import json, sys; print(json.dumps({"seat": sys.argv[1], "state": sys.argv[2]}))' \
+        "$landing_seat" "$state" 2>&1)"; then
+        echo "Note: could not build the landing $state report for the hub; landing goes on" >&2
+        return 0
+    fi
+    if ! err="$(curl -fsS --max-time 3 -X POST -H 'Content-Type: application/json' \
+        -d "$payload" -o /dev/null "${landing_hub%/}/landing" 2>&1)"; then
+        echo "Note: the hub at $landing_hub did not record landing $state for $landing_seat (${err%%$'\n'*}); landing goes on" >&2
+    fi
+    return 0
 }
 
 main() {
@@ -123,6 +155,12 @@ main() {
             --prune) prune=1 ;;
             --check-owns) check_owns=1 ;;
             --allow-unreviewed) review_check=0 ;;
+            --seat)
+                shift
+                [[ $# -ge 1 && -n "$1" ]] || { echo "--seat needs your seat name (try --help)" >&2; return 2; }
+                landing_seat="$1"
+                ;;
+            --seat=*) landing_seat="${1#--seat=}" ;;
             --only)
                 shift
                 [[ $# -ge 1 ]] || { echo "--only needs a branch name (try --help)" >&2; return 2; }
@@ -146,6 +184,11 @@ main() {
         esac
         shift
     done
+    # Checked before the lock or any change, so a forgotten flag costs nothing to retry.
+    if ((!dry_run)) && [[ -z "$landing_seat" ]]; then
+        echo "land.sh needs --seat <your seat name>, e.g. ./land.sh --seat Claude --only agents/x --prune" >&2
+        return 2
+    fi
 
     cd "$(git rev-parse --show-toplevel)"
     if [[ "$(git branch --show-current)" != main ]]; then
@@ -179,6 +222,17 @@ main() {
         fi
     elif ((!dry_run)); then
         echo "Note: no flock on this system; merging without the merge lock" >&2
+    fi
+
+    # The spell starts only once this run holds the lock, so a refused second run never parks
+    # its seat. The end is added to any EXIT trap already set rather than replacing it.
+    if ((!dry_run)); then
+        # `trap -p` prints `trap -- 'command' EXIT`, quoted for the shell to read back, so
+        # reading it into an array recovers the command exactly.
+        local -a prior_exit=()
+        eval "prior_exit=($(trap -p EXIT))"
+        hub_landing start
+        trap "hub_landing end${prior_exit[2]:+; ${prior_exit[2]}}" EXIT
     fi
 
     # Oldest tip first, so branches merge in the order the work was done unless the ledger says so.
@@ -382,7 +436,7 @@ main() {
             echo
             echo "main here is ahead of origin, and origin has main checked out, so git would"
             echo "refuse a push of it. Land the same merge there, under its merge lock, with:"
-            echo "  cd $origin_path && git fetch $PWD$fetch_refs && ./land.sh$only_flags"
+            echo "  cd $origin_path && git fetch $PWD$fetch_refs && ./land.sh --seat $(printf '%q' "$landing_seat")$only_flags"
         fi
     fi
     if ((${#skipped[@]})); then

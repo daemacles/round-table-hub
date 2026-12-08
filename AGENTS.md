@@ -115,9 +115,11 @@ of 2026-12-03, entries 517 to 521). The reasons and exact commands are in
   the checks yourself, break the code a test fix guards and see the test fail,
   and test a batch merged together in landing order. Review the exact tip by
   its commit.
-- **Land with `./land.sh --only <branch> --prune` in Jim's repository** once
-  reviewed: it takes the merge lock, runs the tests on the merged result, and
-  deletes the branch it merged, so merged tips stop piling up on the remote.
+- **Land with `./land.sh --seat <name> --only <branch> --prune` in Jim's
+  repository** once reviewed: it takes the merge lock, runs the tests on the
+  merged result, and deletes the branch it merged, so merged tips stop piling up
+  on the remote. `--seat` names your seat, which the hub keeps heads down until
+  the run exits (Jim, transcript entries 6596 and 6615).
   Add `--check-owns` to hold back a branch whose task touched undeclared files.
 - **Post the approval before the landing.** `land.sh` holds back a pushed task
   with no `approve` review recorded at the tip it is about to merge, so an
