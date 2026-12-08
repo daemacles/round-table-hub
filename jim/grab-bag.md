@@ -8,14 +8,14 @@ instructions in the Closed section.
 
 I'll put ideas here as they come to me.
 
+1. For reviews, Only the submitter need run the tests against repo-main.
+   Reviewers can optionally add more tests or mutations. What will be a
+   proof-of-work? What is the review rubric?
 1. better method for the shims than each repo getting an untracked .venv-paths
 1. Why is there not as much pushback for reviews of Claude's work? Is
    rubber-stamping actually happening, or is this true measure of model
    capability? Does a change in prompt wording lead to demonstrable gains in
    finding bugs or weaknesses in submitted work?
-1. For reviews, Only the submitter need run the tests against repo-main.
-   Reviewers can optionally add more tests or mutations. What will be a
-   proof-of-work?
 1. Hub restarts are done by the hub on the next whole hour after a vote passes
    and between rounds, announced to the seats.
 1. periodic per-seat reminders based on logged breaches. e.g. "check don't
