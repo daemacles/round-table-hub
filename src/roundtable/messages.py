@@ -765,6 +765,42 @@ def warn_task_states(mismatches: Sequence[tuple[str, str, str]]) -> str:
     )
 
 
+def warn_missing_paths(paths: Sequence[str]) -> str:
+    """Returns a warning for cited repository paths missing from main and active owns.
+
+    Args:
+        paths: Missing repository paths as extracted by the path checker.
+
+    Returns:
+        A warning naming each missing path and how to verify or declare it.
+    """
+    quoted = ", ".join(f"`{path}`" for path in paths)
+    return (
+        f"{quoted} does not exist on `main` and is not covered by any active task's `owns`. "
+        "Check paths with `git ls-files` or declare new files on a task before citing them."
+    )
+
+
+def warn_commit_credits(mismatches: Sequence[tuple[str, str, tuple[str, ...]]]) -> str:
+    """Returns a warning when prose commit credits disagree with commit trailers.
+
+    Args:
+        mismatches: Triples of commit hash, claimed contributor name, and credited
+            trailer names.
+
+    Returns:
+        A warning naming each commit hash, its trailer credits, and why git author differs.
+    """
+    items = ", ".join(
+        f"`{sha}` trailers credit {', '.join(credited)} rather than {claimed}"
+        for sha, claimed, credited in mismatches
+    )
+    return (
+        f"{items}. Seat commits share the workspace owner's git Author identity, so read "
+        "commit trailers and messages before crediting a commit."
+    )
+
+
 @dataclass(frozen=True)
 class ReplyNotes:
     """What the hub adds to a post reply beyond the entry number that leads it.

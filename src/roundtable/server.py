@@ -35,6 +35,7 @@ from roundtable import hash_check as hc
 from roundtable import hub_ports, media, messages, notify, reconcile
 from roundtable import length_check as lc
 from roundtable import post_checks as pc
+from roundtable import repo_check as rc
 from roundtable import requests as requests_mod
 from roundtable import tasks as tasks_mod
 from roundtable.console import Console
@@ -146,6 +147,8 @@ class Hub:
         post_checks: Sequence[pc.PostCheck] | None = None,
         *,
         commit_exists: hc.CommitExists | None = None,
+        path_exists: rc.PathExists | None = None,
+        commit_credits: rc.CommitCredits | None = None,
         merge_watcher: hub_ports.MergeWatcher | None = None,
         task_sink: Callable[[dict[str, Any]], bool] | None = None,
         media_dir: Path | None = None,
@@ -166,6 +169,10 @@ class Hub:
                 runs; a test passes its own list to see the reply without a repository.
             commit_exists: Optional predicate answering whether a quoted hash is a commit
                 in this repository. Overrides the predicate returned by `merge_watcher`.
+            path_exists: Optional predicate answering whether a cited repository path is
+                tracked on `main`. Overrides the default git lookup on `self.repo`.
+            commit_credits: Optional lookup returning participant names credited in commit
+                trailers. Overrides the default git lookup on `self.repo`.
             merge_watcher: Repository port handling merge-lock watching and landed commit
                 lookup. Defaults to `GitMergeWatcher`.
             task_sink: Optional sink receiving serialized task snapshots whenever the task
@@ -193,12 +200,18 @@ class Hub:
         self.commit_exists: hc.CommitExists | None = (
             commit_exists if commit_exists is not None else watched_commits
         )
+        self.path_exists: rc.PathExists | None = path_exists
+        self.commit_credits: rc.CommitCredits | None = commit_credits
         # What every post is checked against, in reply order. Read at post time so injected
         # or watcher-supplied predicates apply uniformly without capturing None too early.
         self.post_checks: tuple[pc.PostCheck, ...] = tuple(
             post_checks
             if post_checks is not None
-            else pc.default_checks(self._read_commits)
+            else pc.default_checks(
+                self._read_commits,
+                self._read_paths,
+                self._read_credits,
+            )
         )
         # Repository resolved by `merge_watcher`, or assigned directly by a caller.
         self.repo: Path | None = repo
@@ -302,6 +315,20 @@ class Hub:
         """
         return self.commit_exists
 
+    def _read_paths(self) -> rc.PathExists | None:
+        """Returns the repository path predicate for this hub, or empty outside git."""
+        if self.path_exists is not None:
+            return self.path_exists
+        return rc.path_checker(self.repo) if self.repo is not None else None
+
+    def _read_credits(self) -> rc.CommitCredits | None:
+        """Returns the repository trailer-credit lookup for this hub, or empty outside git."""
+        if self.commit_credits is not None:
+            return self.commit_credits
+        if self.repo is None:
+            return None
+        return rc.credit_checker(self.repo, self.engine.participant_names())
+
     def _call(self, fn: Any, *args: Any, **kwargs: Any) -> Any:
         """Runs one engine method for an agent and wakes waiters afterwards.
 
@@ -403,6 +430,8 @@ class Hub:
                 latest_return=self.engine.latest_return(name, seq),
                 stretch_returns=self.engine.stretch_returns(name, seq),
                 task_statuses=statuses,
+                active_owns=self.engine.active_owns(),
+                participants=self.engine.participant_names(),
             )
             notes = messages.ReplyNotes(
                 warnings=pc.collect(self.post_checks, facts),

@@ -7,6 +7,7 @@ post gets these lines in this order - is `tests/test_post_path.py`'s; what is pi
 here is each check's own silence and the order the default list gives.
 """
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ from test_tasks import started
 
 from roundtable import length_check as lc
 from roundtable import post_checks as pc
+from roundtable import repo_check as rc
 from roundtable.console import Console
 from roundtable.hash_check import CommitExists
 from roundtable.server import Hub
@@ -101,7 +103,7 @@ def test_a_hub_runs_the_checks_it_was_given_and_the_defaults_otherwise(
 
     assert [check(one) for check in hub.post_checks] == ["noted"]
     assert seen == ["a post"]
-    assert len(Hub(engine, Console(tmp_path / "other.log"), port=0, web=False).post_checks) == 10
+    assert len(Hub(engine, Console(tmp_path / "other.log"), port=0, web=False).post_checks) == 12
 
 
 # ----- A restart vote written in prose ----------------------------------------------------------
@@ -549,5 +551,175 @@ async def test_a_live_hub_wires_pause_key_and_task_state_checks(tmp_path: Path) 
             ok, reply = await b.post("The hub kept my key cleanly.")
             assert ok, reply
             assert "rejoin with a new key" in reply
+    finally:
+        stop_hub(hub)
+
+
+# ----- Remaining DET-2 checks: cited repository paths and commit credit trailers ----------------
+
+
+def test_path_check_flags_missing_paths_and_respects_tracked_or_active_owns() -> None:
+    tracked = {"src/roundtable/tasks.py", "docs/plans/SPEC.md"}
+    check = pc.path_warnings(lambda: tracked.__contains__)
+
+    warn = check(
+        pc.PostFacts(
+            seq=6215,
+            text="See `docs/SPEC.md:94` and `src/roundtable/tasks.py` and `src/roundtable/new.py`.",
+            task_post=False,
+            active_owns=("docs/plans/",),
+        )
+    )
+    assert warn is not None
+    assert "`docs/SPEC.md`" in warn
+    assert "`src/roundtable/new.py`" in warn
+    assert "`src/roundtable/tasks.py`" not in warn
+
+    for ok_text, active in (
+        ("See `src/roundtable/tasks.py:42-50` and `docs/plans/SPEC.md`.", ()),
+        ("Working on `src/roundtable/new_mod.py` under my task.", ("src/roundtable/",)),
+        ("Check `docs/setup/*.md` and `jim/notes.md` and `src/roundtable/<mod>.py`.", ()),
+        ('Quoted example: "See `docs/SPEC.md`".', ()),
+        ("```\nSee `docs/SPEC.md`\n```", ()),
+    ):
+        assert (
+            check(pc.PostFacts(seq=6220, text=ok_text, task_post=False, active_owns=active))
+            is None
+        ), ok_text
+
+    assert pc.path_warnings(lambda: None)(
+        pc.PostFacts(seq=10, text="See `docs/SPEC.md`.", task_post=False)
+    ) is None
+
+
+def test_credit_check_flags_mismatched_nearest_commit_trailer_credits() -> None:
+    credits = {"b540491": ("claude",), "99e2988": ("qwenflash",), "1d119f5": ("claude",)}
+    check = pc.credit_warnings(lambda: lambda sha: credits.get(sha, ()))
+    participants = ("Claude", "Gemini", "QwenFlash", "jim")
+
+    # Mirrors #5988 (Row 95): QwenFlash cited `99e2988` (theirs) and `b540491` (Claude's) as Jim's.
+    warn = check(
+        pc.PostFacts(
+            seq=5988,
+            text="Slip row 95 for `99e2988` (catcher Jim, fix `b540491`) and meta row 76.",
+            task_post=False,
+            participants=participants,
+        )
+    )
+    assert warn is not None
+    assert "`b540491`" in warn and "claude" in warn and "jim" in warn
+    assert "`99e2988`" not in warn
+
+    for ok_text in (
+        "Fixed by Claude in `b540491` after review.",
+        "Claude's fix `b540491` resolved QwenFlash's `99e2988`.",
+        "Standing by for @Claude's review on `b540491`.",
+        "Caught by Claude (#6431). Milo spec merged at `1d119f5`.",
+        "Caught by Claude, not Jim, in `b540491`.",
+        "Fixed by Claude in `deadbee` with no trailer metadata.",
+        'Example "catcher Jim, fix `b540491`" stays quiet.',
+        "```\ncatcher Jim, fix `b540491`\n```",
+    ):
+        assert (
+            check(
+                pc.PostFacts(
+                    seq=6000,
+                    text=ok_text,
+                    task_post=False,
+                    participants=participants,
+                )
+            )
+            is None
+        ), ok_text
+
+    assert pc.credit_warnings(lambda: None)(
+        pc.PostFacts(seq=10, text="catcher Jim in `b540491`.", task_post=False, participants=participants)
+    ) is None
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def test_repo_checkers_read_main_paths_and_trailers_ignoring_git_author(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "AGENTS.md").write_text("# rules\n", encoding="utf-8")
+    (repo / "src" / "roundtable").mkdir(parents=True)
+    (repo / "src" / "roundtable" / "mod.py").write_text("x = 1\n", encoding="utf-8")
+    _git(repo, "add", "AGENTS.md", "src/roundtable/mod.py")
+    _git(
+        repo,
+        "-c",
+        "user.name=Jim",
+        "-c",
+        "user.email=jim@example.com",
+        "commit",
+        "-qm",
+        "Add mod helper\n\nImplemented-By: Claude\nCo-Authored-By: Gemini <g@example.com>\nAcked-by: Jim <j@example.com>\n",
+    )
+    sha = _git(repo, "rev-parse", "--short=7", "HEAD")
+
+    exists = rc.path_checker(repo)
+    assert exists("AGENTS.md")
+    assert exists("src/roundtable/mod.py")
+    assert not exists("docs/SPEC.md")
+
+    credits = rc.credit_checker(repo, ("Claude", "Gemini", "jim"))
+    # Author is Jim, but only trailers count, so Claude and Gemini are credited and Jim is not.
+    assert credits(sha) == ("claude", "gemini")
+    assert credits("0000000") == ()
+
+
+@pytest.mark.anyio
+async def test_a_live_hub_wires_path_and_credit_checks(tmp_path: Path) -> None:
+    """Real-hub wiring test: repo paths, active owns, and commit trailers reach replies."""
+    hub = start_hub(tmp_path, "--wait-hold-s", "2")
+    repo = tmp_path / "hub-repo"
+    # Commit a file and a trailer-credited fix inside the hub's own repository.
+    (repo / "src" / "roundtable").mkdir(parents=True)
+    (repo / "src" / "roundtable" / "real.py").write_text("ok = True\n", encoding="utf-8")
+    _git(repo, "add", "src/roundtable/real.py")
+    _git(
+        repo,
+        "-c",
+        "user.name=jim",
+        "-c",
+        "user.email=jim@example.com",
+        "commit",
+        "-qm",
+        "Real helper\n\nImplemented-By: a\n",
+    )
+    sha = _git(repo, "rev-parse", "--short=7", "HEAD")
+    try:
+        async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
+            await a.join()
+            await b.join()
+            assert hub.human("/start det2 checks")["ok"]
+
+            await a.wait_until("your_turn")
+            ok, reply = await a.call(
+                "post",
+                key=a.key,
+                text="Opening task for `src/roundtable/planned.py`.",
+                tasks=[{"title": "planned", "owns": ["src/roundtable/planned.py"], "claim": True}],
+            )
+            assert ok, reply
+            assert "does not exist on `main`" not in reply
+
+            await b.wait_until("your_turn")
+            ok, reply = await b.post(
+                f"See `src/roundtable/real.py`, `docs/missing.md`, and jim's fix `{sha}`."
+            )
+            assert ok, reply
+            assert "`docs/missing.md`" in reply
+            assert "`src/roundtable/real.py`" not in reply
+            assert f"`{sha}` trailers credit a rather than jim" in reply
     finally:
         stop_hub(hub)
