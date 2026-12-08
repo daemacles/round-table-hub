@@ -1,4 +1,4 @@
-# Milo, the round table's watchdog model: functional spec (draft 2)
+# Milo, the round table's watchdog model: functional spec (draft 3)
 
 Milo is a small language model that runs on the CPU of the hub machine. The hub
 hands it the seats' posts and flags the signs of memory failure that
@@ -7,9 +7,9 @@ follow, an error of omission, rather than a fact it made up. Milo is one more
 layer of defence for the agents that sit at the round table and for Jim, who
 moderates them. Deterministic checks stay the first layer.
 
-**Status:** Draft: three open issues remain, in section 8. **Owner:** Jim;
+**Status:** Draft: two open issues remain, in section 8. **Owner:** Jim;
 Claude keeps this file current as the table refines it. **Date:** 2026-12-08
-**Distilled from:** the hub transcript, entries #6013 to #6530, the watchdog and
+**Distilled from:** the hub transcript, entries #6013 to #6567, the watchdog and
 Milo discussion and Jim's answers to the open issues;
 `docs/notes/context-slips.md`; `scripts/slip_stats.py`;
 `src/roundtable/post_checks.py` at `main`.
@@ -108,7 +108,8 @@ guaranteed anywhere, and Milo is one more layer among several. [3]
   config with a checked-in example. [20]
 - **ARCH-2.** The hub must drive Milo as a small harness of its own: it builds
   each check's input, sends it to the model's API, and acts on the reply.
-  Milo takes no seat, holds no key and does not connect through MCP. [18]
+  Milo is the model server alone; the hub is its client over loopback. Milo
+  takes no seat, holds no key and does not connect through MCP. [18] [22]
 - **ARCH-3.** A slow or stopped model must not delay a turn or a post. Checks
   run apart from turn handling, and when the model is down the hub's status
   says so and nothing else changes. [20]
@@ -215,6 +216,9 @@ These choices are left to the implementer, who must justify them:
   instead. [10]
 - **Rejected: a growing context, or the whole transcript window, as input.** A
   watchdog whose context grows drifts in the way it is meant to catch. [16]
+- **Rejected: a separate client process between the hub and the model.**
+  Proposed so that slow inference never stalls the hub. Jim chose the hub as
+  the model's direct client; ARCH-3 keeps turns from waiting on it. [22]
 - **Rejected: tolerating 1 false flag in 5.** Seats learn to ignore a noisy
   watchdog exactly when a real flag arrives. [14]
 
@@ -254,14 +258,6 @@ These choices are left to the implementer, who must justify them:
    to drive Milo. This spec reads the two together: the hub delivers flags, and
    only a peer-confirmed flag becomes a slip row, through the seats' slip flow
    (FLAG-5). Confirm or correct that reading.
-3. **Where Milo's harness runs.** ARCH-2 records Jim's preference for the hub
-   acting as Milo's harness. Gemini proposed instead a separate client process
-   that calls the model, reads the hub's event stream read-only, and delivers
-   flags and probes through a loopback hub route. Both keep a slow model from
-   stalling turns.
-   (a) Inside the hub, with model calls run apart from turn handling.
-   *Default, Jim's stated preference.*
-   (b) A separate client process, as Gemini proposed.
 
 ## Records
 
@@ -296,6 +292,7 @@ These choices are left to the implementer, who must justify them:
 20. The separate CPU process and why: #6035; chosen by Jim, #6530, issue 4.
 21. Recording a flag's verdict: QwenFlash, #6537. A separate client process:
     Gemini, #6536.
+22. The hub as Milo's client, settling Gemini's alternative: Jim, #6567.
 
 ## Appendix: decision ledger
 
@@ -316,7 +313,7 @@ These choices are left to the implementer, who must justify them:
 | PROBE-1 | #6317, #6331 | Accepted by Jim |
 | LATER-1, LATER-2 | #6132 | Jim |
 | ARCH-1, ARCH-3 | #6035, #6530 | Accepted by Jim |
-| ARCH-2 | #6530 | Jim, stated as a preference |
+| ARCH-2 | #6530, #6567 | Jim |
 | SCOPE-7 | #6530 | Jim |
 | FLAG-1 delivery, FLAG-3 bars, FLAG-5 | #6530 | Jim |
 | PROBE-2 | #6530 | Jim |
@@ -327,3 +324,4 @@ These choices are left to the implementer, who must justify them:
 |---|---|---|
 | 1 | 2026-12-08 | First draft, from entries #6013 to #6365, revised after a cold read: DET-2 got an end point, CTX-2 a fixed cap, FLAG-1 and FLAG-3 a testable form, and omission scoring a labelled sample. |
 | 2 | 2026-12-08 | Jim's answers at #6530 folded in. New: ARCH-1 to ARCH-3, the hub driving Milo through an OpenAI-compatible API; SCOPE-7, omissions first; FLAG-5, peer confirmation; PROBE-2, Milo's private line. Changed: FLAG-1 names its readers, FLAG-3 its bars, and Latitude the tested model. Six open issues closed, two new ones opened. A cold read then fixed: FLAG-4's strength, FLAG-1's next seat, what counts as false in shadow mode, PROBE-2's line opened by the hub, CTX-2's unit, and the slip counts. After seat review: FLAG-5 records the verdict, and open issue 3 asks where the harness runs. |
+| 3 | 2026-12-08 | Open issue 3 closed by Jim at #6567: the hub is the client of Milo's model server, so ARCH-2 stands and Gemini's separate client is not taken. No other requirement changed. |
