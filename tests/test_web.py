@@ -20,7 +20,7 @@ def test_page_and_files_are_served(hub: HubProcess) -> None:
     assert page.status_code == 200
     assert "text/html" in page.headers["content-type"]
     assert page.headers.get("cache-control") == "no-cache"
-    for name in ("app.js", "time.js", "dom.js", "render.js", "outbox.js", "transcript.js", "alerts.js", "tasks.js", "asks.js", "sidebar.js", "roster.js", "limits.js", "composer.js", "app.css"):
+    for name in ("app.js", "time.js", "dom.js", "render.js", "outbox.js", "transcript.js", "alerts.js", "tasks.js", "asks.js", "requests.js", "sidebar.js", "roster.js", "limits.js", "composer.js", "app.css"):
         asset = httpx.get(f"{hub.base}/ui/static/{name}")
         assert asset.status_code == 200
         assert asset.headers.get("cache-control") == "no-cache"
@@ -169,3 +169,25 @@ def test_status_json_exposes_roster_passed_over_http(tmp_path) -> None:
         anyio.run(run)
     finally:
         stop_hub(hub)
+
+
+def test_human_requests_and_request_command_over_http(hub: HubProcess) -> None:
+    """`GET /human/requests` and `/request` expand starter templates over HTTP."""
+    listing = httpx.get(f"{hub.base}/human/requests")
+    assert listing.status_code == 200
+    payload = listing.json()
+    assert payload["errors"] == []
+    names = [item["name"] for item in payload["requests"]]
+    assert {"blind-designs", "daily-retro", "n-version"} <= set(names)
+
+    listed_cmd = httpx.post(f"{hub.base}/human/line", json={"line": "/requests"}).json()
+    assert listed_cmd["ok"]
+    assert "daily-retro" in listed_cmd["text"]
+
+    sent = httpx.post(
+        f"{hub.base}/human/line",
+        json={"line": '/request daily-retro span="this week"'},
+    ).json()
+    assert sent["ok"], sent
+    events = httpx.get(f"{hub.base}/human/events", params={"since_seq": 0}).json()
+    assert any("covering `this week`" in e.get("text", "") for e in events["entries"])

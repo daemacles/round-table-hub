@@ -9,7 +9,7 @@ import { storageGet, storageSet } from "./dom.js";
 
 export const SIDEBAR_OPEN_KEY = "rt:sidebar-open";
 export const SIDEBAR_COLLAPSED_KEY = "rt:sidebar-collapsed";
-export const SIDEBAR_SECTIONS = ["roster", "tasks", "asks", "controls", "alerts", "limits"];
+export const SIDEBAR_SECTIONS = ["roster", "tasks", "asks", "requests", "controls", "alerts", "limits"];
 
 /**
  * Parses a JSON-encoded list of collapsed sidebar section names, discarding unknown entries.

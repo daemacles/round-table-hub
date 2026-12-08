@@ -51,7 +51,7 @@ def test_parse_collapsed_sidebar_sections_filters_unknown_names() -> None:
 
 def test_sidebar_sections_puts_roster_first() -> None:
     sections = _call_panel_helpers("sidebar.SIDEBAR_SECTIONS")
-    assert sections == ["roster", "tasks", "asks", "controls", "alerts", "limits"]
+    assert sections == ["roster", "tasks", "asks", "requests", "controls", "alerts", "limits"]
 
 
 def test_seat_badge_covers_all_seven_states_in_precedence_order() -> None:

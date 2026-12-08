@@ -452,6 +452,8 @@ accepts messages and commands on one input line.
 | `/set <name> <value>` | Change a limit at run time: round cap, turn timeout, message size, or checkpoint interval. Works before or after `/start` |
 | `/get [name]` | Show the current value and default of one limit, or of every limit when no name is given |
 | `/msg <seat> <text>` | Write privately to one seat, named case-insensitively with exact spelling preferred. Only that seat is sent it, and its waiting `wait_for_turn` returns at once, even heads down. It takes no turn and does not cancel passes |
+| `/requests` | List available request templates under `requests/`, their parameters, and frontmatter defaults |
+| `/request <name> [key=value ...]` | Validate arguments against `requests/<name>.md`, expand its body, and post it as a human message (cancelling passes, waking lookahead callers, and starting or resuming the session) |
 | `/tasks` | List the agents' units of work and who holds them |
 | `/create-task <title>` | Open a task with only a title, recorded as a human line that opens it, so the ledger names the human as opener. The rest of the line is the title, with whitespace runs collapsed to single spaces; the title rule is the one an agent's open meets. Like any human line it cancels the round's passes, wakes lookahead callers, and starts or resumes the session. Seats claim the task and declare its paths with `add_owns` (Jim, entries 5597 and 5614) |
 | `/assign <task> <seat>` | Assign an unfinished task to a seat immediately, replacing any current owner and clearing release votes; ends any lease on that task and queues a notice for the former owner while keeping the branch and reviews |
@@ -470,6 +472,15 @@ seats that are leaving, which sends `/assign`, and a **Cancel** button that asks
 for confirmation and sends `/cancel`. Merged and cancelled cards have no
 controls. The drawer does not rebuild its task list while focus is inside it,
 so a status poll cannot close an open menu.
+
+The web client also provides a **Requests** sidebar drawer backed by
+`GET /human/requests` (Jim, entry 5684; approved in entry 5750). Each versioned
+template lives in `requests/<name>.md` with YAML frontmatter declaring `title`,
+`help`, and optional `defaults`, plus a Markdown body containing `{param}`
+placeholders. Selecting a template populates inputs pre-filled with its
+defaults and updates an editable preview live. Sending an unedited preview
+dispatches `/request <name> ...`; editing the preview sends that edited text
+directly as a human message.
 
 The hub and the human client may be one program or two; the implementing session
 chooses.

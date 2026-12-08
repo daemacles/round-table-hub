@@ -173,6 +173,36 @@
         </div>
       </section>
 
+      <!-- Requests -->
+      <section id="sidebar-section-requests" aria-labelledby="requests-heading" class="border-t border-slate-800 pt-3.5 space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <button type="button" data-sidebar-toggle="requests" aria-expanded="true" aria-controls="sidebar-body-requests" class="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer group">
+            <span data-sidebar-chevron="requests" aria-hidden="true" class="text-slate-500 group-hover:text-slate-300 text-[11px] font-mono">▾</span>
+            <h2 id="requests-heading" class="text-xs font-semibold uppercase tracking-wider text-slate-400 group-hover:text-slate-200">Requests</h2>
+          </button>
+          <span id="requests-count" class="text-xs font-mono text-slate-500">0</span>
+        </div>
+        <div id="sidebar-body-requests" data-sidebar-body="requests" class="space-y-2.5">
+          <div class="space-y-1">
+            <label for="requests-select" class="sr-only">Request template</label>
+            <select id="requests-select" class="block w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:opacity-50">
+              <option value="">Loading templates...</option>
+            </select>
+            <p id="requests-help" class="text-[11px] text-slate-400"></p>
+          </div>
+          <div id="requests-params" class="space-y-2"></div>
+          <div class="space-y-1">
+            <label for="requests-preview" class="block text-[11px] font-medium text-slate-400">Preview</label>
+            <textarea id="requests-preview" rows="5" spellcheck="true" class="block w-full min-h-[5rem] resize-y rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs leading-5 text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:opacity-50"></textarea>
+          </div>
+          <p id="requests-note" class="hidden text-[11px]"></p>
+          <div class="flex items-center justify-end gap-2">
+            <button id="requests-reset-btn" type="button" class="rounded border border-slate-700 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 px-2.5 py-1 text-xs text-slate-200 cursor-pointer">Reset</button>
+            <button id="requests-send-btn" type="button" class="rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 px-3 py-1 text-xs font-medium text-white cursor-pointer">Send</button>
+          </div>
+        </div>
+      </section>
+
       <!-- Session Controls -->
       <section id="sidebar-section-controls" aria-labelledby="controls-heading" class="border-t border-slate-800 pt-3.5 space-y-3">
         <button type="button" data-sidebar-toggle="controls" aria-expanded="true" aria-controls="sidebar-body-controls" class="w-full flex items-center gap-1.5 text-left cursor-pointer group">

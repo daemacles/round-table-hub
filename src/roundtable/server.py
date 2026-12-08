@@ -35,6 +35,7 @@ from roundtable import hash_check as hc
 from roundtable import hub_ports, media, messages, notify, reconcile
 from roundtable import length_check as lc
 from roundtable import post_checks as pc
+from roundtable import requests as requests_mod
 from roundtable import tasks as tasks_mod
 from roundtable.console import Console
 from roundtable.engine import HUMAN, Engine, Refusal, TurnStatus
@@ -149,6 +150,7 @@ class Hub:
         task_sink: Callable[[dict[str, Any]], bool] | None = None,
         media_dir: Path | None = None,
         notify_file: Path | None = None,
+        requests_dir: Path | None = None,
     ) -> None:
         """Builds the MCP server and HTTP routes around an engine.
 
@@ -173,6 +175,8 @@ class Hub:
             notify_file: Where the phone-ping settings are kept, read and written at
                 /notify; `None` turns the routes off, so they answer 404, and the hub
                 never pings.
+            requests_dir: Folder holding Markdown request templates for `/request` and
+                `GET /human/requests`; `None` uses the repository's `requests/` folder.
         """
         self.web = web
         self.restart_requested = False
@@ -198,6 +202,7 @@ class Hub:
         )
         # Repository resolved by `merge_watcher`, or assigned directly by a caller.
         self.repo: Path | None = repo
+        self.requests_dir: Path | None = requests_dir
         self.port = port
         self._changed = asyncio.Event()
         self._stopping = False
@@ -221,6 +226,16 @@ class Hub:
         self._write_tasks_file()
         self._register_tools()
         self._register_routes()
+
+    def _requests_dir(self) -> Path:
+        """Resolves the active requests folder from constructor override, repo, or cwd."""
+        if self.requests_dir is not None:
+            return self.requests_dir
+        if self.repo is not None:
+            candidate = self.repo / requests_mod.DEFAULT_DIR_NAME
+            if candidate.is_dir():
+                return candidate
+        return requests_mod.default_requests_dir()
 
     def _landed_commits(self, ids: Iterable[str]) -> dict[str, str]:
         """Returns the commit each asked-for landed task names, verified via the merge port."""
@@ -725,6 +740,17 @@ class Hub:
                 }
             )
 
+        @mcp.custom_route("/human/requests", methods=["GET"])
+        async def human_requests(_request: Request) -> JSONResponse:
+            # Read-only list of request templates from disk for the web drawer.
+            templates, errors = requests_mod.list_templates(self._requests_dir())
+            return JSONResponse(
+                {
+                    "requests": [t.to_json() for t in templates],
+                    "errors": errors,
+                }
+            )
+
         @mcp.custom_route("/compacted", methods=["POST"])
         async def compacted(request: Request) -> JSONResponse:
             # A harness hook's report that its seat's context was compacted. Keyed by seat
@@ -838,7 +864,11 @@ class Hub:
         @mcp.custom_route("/human/line", methods=["POST"])
         async def line(request: Request) -> JSONResponse:
             body = await request.json()
-            reply = handle_line(self.engine, str(body.get("line", "")))
+            reply = handle_line(
+                self.engine,
+                str(body.get("line", "")),
+                requests_dir=self._requests_dir(),
+            )
             if reply.restart:
                 self.request_restart()
             self.notify()

@@ -10,6 +10,7 @@ import { createComposerController } from "./composer.js";
 import { createLimitsPanel } from "./limits.js";
 import { createOutboxController } from "./outbox.js";
 import { createMessageRenderer, makeSeqMetaSpan } from "./render.js";
+import { createRequestsDrawer } from "./requests.js";
 import { createRosterPanel } from "./roster.js";
 import { createSidebarController } from "./sidebar.js";
 import { createTasksDrawer } from "./tasks.js";
@@ -73,6 +74,14 @@ import { createTranscriptView } from "./transcript.js";
     asksOpenList: document.getElementById("asks-open-list"),
     asksClosedSection: document.getElementById("asks-closed-section"),
     asksClosedList: document.getElementById("asks-closed-list"),
+    requestsCount: document.getElementById("requests-count"),
+    requestsSelect: document.getElementById("requests-select"),
+    requestsHelp: document.getElementById("requests-help"),
+    requestsParams: document.getElementById("requests-params"),
+    requestsPreview: document.getElementById("requests-preview"),
+    requestsNote: document.getElementById("requests-note"),
+    requestsResetBtn: document.getElementById("requests-reset-btn"),
+    requestsSendBtn: document.getElementById("requests-send-btn"),
     transcript: document.getElementById("transcript"),
     transcriptFilterInput: document.getElementById("transcript-filter-input"),
     transcriptFilterCount: document.getElementById("transcript-filter-count"),
@@ -155,6 +164,8 @@ import { createTranscriptView } from "./transcript.js";
         tasksDrawer.refreshIfShowingFinished();
       } else if (name === "asks") {
         asksDrawer.refreshIfShowingClosed();
+      } else if (name === "requests") {
+        requestsDrawer.load();
       }
     },
   });
@@ -173,6 +184,12 @@ import { createTranscriptView } from "./transcript.js";
     // `renderer` is built below this drawer, so the link pass is read when an ask row renders
     // rather than captured at construction.
     renderSeqLinksInDom: (node) => renderer.renderSeqLinksInDom(node),
+  });
+
+  const requestsDrawer = createRequestsDrawer({
+    els,
+    isEnded: () => Boolean(state.status && state.status.state === "ended"),
+    sendLine: (line) => composer.sendLine(line),
   });
 
   const rosterPanel = createRosterPanel({
@@ -332,6 +349,7 @@ import { createTranscriptView } from "./transcript.js";
     tasksDrawer.syncFromStatus(s);
     rosterPanel.render(s);
     asksDrawer.syncFromStatus(s);
+    requestsDrawer.syncFromStatus(s);
     alerts.syncFromStatus(s, stateName);
     limitsPanel.sync(s.limits || {});
   }
@@ -369,7 +387,7 @@ import { createTranscriptView } from "./transcript.js";
         if (hadDisconnect) {
           hadDisconnect = false;
           alerts.loadPhoneNotify();
-          await loadMeta();
+          await Promise.all([loadMeta(), requestsDrawer.load()]);
         }
         if (
           data.status &&
@@ -440,6 +458,7 @@ import { createTranscriptView } from "./transcript.js";
     sidebar.bindEvents();
     tasksDrawer.bindEvents();
     asksDrawer.bindEvents();
+    requestsDrawer.bindEvents();
     alerts.bindEvents();
     composer.bindEvents();
 
@@ -499,7 +518,7 @@ import { createTranscriptView } from "./transcript.js";
       }
     }, 30000);
     alerts.loadPhoneNotify();
-    await Promise.all([loadMeta(), refreshStatus()]);
+    await Promise.all([loadMeta(), refreshStatus(), requestsDrawer.load()]);
     followLoop();
   }
 

@@ -6,8 +6,10 @@ commands can be tested without a terminal (docs/SPEC.md, Human client).
 """
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from roundtable import messages
+from roundtable import requests as requests_mod
 from roundtable.asks import normalize_id
 from roundtable.engine import HUMAN, Engine, Refusal, State
 from roundtable.limits import DEFAULTS, LIMIT_INFO
@@ -73,6 +75,16 @@ COMMANDS: tuple[Command, ...] = (
         "Write privately to one seat; it answers at once, outside the turn order",
     ),
     Command(
+        "/requests",
+        "/requests",
+        "List available request templates, their parameters, and defaults",
+    ),
+    Command(
+        "/request",
+        "/request <name> [key=value ...]",
+        "Expand a request template from requests/ and post it as a message",
+    ),
+    Command(
         "/tasks", "/tasks [all]", "List the agents' units of work and who holds them"
     ),
     Command(
@@ -117,12 +129,16 @@ COMMAND_HELP = (
 )
 
 
-def handle_line(engine: Engine, line: str) -> Reply:
+def handle_line(
+    engine: Engine, line: str, *, requests_dir: Path | None = None
+) -> Reply:
     """Applies one line typed by the human to the session.
 
     Args:
         engine: The session to act on.
         line: The line as typed, without its newline.
+        requests_dir: Folder holding request templates; `None` defaults to `requests/`
+            in the current working directory.
 
     Returns:
         Whether it worked and what to show the human. A refusal never raises; it comes back
@@ -203,6 +219,24 @@ def handle_line(engine: Engine, line: str) -> Reply:
                     return Reply(False, "Usage: /msg <seat> <text>.")
                 entry = engine.human_msg(name, text.strip())
                 return Reply(True, f"Sent privately to {entry.to} as #{entry.seq}.")
+            case "/requests":
+                folder = requests_dir or requests_mod.default_requests_dir()
+                templates, errors = requests_mod.list_templates(folder)
+                return Reply(True, requests_mod.format_template_list(templates, errors))
+            case "/request":
+                if not rest:
+                    return Reply(
+                        False,
+                        "Usage: /request <name> [key=value ...]. /requests lists templates.",
+                    )
+                folder = requests_dir or requests_mod.default_requests_dir()
+                try:
+                    name, values = requests_mod.parse_request_args(rest)
+                    template = requests_mod.load_template(folder, name)
+                    expanded = requests_mod.render_template(template, values)
+                except requests_mod.TemplateError as exc:
+                    return Reply(False, str(exc))
+                return say(engine, expanded)
             case "/reopen":
                 if not rest:
                     return Reply(False, "Usage: /reopen <id>. /asks all lists them.")

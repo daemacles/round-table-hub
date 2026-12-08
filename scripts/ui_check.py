@@ -693,6 +693,9 @@ async def run_cdp_assertions(
         assert any(url.endswith("/composer.js") for url in cdp.guard.script_urls), (
             f"composer.js module response not recorded by browser guard: {sorted(cdp.guard.script_urls)}"
         )
+        assert any(url.endswith("/requests.js") for url in cdp.guard.script_urls), (
+            f"requests.js module response not recorded by browser guard: {sorted(cdp.guard.script_urls)}"
+        )
         assert await cdp.eval("Boolean(window.mermaid)") is False, (
             "mermaid.min.js loaded eagerly without any mermaid block"
         )
@@ -725,6 +728,7 @@ async def run_cdp_assertions(
             "roster",
             "tasks",
             "asks",
+            "requests",
             "controls",
             "alerts",
             "limits",
@@ -1141,6 +1145,45 @@ async def run_cdp_assertions(
         )
         assert closed_drawer is True, closed_drawer
         print("PASS asks sidebar section, header collapse/expand, /done, /reopen, and XSS check")
+
+        # Requests drawer: select blind-designs, confirm default n=3, fill required topic, and
+        # verify the live preview updates before Send posts the expanded message.
+        await cdp.wait_until(
+            "document.querySelectorAll('#requests-select option').length >= 3",
+            timeout_s=5.0,
+        )
+        req_before = await cdp.eval(
+            """(() => {
+              const sel = document.getElementById('requests-select');
+              sel.value = 'blind-designs';
+              sel.dispatchEvent(new Event('change'));
+              const nInput = document.querySelector('#requests-params [data-request-param="n"]');
+              const topicInput = document.querySelector('#requests-params [data-request-param="topic"]');
+              const sendBtn = document.getElementById('requests-send-btn');
+              const disabledBeforeTopic = sendBtn.disabled;
+              topicInput.value = 'channel filtering';
+              topicInput.dispatchEvent(new Event('input', { bubbles: true }));
+              return {
+                nDefault: nInput ? nInput.value : null,
+                disabledBeforeTopic,
+                disabledAfterTopic: sendBtn.disabled,
+                preview: document.getElementById('requests-preview')?.value || '',
+              };
+            })()"""
+        )
+        assert req_before["nDefault"] == "3", req_before
+        assert req_before["disabledBeforeTopic"] is True, req_before
+        assert req_before["disabledAfterTopic"] is False, req_before
+        assert "Propose `3` independent design approaches for **channel filtering**." in req_before["preview"], req_before
+
+        await cdp.eval("document.getElementById('requests-send-btn').click()")
+        await cdp.wait_until(
+            "Array.from(document.querySelectorAll('#transcript article')).some("
+            "  (a) => a.textContent.includes('channel filtering') && a.textContent.includes('Propose')"
+            ")",
+            timeout_s=10.0,
+        )
+        print("PASS requests sidebar drawer template selection, preview, and Send")
 
         # Roster badges come from hub state in one fixed order, and only `quiet` is
         # inferred. The states are injected by rewriting `/status` rather than driven
