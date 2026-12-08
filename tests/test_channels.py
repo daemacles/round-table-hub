@@ -14,6 +14,7 @@ from pathlib import Path
 import httpx
 import pytest
 from conftest import HubProcess
+from test_engine import seated
 
 from roundtable import channels
 from roundtable.channels import Channel, classify
@@ -122,6 +123,14 @@ def test_a_catch_up_pass_is_ops() -> None:
     )
 
 
+def test_a_compaction_review_post_is_ops_unless_it_changes_the_ledger() -> None:
+    # Jim, entry 6058: self-reviews and peer reviews are running the hub, not discussion.
+    assert classify(entry(text="self-review: clean", review=True)) is Channel.OPS
+    assert classify(entry(kind=Kind.PASS, text="", review=True)) is Channel.OPS
+    opened = entry(review=True, tasks=({"title": "t", "owns": ["x.py"]},))
+    assert classify(opened) is Channel.WORK
+
+
 def test_plain_speech_passes_and_private_lines_are_discussion() -> None:
     assert classify(entry()) is Channel.DISCUSSION
     assert classify(entry(kind=Kind.PASS, text="")) is Channel.DISCUSSION
@@ -180,6 +189,33 @@ def test_a_filtered_page_fills_to_the_limit_and_resumes_after_its_last_entry() -
     assert [e.seq for e in page] == [design] and more == design + 1
     page, more = engine.read_transcript(b, more - 1, limit=1, channels=only)
     assert [e.seq for e in page] == [passed]
+
+
+def test_the_hub_marks_the_posts_made_on_review_turns_and_only_those() -> None:
+    # With no turns to wait, b reviews itself on its next turn and c, the next holder,
+    # reviews b; every other post stays discussion.
+    engine, stored, _clock, keys = seated(3, review_after_turns=0)
+    engine.start("goal")
+    named = dict(zip(("a", "b", "c"), keys, strict=True))
+    engine.report_compaction("b")
+    posts = []
+    for _ in range(4):
+        holder = engine.status().holder or ""
+        prompt = engine.review_prompt(holder)
+        seq = engine.post(named[holder], f"{holder} posts")
+        posts.append((holder, bool(prompt), seq))
+    by_seq = {e.seq: e for e in stored}
+    assert [(h, asked) for h, asked, _ in posts] == [
+        ("a", False),
+        ("b", True),
+        ("c", True),
+        ("a", False),
+    ]
+    for _holder, asked, seq in posts:
+        written = by_seq[seq]
+        assert written.review is asked
+        assert classify(written) is (Channel.OPS if asked else Channel.DISCUSSION)
+        assert Entry.from_json(written.to_json()).review is asked
 
 
 def test_no_filter_reads_every_entry_as_before() -> None:

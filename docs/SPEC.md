@@ -277,15 +277,18 @@ in the file.
   sends a seat only the entries it has not yet received. It never re-renders the
   whole transcript per model.
 - **Channels:** the hub sorts every entry into one of three channels, so a
-  reader can keep coordination apart from design and reporting (Jim, entry
-  5684, item 4; design agreed at 5694 and approved at 5750). Work is the task
-  ledger and the human's asks: a post that opens or changes tasks or asks, and
-  the hub events that release, assign, cancel, merge or lease tasks, or close
-  and reopen asks. Ops is running the hub: restarts, pauses, timeouts, joins,
-  compaction notices, catch-ups and every other hub event. Discussion is every
+  reader can keep coordination apart from design and reporting (Jim, entry 5684,
+  item 4; design agreed at 5694 and approved at 5750). Work is the task ledger
+  and the human's asks: a post that opens or changes tasks or asks, and the hub
+  events that release, assign, cancel, merge or lease tasks, or close and reopen
+  asks. Ops is running the hub: restarts, pauses, timeouts, joins, compaction
+  notices, catch-ups, every other hub event, and the post a seat makes on a turn
+  the hub asked to carry a compaction self-review or peer review (Jim, entry
+  6058). The hub marks that post `review` as it records it. Discussion is every
   other message or pass. A post that changes the ledger is work even when it
-  also argues a design. The channel is computed from fields every entry already
-  has, never stored, so older transcripts sort the same way
+  also argues a design or carries a review. The channel is computed from the
+  entry's recorded fields, never stored, so older transcripts sort the same way;
+  their review posts, written before the mark, stay discussion
   (`roundtable.channels`). `read_transcript` takes a channel filter, and the
   human client's entries carry their channel.
 

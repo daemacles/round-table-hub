@@ -926,6 +926,7 @@ class Engine:
             tasks=new_tasks,
             task_updates=updates,
             catchup=catchup,
+            review=self._review_turn(seat.name),
         )
         # Speaking ends any heads-down spell, which the book did when the post was applied;
         # one requested in this post starts afresh.
@@ -1154,6 +1155,20 @@ class Engine:
         for other, since, source in self._compactions.peer_reviews_due(name, after):
             text += messages.peer_review(other, since, source)
         return text
+
+    def _review_turn(self, name: str) -> bool:
+        """Says whether this seat's current turn is one `review_prompt` asks to carry a review.
+
+        Read before the post is recorded, while the compaction book still holds the state
+        the seat's `wait_for_turn` prompt was built from.
+
+        Args:
+            name: The seat whose turn it is.
+        """
+        after = self.limits.review_after_turns
+        return self._compactions.self_review_due(name, after) is not None or bool(
+            self._compactions.peer_reviews_due(name, after)
+        )
 
     def failover_note(self, name: str) -> str:
         """Returns the notice telling a seat about tasks it lost, or empty text.
@@ -3745,6 +3760,7 @@ class Engine:
         task_updates: tuple[dict[str, Any], ...] = (),
         to: str | None = None,
         catchup: bool = False,
+        review: bool = False,
     ) -> Entry:
         """Creates the next entry, hands it to the sink, then adds it to memory.
 
@@ -3775,6 +3791,7 @@ class Engine:
             task_updates=task_updates,
             to=to,
             catchup=catchup,
+            review=review,
         )
         self._sink(entry)
         self._entries.append(entry)

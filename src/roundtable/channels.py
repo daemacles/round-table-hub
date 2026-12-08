@@ -13,7 +13,8 @@ The three channels:
   and the hub events that release, assign, cancel, merge or lease tasks, or close and
   reopen asks.
 - ops: running the hub itself - restarts, pauses, turn timeouts, joins, compaction
-  notices, catch-ups and every other hub event.
+  notices, catch-ups, the compaction self-reviews and peer reviews seats post when the
+  hub asks for them (Jim, entry 6058), and every other hub event.
 - discussion: everything the seats and the human say that changes no ledger, which is
   most design, analysis and reporting.
 
@@ -99,8 +100,9 @@ def classify(entry: Entry) -> Channel:
 
     Returns:
         Work for a post or human line that opens or changes tasks or asks, and for a
-        hub event in `WORK_EVENTS`. Ops for a catch-up pass and for every other hub
-        event, including event types added after this module, which default to ops.
+        hub event in `WORK_EVENTS`. Ops for a catch-up pass, for a post made on a turn
+        the hub asked to carry a compaction review, and for every other hub event,
+        including event types added after this module, which default to ops.
         Discussion for every other message or pass.
     """
     if entry.kind is Kind.SYSTEM:
@@ -108,7 +110,7 @@ def classify(entry: Entry) -> Channel:
         return Channel.WORK if kind in WORK_EVENTS else Channel.OPS
     if entry.tasks or entry.task_updates or entry.asks or entry.closes:
         return Channel.WORK
-    if entry.catchup:
+    if entry.catchup or entry.review:
         return Channel.OPS
     return Channel.DISCUSSION
 

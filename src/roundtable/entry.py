@@ -57,6 +57,9 @@ class Entry:
             ledger. `None` for every entry the whole table sees.
         catchup: True for a pass that carries the catch-up a seat wrote for the human at
             the pause it brings on; false otherwise.
+        review: True for a post or pass made on a turn the hub had asked to carry a
+            compaction or slip review, of the speaker's own posts or another seat's;
+            false otherwise, including for every entry written before the hub recorded it.
     """
 
     seq: int
@@ -74,6 +77,7 @@ class Entry:
     task_updates: tuple[dict[str, Any], ...] = ()
     to: str | None = None
     catchup: bool = False
+    review: bool = False
 
     def visible_to(self, name: str) -> bool:
         """Says whether a participant is sent this entry.
@@ -110,6 +114,8 @@ class Entry:
             out["to"] = self.to
         if self.catchup:
             out["catchup"] = True
+        if self.review:
+            out["review"] = True
         return out
 
     @classmethod
@@ -139,6 +145,7 @@ class Entry:
             task_updates=tuple(data.get("task_updates", ())),
             to=data.get("to"),
             catchup=bool(data.get("catchup", False)),
+            review=bool(data.get("review", False)),
         )
 
 
