@@ -39,6 +39,7 @@ from roundtable import mentions, messages
 from roundtable import restart_vote as rv
 from roundtable import tally as tally_mod
 from roundtable import tasks as tasks_mod
+from roundtable.channels import Channel, classify
 from roundtable.entry import HUB, Entry, Kind, format_ts
 from roundtable.limits import LimitError, Limits
 from roundtable.policy import next_seat
@@ -941,7 +942,11 @@ class Engine:
         return entry.seq
 
     def read_transcript(
-        self, key: str | None, since_seq: int, limit: int | None = None
+        self,
+        key: str | None,
+        since_seq: int,
+        limit: int | None = None,
+        channels: frozenset[Channel] | None = None,
     ) -> tuple[list[Entry], int | None]:
         """Returns a page of the transcript for rereading, without changing delivery state.
 
@@ -950,6 +955,9 @@ class Engine:
             since_seq: Return entries after this sequence number; zero means from the start.
             limit: Most entries to return; `None` or anything above the page limit means the
                 page limit.
+            channels: Keep only entries in these channels, as `roundtable.channels` sorts
+                them; `None` keeps every channel. With a filter, the page holds up to the
+                limit of matching entries, skipping the rest.
 
         Returns:
             The entries, and the first sequence number not returned, or `None` at the end.
@@ -963,9 +971,29 @@ class Engine:
             if limit is None
             else max(1, min(limit, self.limits.history_page))
         )
-        page, more_from = self._page(max(0, since_seq) + 1, cap)
+        if channels is None:
+            page, more_from = self._page(max(0, since_seq) + 1, cap)
+        else:
+            page, more_from = self._channel_page(max(0, since_seq) + 1, cap, channels)
         # A page can come back shorter than the cap when it held private lines for others.
         return self._blind_page([e for e in page if e.visible_to(reader)], reader), more_from
+
+    def _channel_page(
+        self, first_seq: int, cap: int, channels: frozenset[Channel]
+    ) -> tuple[list[Entry], int | None]:
+        """Returns up to `cap` entries in `channels` from `first_seq`, and where to go on.
+
+        The scan stops after the entry that fills the page, so the next page starts just
+        past it; skipped entries outside the channels are never returned.
+        """
+        page: list[Entry] = []
+        for entry in self._entries[first_seq - 1 :]:
+            if classify(entry) in channels:
+                page.append(entry)
+                if len(page) == cap:
+                    after = entry.seq + 1
+                    return page, (after if after <= self._last_seq() else None)
+        return page, None
 
     def leave(self, key: str) -> None:
         """Takes an agent out of the session.
