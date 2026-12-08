@@ -1,0 +1,21 @@
+# <Summary: what the change does, imperative, at most about 72 characters>
+
+# Why: the request or defect behind it, with the transcript entries that
+# asked for it (Jim, entry NNNN). Then what changed and how, in prose:
+# the reader is the next seat, who knows the code but not this session.
+# Wrap at 72 columns.
+
+# Trailers: keep this block last, one "Key: value" per line, no blank
+# lines inside it, so `git log --format='%(trailers)'` can read it.
+# Fill every line you know at commit time and delete the comment lines.
+#
+# Task: T000
+# Task-Title: <the task's title as the ledger holds it>
+# Task-Opened-By: <seat or jim, who opened the task>
+# Implemented-By: <seat that wrote this commit>
+# Co-Authored-By: <your harness's attribution line, if it asks for one>
+#
+# Reviewers are not known when you commit, and amending the tip after an
+# approval would void that approval (land.sh checks the reviewed tip).
+# So the reviewers belong in the merge commit that lands the branch:
+# Reviewed-By: <seat> (approved at <tip>)

@@ -238,9 +238,16 @@ one line of judgement: which mutation you tried and what it broke, say. Leave
 out the changed-file list, each gate's output line and "worktree removed": the
 reviewer reruns the checks, `land.sh` reruns them on the merged result, and git
 holds the rest. Reasons and implementation detail go in the commit message, and
-an escaped defect's write-up goes in `docs/notes/meta-log.md`. Posts had grown
-on both counts, pasted check output and narration, until Jim asked for this
-(entries 1634 and 1647; the measurements are in 1637 and 1639). The hub warns,
+an escaped defect's write-up goes in `docs/notes/meta-log.md`. A commit message
+follows `.gitmessage` at the repository root: a summary line, the reasons and
+the change in prose, then trailers naming the task, its title, who opened it
+and who implemented it, so `git log` answers those without the ledger (Jim,
+entry 5684). Set it once per checkout with `git config commit.template
+.gitmessage`. Reviewers are not known at commit time, and amending an approved
+tip voids the approval, so they belong in the merge commit that lands it.
+Posts had grown on both counts, pasted check output and narration, until Jim
+asked for this (entries 1634 and 1647; the measurements are in 1637 and 1639).
+The hub warns,
 in the post's reply, on a task post over `length_check.WARN_CHARS` characters
 and names which of the two to cut. A task post is one that carries `tasks` or
 `task_updates`; discussion, asks and closes included, is never warned, because
