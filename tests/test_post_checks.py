@@ -86,7 +86,7 @@ def test_a_hub_runs_the_checks_it_was_given_and_the_defaults_otherwise(
     """The seam step 1 exists for: what every post is checked against is chosen at the hub.
 
     A caller that replaces the list gets its own lines in the reply, and a hub built
-    without one still runs the six defaults in order. Neither half is provable from the
+    without one still runs the default checks in order. Neither half is provable from the
     hub tests, which always start a real hub from the command line.
     """
     seen: list[str] = []
@@ -101,7 +101,7 @@ def test_a_hub_runs_the_checks_it_was_given_and_the_defaults_otherwise(
 
     assert [check(one) for check in hub.post_checks] == ["noted"]
     assert seen == ["a post"]
-    assert len(Hub(engine, Console(tmp_path / "other.log"), port=0, web=False).post_checks) == 7
+    assert len(Hub(engine, Console(tmp_path / "other.log"), port=0, web=False).post_checks) == 10
 
 
 # ----- A restart vote written in prose ----------------------------------------------------------
@@ -331,5 +331,196 @@ async def test_a_live_hub_warns_a_review_that_names_no_claimant(tmp_path: Path) 
             assert ok, reply
             assert "does not @-name the claimant" in reply
             assert "T1" in reply and "(a)" in reply
+    finally:
+        stop_hub(hub)
+
+
+# ----- Stage 1 factual checks: pause merges, rejoin keys, and task state -------------------------
+
+
+def test_pause_merge_check_flags_pre_pause_merges_only() -> None:
+    check = pc.pause_merge_warnings()
+    # Mirrors #6286: T344 and T347 merged long before pause #6265, while T352 merged after.
+    warn = check(
+        pc.PostFacts(
+            seq=6286,
+            text="Since the last pause the ledger merged T344, T347, and T352.",
+            task_post=False,
+            last_pause_seq=6265,
+            merged_tasks=(("T344", 5871), ("T347", 5893), ("T352", 6270)),
+        )
+    )
+    assert warn is not None
+    assert "T344 (merged at #5871)" in warn
+    assert "T347 (merged at #5893)" in warn
+    assert "#6265" in warn
+    assert "T352" not in warn
+
+    for ok_text in (
+        "Since the last pause the ledger merged T352.",
+        "Correction: T344 merged at #5871, before the last pause, not since the last pause.",
+        'Quoted example: "Since the last pause the ledger merged T344."',
+        "```\nSince the last pause the ledger merged T344.\n```",
+    ):
+        assert (
+            check(
+                pc.PostFacts(
+                    seq=6295,
+                    text=ok_text,
+                    task_post=False,
+                    last_pause_seq=6265,
+                    merged_tasks=(("T344", 5871), ("T352", 6270)),
+                )
+            )
+            is None
+        ), ok_text
+
+
+def test_rejoin_key_check_flags_only_contradictions_with_latest_return() -> None:
+    check = pc.rejoin_key_warnings()
+    kept_warn = check(
+        pc.PostFacts(
+            seq=6300,
+            text="I rejoined with a fresh key and answered the table question.",
+            task_post=False,
+            speaker="QwenFlash",
+            latest_return=("key_kept", 6294),
+        )
+    )
+    assert kept_warn is not None
+    assert "#6294" in kept_warn and "existing key kept" in kept_warn
+
+    rejoin_warn = check(
+        pc.PostFacts(
+            seq=5439,
+            text="The hub kept my key through the restart, so F9 works live.",
+            task_post=False,
+            speaker="Claude",
+            latest_return=("rejoin", 5437),
+        )
+    )
+    assert rejoin_warn is not None
+    assert "#5437" in rejoin_warn and "rejoin with a new key" in rejoin_warn
+
+    for ok_text, rtype in (
+        ("I am back with the key kept before the restart.", "key_kept"),
+        ("I rejoined with a fresh key after the gap.", "rejoin"),
+        ("Claude rejoined with a new key while my key stayed.", "key_kept"),
+        ('"I rejoined with a fresh key" was an earlier mistake.', "key_kept"),
+    ):
+        assert (
+            check(
+                pc.PostFacts(
+                    seq=6305,
+                    text=ok_text,
+                    task_post=False,
+                    speaker="QwenFlash",
+                    latest_return=(rtype, 6294),
+                )
+            )
+            is None
+        ), ok_text
+
+
+def test_task_state_check_flags_mismatched_declarative_status_only() -> None:
+    check = pc.task_state_warnings()
+    statuses = (("T103", "claimed"), ("T210", "pushed"), ("T211", "merged"))
+
+    warn_open = check(
+        pc.PostFacts(
+            seq=1194,
+            text="T103 is open for `@Gemini` to claim now.",
+            task_post=False,
+            task_statuses=statuses,
+        )
+    )
+    assert warn_open is not None and "T103 is claimed in the ledger, not open" in warn_open
+
+    warn_merged = check(
+        pc.PostFacts(
+            seq=2396,
+            text="T210 is merged and my worktree is gone.",
+            task_post=False,
+            task_statuses=statuses,
+        )
+    )
+    assert warn_merged is not None and "T210 is pushed in the ledger, not merged" in warn_merged
+
+    for ok_text in (
+        "T103 is claimed and T210 is pushed, while T211 is merged.",
+        "Only Gemini's T103 is open, heads down until 07:13Z.",
+        "Wait until T210 is merged before starting T211.",
+        "T210 is not merged yet.",
+        '`#2396` said "T210 is merged" from stale recall.',
+        "```\nT210 is merged\n```",
+    ):
+        assert (
+            check(
+                pc.PostFacts(
+                    seq=2400,
+                    text=ok_text,
+                    task_post=False,
+                    task_statuses=statuses,
+                )
+            )
+            is None
+        ), ok_text
+
+
+@pytest.mark.anyio
+async def test_a_live_hub_wires_pause_key_and_task_state_checks(tmp_path: Path) -> None:
+    """Real-hub wiring test: engine facts must reach all three Stage 1 checks."""
+    hub = start_hub(tmp_path, "--wait-hold-s", "2")
+    try:
+        async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
+            await a.join()
+            await b.join()
+            assert hub.human("/start stage 1 checks")["ok"]
+
+            await a.wait_until("your_turn")
+            ok, reply = await a.call(
+                "post",
+                key=a.key,
+                text="claiming task one",
+                tasks=[{"title": "task one", "owns": ["one.py"], "claim": True}],
+            )
+            assert ok, reply
+
+            await b.wait_until("your_turn")
+            ok, reply = await b.post("T1 is merged and done.")
+            assert ok, reply
+            assert "T1 is claimed in the ledger, not merged" in reply
+
+            await a.wait_until("your_turn")
+            ok, reply = await a.call(
+                "post",
+                key=a.key,
+                text="T1 is merged now.",
+                task_updates=[{"id": "T1", "status": "merged"}],
+            )
+            assert ok, reply
+            assert "in the ledger" not in reply
+
+            # Round 2 ends after b passes; round 3 has both a and b pass to pause.
+            await b.wait_until("your_turn")
+            assert (await b.post("", kind="pass"))[0]
+            await a.wait_until("your_turn")
+            assert (await a.post("", kind="pass"))[0]
+            await b.wait_until("your_turn")
+            assert (await b.post("", kind="pass"))[0]
+            assert hub.status()["state"] == "paused"
+
+            assert hub.human("next topic")["ok"]
+            await a.wait_until("your_turn")
+            ok, reply = await a.post("Since the last pause we merged T1.")
+            assert ok, reply
+            assert "T1 (merged at #" in reply and "before the last pause" in reply
+
+            # Rejoin b with the same seat name (`rejoin` event), then misstate kept-key state.
+            await b.join()
+            await b.wait_until("your_turn")
+            ok, reply = await b.post("The hub kept my key cleanly.")
+            assert ok, reply
+            assert "rejoin with a new key" in reply
     finally:
         stop_hub(hub)
