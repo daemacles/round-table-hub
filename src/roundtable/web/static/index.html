@@ -50,6 +50,12 @@
     <!-- Left column: Filter + Transcript + Reply strip + Composer -->
     <main class="flex-1 flex flex-col min-w-0 min-h-0">
       <div class="shrink-0 border-b border-slate-800 bg-slate-900/95 px-4 py-1.5 flex items-center gap-2">
+        <div role="group" aria-label="Show one channel" class="flex shrink-0 rounded-md border border-slate-700 overflow-hidden text-xs">
+          <button type="button" data-channel-tab="all" aria-pressed="true" class="px-2 py-1 text-slate-300 hover:bg-slate-800 aria-pressed:bg-indigo-600 aria-pressed:text-white cursor-pointer">All</button>
+          <button type="button" data-channel-tab="work" aria-pressed="false" title="Tasks, reviews, merges and asks" class="px-2 py-1 border-l border-slate-700 text-slate-300 hover:bg-slate-800 aria-pressed:bg-indigo-600 aria-pressed:text-white cursor-pointer">Work</button>
+          <button type="button" data-channel-tab="ops" aria-pressed="false" title="Restarts, pauses, timeouts and other hub events" class="px-2 py-1 border-l border-slate-700 text-slate-300 hover:bg-slate-800 aria-pressed:bg-indigo-600 aria-pressed:text-white cursor-pointer">Ops</button>
+          <button type="button" data-channel-tab="discussion" aria-pressed="false" title="Design, analysis and questions" class="px-2 py-1 border-l border-slate-700 text-slate-300 hover:bg-slate-800 aria-pressed:bg-indigo-600 aria-pressed:text-white cursor-pointer">Discussion</button>
+        </div>
         <label for="transcript-filter-input" class="sr-only">Filter transcript entries by regex</label>
         <input id="transcript-filter-input" type="search" autocomplete="off" spellcheck="false" placeholder="Filter posts by regex (e.g. T255, r619, #2542, {error,fail})..." class="flex-1 min-w-0 rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500">
         <span id="transcript-filter-count" class="hidden text-xs font-mono text-slate-400 shrink-0"></span>

@@ -87,6 +87,7 @@ import { createTranscriptView } from "./transcript.js";
     transcriptFilterCount: document.getElementById("transcript-filter-count"),
     transcriptFilterError: document.getElementById("transcript-filter-error"),
     transcriptFilterClear: document.getElementById("transcript-filter-clear"),
+    channelTabs: Array.from(document.querySelectorAll("[data-channel-tab]")),
     emptyState: document.getElementById("empty-state"),
     jumpLatestBtn: document.getElementById("jump-latest-btn"),
     repliesBar: document.getElementById("replies-bar"),

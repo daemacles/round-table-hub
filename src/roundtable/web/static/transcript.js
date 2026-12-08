@@ -66,6 +66,28 @@ export function compileTranscriptFilter(raw) {
   }
 }
 
+/** Channel tab names the page offers; `all` shows every channel. */
+export const CHANNEL_TABS = ["all", "work", "ops", "discussion"];
+
+/**
+ * Says whether one transcript entry stays visible under the channel tab and regex filter.
+ *
+ * The hub sorts each entry into work, ops or discussion and sends that name with it; an
+ * entry from a hub too old to send one counts as discussion.
+ *
+ * @param {string | undefined} channel The entry's channel as the hub sent it.
+ * @param {string} tab The selected tab, one of `CHANNEL_TABS`.
+ * @param {RegExp | null} regex The compiled text filter, or `null` for none.
+ * @param {string} text The entry's visible text, matched against `regex`.
+ * @returns {boolean} True when the entry is in the tab's channel and matches the filter.
+ */
+export function entryVisible(channel, tab, regex, text) {
+  if (tab !== "all" && (channel || "discussion") !== tab) return false;
+  if (!regex) return true;
+  regex.lastIndex = 0;
+  return regex.test(text || "");
+}
+
 /**
  * Formats the summary button text for a collapsible transcript section header.
  *
@@ -130,6 +152,8 @@ export function createTranscriptView({
   let highlightTarget = null;
   let highlightTimer = null;
   let activeFilter = { regex: null, error: "" };
+  // The selected channel tab; `all` hides nothing.
+  let activeChannel = "all";
 
   function readPosKey() {
     return `rt:readpos:${getSessionKey() || "default"}`;
@@ -570,6 +594,7 @@ export function createTranscriptView({
 
     entryNode.id = String(entry.seq);
     entryNode.dataset.seq = String(entry.seq);
+    entryNode.dataset.channel = entry.channel || "discussion";
     if (isHumanMessage) {
       entryNode.dataset.bookmark = "true";
       els.transcript.appendChild(entryNode);
@@ -589,7 +614,7 @@ export function createTranscriptView({
       applySectionCollapsed(section, collapsedSections.has(section.id));
       updateToggleAllSectionsBtn();
     }
-    if (activeFilter.regex) applyFilter();
+    if (activeFilter.regex || activeChannel !== "all") applyFilter();
 
     if (initialCatchupDone) {
       if (shouldScroll) {
@@ -606,7 +631,7 @@ export function createTranscriptView({
     const rawValue = els.transcriptFilterInput ? els.transcriptFilterInput.value : "";
     const hasInput = Boolean(rawValue.trim());
 
-    if (!activeFilter.regex) {
+    if (!activeFilter.regex && activeChannel === "all") {
       for (const node of entries) node.classList.remove("hidden");
       for (const sec of sections.values()) {
         sec.wrap.classList.remove("hidden");
@@ -628,8 +653,12 @@ export function createTranscriptView({
 
     let matched = 0;
     for (const node of entries) {
-      activeFilter.regex.lastIndex = 0;
-      const hit = activeFilter.regex.test(node.textContent || "");
+      const hit = entryVisible(
+        node.dataset.channel,
+        activeChannel,
+        activeFilter.regex,
+        node.textContent
+      );
       node.classList.toggle("hidden", !hit);
       if (hit) matched += 1;
     }
@@ -647,11 +676,11 @@ export function createTranscriptView({
       els.transcriptFilterCount.classList.remove("hidden");
     }
     if (els.transcriptFilterError) {
-      els.transcriptFilterError.textContent = "";
-      els.transcriptFilterError.classList.add("hidden");
+      els.transcriptFilterError.textContent = activeFilter.error;
+      els.transcriptFilterError.classList.toggle("hidden", !activeFilter.error);
     }
     if (els.transcriptFilterClear) {
-      els.transcriptFilterClear.classList.remove("hidden");
+      els.transcriptFilterClear.classList.toggle("hidden", !hasInput);
     }
   }
 
@@ -710,6 +739,16 @@ export function createTranscriptView({
       const seq = Number(link.dataset.seqLink || link.dataset.seqAnchor);
       jumpToSeq(seq, { updateHash: true });
     });
+
+    for (const tab of els.channelTabs || []) {
+      tab.addEventListener("click", () => {
+        activeChannel = tab.dataset.channelTab;
+        for (const other of els.channelTabs) {
+          other.setAttribute("aria-pressed", String(other === tab));
+        }
+        applyFilter();
+      });
+    }
 
     if (els.transcriptFilterInput) {
       const clearFilter = () => {
