@@ -8,6 +8,7 @@ instructions in the Closed section.
 
 I'll put ideas here as they come to me.
 
+1. better method for the shims than each repo getting an untracked .venv-paths
 1. Why is there not as much pushback for reviews of Claude's work? Is
    rubber-stamping actually happening, or is this true measure of model
    capability? Does a change in prompt wording lead to demonstrable gains in
