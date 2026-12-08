@@ -30,6 +30,7 @@ from mcp.server.subscriptions import ListenHandler
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from roundtable import channels as channels_mod
 from roundtable import hash_check as hc
 from roundtable import hub_ports, media, messages, notify, reconcile
 from roundtable import length_check as lc
@@ -100,8 +101,10 @@ TOOL_POST = (
 )
 TOOL_READ = (
     "Reread the transcript, for example to catch up after joining or after your context was "
-    "compacted. Returns entries after since_seq, in order, a page at a time. Callable at any "
-    "time; it does not affect your turn."
+    "compacted. Returns entries after since_seq, in order, a page at a time. Pass channels, "
+    "such as ['discussion'] or ['work', 'ops'], to keep only entries the hub sorts into those "
+    "channels: work is the task ledger and asks, ops is running the hub, discussion is the "
+    "rest. Callable at any time; it does not affect your turn."
 )
 TOOL_HEARTBEAT = (
     "Go heads down on a task you own that is claimed or pushed, renew that, or end it. While "
@@ -387,9 +390,15 @@ class Hub:
             return messages.next_after_post(seq, notes)
 
         @mcp.tool(description=TOOL_READ)
-        async def read_transcript(key: str, since_seq: int = 0, limit: int = 50) -> str:
+        async def read_transcript(
+            key: str, since_seq: int = 0, limit: int = 50, channels: list[str] | None = None
+        ) -> str:
+            try:
+                wanted = channels_mod.parse(channels)
+            except ValueError as exc:
+                raise ToolError(str(exc)) from None
             entries, more_from = self._call(
-                self.engine.read_transcript, key, since_seq, limit
+                self.engine.read_transcript, key, since_seq, limit, wanted
             )
             more = (
                 f"\n\nMore entries follow; call read_transcript with since_seq={more_from - 1}."
@@ -683,9 +692,14 @@ class Hub:
                     break
                 await self._wait_change(remaining)
             entries, _ = self.engine.read_transcript(None, since)
+            # Each entry carries the channel the hub sorts it into, for the page's filters;
+            # it is derived on every read and never stored in the transcript file.
             return JSONResponse(
                 {
-                    "entries": [e.to_json() for e in entries],
+                    "entries": [
+                        {**e.to_json(), "channel": channels_mod.classify(e).value}
+                        for e in entries
+                    ],
                     "status": self.status_json(),
                 }
             )

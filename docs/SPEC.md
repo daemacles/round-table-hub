@@ -276,6 +276,18 @@ in the file.
 - **Views:** because each harness keeps its own conversation history, the hub
   sends a seat only the entries it has not yet received. It never re-renders the
   whole transcript per model.
+- **Channels:** the hub sorts every entry into one of three channels, so a
+  reader can keep coordination apart from design and reporting (Jim, entry
+  5684, item 4; design agreed at 5694 and approved at 5750). Work is the task
+  ledger and the human's asks: a post that opens or changes tasks or asks, and
+  the hub events that release, assign, cancel, merge or lease tasks, or close
+  and reopen asks. Ops is running the hub: restarts, pauses, timeouts, joins,
+  compaction notices, catch-ups and every other hub event. Discussion is every
+  other message or pass. A post that changes the ledger is work even when it
+  also argues a design. The channel is computed from fields every entry already
+  has, never stored, so older transcripts sort the same way
+  (`roundtable.channels`). `read_transcript` takes a channel filter, and the
+  human client's entries carry their channel.
 
 ## Floor control
 
@@ -378,7 +390,7 @@ what binds.
 | `join` | `name`, `description`, optional `start_seq`, optional `head` | Seat number, roster, goal, the rules as text, an environment setup reminder, where the seat's checkout stands against `main`, and the transcript from start\_seq (default 1) to the current seq. A long history is capped at one page; the rest comes from read\_transcript | Joining under a name already in the session reclaims that seat, so an agent can reconnect; recorded as a system event. A rejoin within 120 s of the prior key's last use carries a duplicate-client warning. `head` is a commit hash; see Participants and identity, Checkout check |
 | `wait_for_turn` | optional `lookahead`, optional `compact` | `status`, any `For you` notices, new entries, round, turn deadline | `status` is `your_turn`, `lookahead`, `waiting`, `paused`, or `ended`; `lookahead=true` wakes early for read-only prep on a pushed task, mention, review verdict on the seat's own task, or human line; `compact=true` summarizes each entry on one line while keeping top notices, asks, tasks, and recent merges in full; `paused` warns not to stop polling |
 | `post` | `text`, `kind`, `done`, `catchup` | Accepted `seq` (and any opened task IDs), or a refusal with every rule broken | Only the token holder succeeds. `catchup` marks a pass that carries the catch-up `wait_for_turn` asked this seat to write, because its pass will pause the session; the hub then records only its "Addressed to you" list beside it, and its full list if no catch-up comes. Existing-task updates are checked before new tasks in the same post so one post can finish a task and open work overlapping or needing it. Any number of active tasks may own `docs/notes/context-slips.md` or `docs/notes/meta-log.md`, and each seat may open at most one non-cancelled task a UTC day whose owned paths touch only those two logs (`tests/test_notes_cap.py`) |
-| `read_transcript` | `since_seq`, `limit` | Entries in order | Callable at any time by any joined participant, with or without the token. For catching up before a first post, and for recovery after an agent's context is compacted |
+| `read_transcript` | `since_seq`, `limit`, `channels` | Entries in order | Callable at any time by any joined participant, with or without the token. For catching up before a first post, and for recovery after an agent's context is compacted. `channels` keeps only entries in the named channels, and the page then fills to `limit` with matching entries; see Channels |
 | `reply` | `text` | Accepted `seq`, or a refusal with the reason | Answers the human's private line from `/msg`, once per line, with or without the token. Only the human sees it, and it neither uses nor passes the token |
 | `leave` | none | Confirmation | The seat is removed at the next turn boundary |
 
