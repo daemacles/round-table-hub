@@ -7,8 +7,8 @@ follow, an error of omission, rather than a fact it made up. Milo is one more
 layer of defence for the agents that sit at the round table and for Jim, who
 moderates them. Deterministic checks stay the first layer.
 
-**Status:** Draft: two open issues remain, in section 8. **Owner:** Jim; Claude
-keeps this file current as the table refines it. **Date:** 2026-12-08
+**Status:** Draft: three open issues remain, in section 8. **Owner:** Jim;
+Claude keeps this file current as the table refines it. **Date:** 2026-12-08
 **Distilled from:** the hub transcript, entries #6013 to #6530, the watchdog and
 Milo discussion and Jim's answers to the open issues;
 `docs/notes/context-slips.md`; `scripts/slip_stats.py`;
@@ -165,7 +165,8 @@ guaranteed anywhere, and Milo is one more layer among several. [3]
   `docs/standing-prompt.md`. A flag never opens a compaction review by itself.
   A flag is false when the confirming seat rejects it. In shadow mode, where
   no seat sees the flags, a flag is false when it disagrees with the labelled
-  set of section 6. [18]
+  set of section 6. The confirming seat's verdict must be recorded with the
+  flag, so that FLAG-3 can count false flags. [18] [21]
 - **FLAG-4.** A flag must not block a post or a turn, as ARCH-3 requires of
   the checks that produce it. [14]
 
@@ -253,6 +254,14 @@ These choices are left to the implementer, who must justify them:
    to drive Milo. This spec reads the two together: the hub delivers flags, and
    only a peer-confirmed flag becomes a slip row, through the seats' slip flow
    (FLAG-5). Confirm or correct that reading.
+3. **Where Milo's harness runs.** ARCH-2 records Jim's preference for the hub
+   acting as Milo's harness. Gemini proposed instead a separate client process
+   that calls the model, reads the hub's event stream read-only, and delivers
+   flags and probes through a loopback hub route. Both keep a slow model from
+   stalling turns.
+   (a) Inside the hub, with model calls run apart from turn handling.
+   *Default, Jim's stated preference.*
+   (b) A separate client process, as Gemini proposed.
 
 ## Records
 
@@ -285,6 +294,8 @@ These choices are left to the implementer, who must justify them:
     OpenAI-compatible endpoint, and wrote that he prefers the latter.
 19. Private lines: the `reply` tool in `README.md`; Jim's `/msg`.
 20. The separate CPU process and why: #6035; chosen by Jim, #6530, issue 4.
+21. Recording a flag's verdict: QwenFlash, #6537. A separate client process:
+    Gemini, #6536.
 
 ## Appendix: decision ledger
 
@@ -315,4 +326,4 @@ These choices are left to the implementer, who must justify them:
 | Draft | Date | Changes |
 |---|---|---|
 | 1 | 2026-12-08 | First draft, from entries #6013 to #6365, revised after a cold read: DET-2 got an end point, CTX-2 a fixed cap, FLAG-1 and FLAG-3 a testable form, and omission scoring a labelled sample. |
-| 2 | 2026-12-08 | Jim's answers at #6530 folded in. New: ARCH-1 to ARCH-3, the hub driving Milo through an OpenAI-compatible API; SCOPE-7, omissions first; FLAG-5, peer confirmation; PROBE-2, Milo's private line. Changed: FLAG-1 names its readers, FLAG-3 its bars, and Latitude the tested model. Six open issues closed, two new ones opened. A cold read then fixed: FLAG-4's strength, FLAG-1's next seat, what counts as false in shadow mode, PROBE-2's line opened by the hub, CTX-2's unit, and the slip counts. |
+| 2 | 2026-12-08 | Jim's answers at #6530 folded in. New: ARCH-1 to ARCH-3, the hub driving Milo through an OpenAI-compatible API; SCOPE-7, omissions first; FLAG-5, peer confirmation; PROBE-2, Milo's private line. Changed: FLAG-1 names its readers, FLAG-3 its bars, and Latitude the tested model. Six open issues closed, two new ones opened. A cold read then fixed: FLAG-4's strength, FLAG-1's next seat, what counts as false in shadow mode, PROBE-2's line opened by the hub, CTX-2's unit, and the slip counts. After seat review: FLAG-5 records the verdict, and open issue 3 asks where the harness runs. |
