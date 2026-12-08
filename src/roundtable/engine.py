@@ -3931,6 +3931,18 @@ class Engine:
         merged = tuple((t.id, t.updated_seq) for t in tasks if t.status == tasks_mod.MERGED)
         return statuses, merged
 
+    def active_owns(self) -> tuple[str, ...]:
+        """Returns every path currently declared on open, claimed, or pushed tasks."""
+        return tuple(
+            path
+            for task in self._tasks.listing(include_finished=False)
+            for path in task.owns
+        )
+
+    def participant_names(self) -> tuple[str, ...]:
+        """Returns all active seat speaker names followed by the human moderator name."""
+        return tuple(seat.name for seat in self._seats) + (HUMAN,)
+
     def _seat_by_name(self, name: str | None) -> Seat | None:
         """Finds a seat by participant name."""
         return next((s for s in self._seats if s.name == name), None)

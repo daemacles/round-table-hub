@@ -22,6 +22,8 @@ from roundtable import entry_check as ec
 from roundtable import hash_check as hc
 from roundtable import length_check as lc
 from roundtable import messages
+from roundtable import repo_check as rc
+from roundtable import tasks as tasks_mod
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,8 @@ class PostFacts:
         stretch_returns: Distinct return event types recorded for the speaker since the
             latest settled pause before this post.
         task_statuses: Task identifier and current status pairs across the full ledger.
+        active_owns: Repository paths declared on unmerged and uncancelled ledger tasks.
+        participants: Seat names and human moderator name recognized in credit clauses.
     """
 
     seq: int
@@ -74,6 +78,8 @@ class PostFacts:
     latest_return: tuple[str, int] | None = None
     stretch_returns: tuple[str, ...] = ()
     task_statuses: tuple[tuple[str, str], ...] = ()
+    active_owns: tuple[str, ...] = ()
+    participants: tuple[str, ...] = ()
 
 
 # One check: the line it would add to the reply, or `None` for nothing to say.
@@ -372,8 +378,57 @@ def task_state_warnings() -> PostCheck:
     return check
 
 
+def path_warnings(read_path_exists: Callable[[], rc.PathExists | None]) -> PostCheck:
+    """Returns a check flagging cited repository paths missing from main and active owns.
+
+    Args:
+        read_path_exists: Reads the repository tracked-path predicate at post time, or
+            returns empty when no repository is configured.
+    """
+
+    def check(facts: PostFacts) -> str | None:
+        path_exists = read_path_exists()
+        if path_exists is None:
+            return None
+        missing = [
+            path
+            for path in rc.cited_paths(facts.text)
+            if not path_exists(path)
+            and not any(tasks_mod.paths_overlap(path, own) for own in facts.active_owns)
+        ]
+        return messages.warn_missing_paths(missing) if missing else None
+
+    return check
+
+
+def credit_warnings(read_commit_credits: Callable[[], rc.CommitCredits | None]) -> PostCheck:
+    """Returns a check flagging prose commit credits contradicted by commit trailers.
+
+    Args:
+        read_commit_credits: Reads the repository trailer lookup at post time, or
+            returns empty when no repository is configured.
+    """
+
+    def check(facts: PostFacts) -> str | None:
+        if not facts.participants:
+            return None
+        commit_credits = read_commit_credits()
+        if commit_credits is None:
+            return None
+        mismatches: dict[tuple[str, str, tuple[str, ...]], None] = {}
+        for claimed, sha in rc.credit_claims(facts.text, facts.participants):
+            credited = commit_credits(sha)
+            if credited and claimed not in credited:
+                mismatches.setdefault((sha, claimed, credited), None)
+        return messages.warn_commit_credits(tuple(mismatches)) if mismatches else None
+
+    return check
+
+
 def default_checks(
     read_commit_exists: Callable[[], hc.CommitExists | None],
+    read_path_exists: Callable[[], rc.PathExists | None] | None = None,
+    read_commit_credits: Callable[[], rc.CommitCredits | None] | None = None,
 ) -> tuple[PostCheck, ...]:
     """Returns the checks every hub runs, in the order a seat is meant to read them.
 
@@ -382,8 +437,9 @@ def default_checks(
     seat can only correct once it is named; then citations the transcript cannot hold;
     then a restart vote the hub did not record, which costs a round when missed; then a
     human decision request missing from `asks`; then deterministic factual checks on
-    pause-window merges, return keys, and task state; then the length advice, which moved
-    to last after occupying the first position and being skimmed.
+    pause-window merges, return keys, task state, repository paths, and commit credits;
+    then the length advice, which moved to last after occupying the first position and
+    being skimmed.
     """
     return (
         hash_warnings(read_commit_exists),
@@ -395,6 +451,8 @@ def default_checks(
         pause_merge_warnings(),
         rejoin_key_warnings(),
         task_state_warnings(),
+        path_warnings(read_path_exists or (lambda: None)),
+        credit_warnings(read_commit_credits or (lambda: None)),
         length_warnings(),
     )
 
