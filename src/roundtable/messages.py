@@ -1932,6 +1932,38 @@ def ev_task_released_by_vote(
     )
 
 
+def ev_task_cancelled_by_human(task_id: str, prev_owner: str | None) -> str:
+    """Records that the human moderator cancelled an unfinished task.
+
+    Args:
+        task_id: Task cancelled.
+        prev_owner: Seat that held the task, or `None` when it was open.
+
+    Returns:
+        One line for the transcript.
+    """
+    origin = f" from {prev_owner}" if prev_owner else ""
+    return f"The human cancelled {task_id}{origin}; no seat should work on it now."
+
+
+def human_task_opened(task_id: str, title: str) -> str:
+    """Returns the human's transcript line for a task opened from the human's controls.
+
+    Args:
+        task_id: Task the line opens.
+        title: The task's title, whitespace already collapsed.
+    """
+    return (
+        f"New task {task_id}: {title}. Claim it if it is yours to take, and add the "
+        "paths it will change with add_owns."
+    )
+
+
+def human_task_created(task_id: str) -> str:
+    """Returns the human's confirmation that a task was opened."""
+    return f"Opened {task_id}; the seats can claim it."
+
+
 def ev_task_assigned(task_id: str, new_owner: str, prev_owner: str | None) -> str:
     """Records that the human moderator assigned a task to a seat.
 

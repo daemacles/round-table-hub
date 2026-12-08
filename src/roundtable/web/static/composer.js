@@ -182,8 +182,10 @@ export function findCompletionCandidates(val, cursor, commands, roster, human) {
  * @param {() => boolean} deps.isConnected Reports whether the hub event loop is connected.
  * @param {object} deps.outbox Offline message queue controller.
  * @param {() => Promise<void>} deps.refreshStatus Fetches fresh session status after line dispatch.
- * @returns {{ autoResize: () => void, showReply: (ok: boolean, text: string, sourceLine: string) => void, sendLine: (line: string) => Promise<void>, bindEvents: () => void }}
- *     Composer lifecycle and submission entry points.
+ * @returns {{ autoResize: () => void, showReply: (ok: boolean, text: string, sourceLine: string) => void, sendLine: (line: string) => Promise<boolean>, bindEvents: () => void }}
+ *     Composer lifecycle and submission entry points. `sendLine` resolves to true when the hub
+ *     accepted the line or a plain message was queued to send later, and false when the hub
+ *     refused it, the line was blank, or a slash command could not reach the hub.
  */
 export function createComposerController({
   els,
@@ -269,7 +271,7 @@ export function createComposerController({
 
   async function sendLine(line) {
     const trimmed = line.trim();
-    if (!trimmed) return;
+    if (!trimmed) return false;
     const isSlash = trimmed.startsWith("/");
     const isRestart = trimmed.toLowerCase() === "/restart";
     const connected = isConnected();
@@ -280,10 +282,10 @@ export function createComposerController({
       outbox.enqueue(trimmed);
       if (!connected) {
         showReply(true, "Offline — queued message to send after reconnect.", "queued");
-        return;
+        return true;
       }
       await outbox.flush(true);
-      return;
+      return true;
     }
     if (isSlash && !isRestart && !connected) {
       showReply(
@@ -295,7 +297,7 @@ export function createComposerController({
         els.lineInput.value = trimmed;
         autoResize();
       }
-      return;
+      return false;
     }
     try {
       const resp = await fetch("/human/line", {
@@ -308,10 +310,13 @@ export function createComposerController({
       if (!isRestart || !data.ok) {
         await refreshStatus();
       }
+      return Boolean(data.ok);
     } catch (_err) {
       if (isRestart) {
         showReply(true, "Restart requested; reconnecting...", "/restart");
-      } else if (isSlash) {
+        return true;
+      }
+      if (isSlash) {
         showReply(
           false,
           "Hub unreachable; slash commands are not queued — retry once reconnected.",
@@ -321,11 +326,12 @@ export function createComposerController({
           els.lineInput.value = trimmed;
           autoResize();
         }
-      } else {
-        outbox.enqueue(trimmed);
-        outbox.backoff();
-        showReply(true, "Hub unreachable — queued message to send after reconnect.", "queued");
+        return false;
       }
+      outbox.enqueue(trimmed);
+      outbox.backoff();
+      showReply(true, "Hub unreachable — queued message to send after reconnect.", "queued");
+      return true;
     }
   }
 

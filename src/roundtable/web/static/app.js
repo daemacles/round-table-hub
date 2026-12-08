@@ -62,6 +62,8 @@ import { createTranscriptView } from "./transcript.js";
     tasksActiveCount: document.getElementById("tasks-active-count"),
     tasksShowFinished: document.getElementById("tasks-show-finished"),
     tasksActiveList: document.getElementById("tasks-active-list"),
+    tasksCreateInput: document.getElementById("tasks-create-input"),
+    tasksCreateBtn: document.getElementById("tasks-create-btn"),
     tasksFinishedSection: document.getElementById("tasks-finished-section"),
     tasksFinishedList: document.getElementById("tasks-finished-list"),
     toggleAsksBtn: document.getElementById("toggle-asks-btn"),
@@ -160,6 +162,7 @@ import { createTranscriptView } from "./transcript.js";
   const tasksDrawer = createTasksDrawer({
     els,
     isExpanded: () => sidebar.isSectionExpanded("tasks"),
+    sendLine: (line) => composer.sendLine(line),
   });
 
   const asksDrawer = createAsksDrawer({

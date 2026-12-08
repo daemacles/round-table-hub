@@ -1,8 +1,13 @@
 /**
- * Tasks sidebar drawer rendering, active lease formatting, and finished task fetching.
+ * Tasks sidebar drawer rendering, active lease formatting, finished task fetching, and the
+ * human's task controls.
  *
- * Manages active and finished task lists behind `createTasksDrawer` and exports pure formatting
- * and badge helpers for unit tests and roster lease display.
+ * Manages active and finished task lists behind `createTasksDrawer` and exports pure formatting,
+ * badge and command helpers for unit tests and roster lease display. The controls send the same
+ * slash commands the human could type: a create box above the list sends `/create-task`, and
+ * each unfinished card offers a reassign menu and a cancel button (Jim, entry 5620). The active
+ * list is rebuilt on every status poll, so it is left alone while focus is inside it, which keeps
+ * an open menu from vanishing under the pointer.
  */
 
 import { el } from "./dom.js";
@@ -70,20 +75,141 @@ export function sortTasksDesc(tasks) {
 }
 
 /**
+ * Reports whether a task is still in play, so the human may reassign or cancel it.
+ *
+ * @param {{ status?: string }} task Task snapshot; a missing status counts as open.
+ * @returns {boolean} True for open, claimed and pushed tasks.
+ */
+export function isUnfinishedTask(task) {
+  const status = task.status || "open";
+  return status === "open" || status === "claimed" || status === "pushed";
+}
+
+/**
+ * Builds the command that opens a task from text typed in the create box.
+ *
+ * @param {string} text Title as typed; may span lines.
+ * @returns {string | null} The `/create-task` line with whitespace runs collapsed to single
+ *     spaces, or `null` when the text is blank.
+ */
+export function createTaskCommand(text) {
+  const title = String(text || "").split(/\s+/).filter(Boolean).join(" ");
+  return title ? `/create-task ${title}` : null;
+}
+
+/**
+ * Builds the command that hands a task to a seat.
+ *
+ * @param {string} taskId Ledger task name, such as `T3`.
+ * @param {string} seat Seat name exactly as the roster lists it.
+ * @returns {string} The `/assign` line.
+ */
+export function assignCommand(taskId, seat) {
+  return `/assign ${taskId} ${seat}`;
+}
+
+/**
+ * Builds the command that cancels a task.
+ *
+ * @param {string} taskId Ledger task name, such as `T3`.
+ * @returns {string} The `/cancel` line.
+ */
+export function cancelCommand(taskId) {
+  return `/cancel ${taskId}`;
+}
+
+/**
+ * Lists the seats a task can be reassigned to.
+ *
+ * The current owner and seats that are leaving are left out, because the hub refuses both.
+ *
+ * @param {Array<{ name?: string, leaving?: boolean }> | null | undefined} roster Seats from the
+ *     status payload, in seat order.
+ * @param {{ claimed_by?: string | null }} task Task snapshot whose owner to leave out.
+ * @returns {Array<string>} Seat names in roster order.
+ */
+export function assignChoices(roster, task) {
+  return (Array.isArray(roster) ? roster : [])
+    .filter((seat) => seat && seat.name && !seat.leaving && seat.name !== task.claimed_by)
+    .map((seat) => seat.name);
+}
+
+/**
  * Creates the tasks sidebar drawer controller managing active and finished task views.
  *
  * Keeps active tasks, fetched finished tasks, change signature, and filter checkbox state private.
  *
  * @param {object} deps Collaborators supplied by the main browser client coordinator.
  * @param {object} deps.els DOM references for tasks drawer badges, lists, and filter toggle.
+ *     The create controls `tasksCreateInput` and `tasksCreateBtn` are optional; without them
+ *     the drawer only lists tasks.
  * @param {() => boolean} deps.isExpanded Reports whether the tasks sidebar section is visible.
+ * @param {(line: string) => Promise<boolean>} [deps.sendLine] Sends a slash command to the hub
+ *     and resolves to whether the hub accepted it. Without it, cards show no controls.
+ * @param {(question: string) => boolean} [deps.confirm] Asks the human to confirm a cancel;
+ *     defaults to `window.confirm`.
  * @returns {object} Methods to render, fetch, sync from status, query leases, and bind events.
  */
-export function createTasksDrawer({ els, isExpanded }) {
+export function createTasksDrawer({ els, isExpanded, sendLine, confirm }) {
   let tasksActive = [];
   let tasksAll = [];
   let tasksActiveSig = "";
   let showFinished = false;
+  let roster = [];
+  // Set when a poll skipped rebuilding the active list because the human was using it.
+  let activeRenderHeld = false;
+  const ask = confirm || ((question) => window.confirm(question));
+
+  function createTaskControls(task) {
+    const row = el("div", "flex flex-wrap items-center gap-1.5 pt-1");
+    row.dataset.taskControls = task.id;
+
+    const select = el(
+      "select",
+      "min-w-0 flex-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-[11px] text-slate-200 focus:border-indigo-500 focus:outline-none cursor-pointer"
+    );
+    select.dataset.taskAssign = task.id;
+    select.title = `Reassign ${task.id} to another seat`;
+    const placeholder = el("option", "", task.claimed_by ? `Reassign from ${task.claimed_by}…` : "Assign to…");
+    placeholder.value = "";
+    select.appendChild(placeholder);
+    for (const name of assignChoices(roster, task)) {
+      const option = el("option", "", name);
+      option.value = name;
+      select.appendChild(option);
+    }
+    select.value = "";
+    select.disabled = select.options.length <= 1;
+    select.addEventListener("change", async () => {
+      const seat = select.value;
+      if (!seat) return;
+      // Leaving the list lets the next poll rebuild it with the new owner.
+      select.blur();
+      select.disabled = true;
+      await sendLine(assignCommand(task.id, seat));
+      render();
+    });
+
+    const cancel = el(
+      "button",
+      "rounded border border-rose-800/70 bg-rose-950/60 hover:bg-rose-900/60 px-2 py-1 text-[11px] text-rose-200 cursor-pointer disabled:opacity-40",
+      "Cancel"
+    );
+    cancel.type = "button";
+    cancel.dataset.taskCancel = task.id;
+    cancel.title = `Cancel ${task.id}`;
+    cancel.addEventListener("click", async () => {
+      cancel.blur();
+      if (!ask(`Cancel ${task.id}: ${task.title}?`)) return;
+      cancel.disabled = true;
+      await sendLine(cancelCommand(task.id));
+      render();
+    });
+
+    row.appendChild(select);
+    row.appendChild(cancel);
+    return row;
+  }
 
   function createTaskListItem(task) {
     const isFinished = task.status === "merged" || task.status === "cancelled";
@@ -168,10 +294,25 @@ export function createTasksDrawer({ els, isExpanded }) {
       }
       li.appendChild(ownsWrap);
     }
+
+    if (sendLine && isUnfinishedTask(task)) {
+      li.appendChild(createTaskControls(task));
+    }
     return li;
   }
 
-  function render() {
+  function activeListHasFocus() {
+    const active = typeof document !== "undefined" ? document.activeElement : null;
+    return Boolean(active && els.tasksActiveList.contains(active));
+  }
+
+  function renderActive() {
+    // Rebuilding would close a menu the human has open, so wait until focus leaves the list.
+    if (activeListHasFocus()) {
+      activeRenderHeld = true;
+      return;
+    }
+    activeRenderHeld = false;
     els.tasksActiveList.replaceChildren();
     if (!tasksActive.length) {
       els.tasksActiveList.appendChild(el("li", "text-slate-500 italic", "No active tasks."));
@@ -180,6 +321,10 @@ export function createTasksDrawer({ els, isExpanded }) {
         els.tasksActiveList.appendChild(createTaskListItem(task));
       }
     }
+  }
+
+  function render() {
+    renderActive();
 
     if (!showFinished) {
       els.tasksFinishedSection.classList.add("hidden");
@@ -220,6 +365,7 @@ export function createTasksDrawer({ els, isExpanded }) {
       .map((t) => `${t.id}:${t.status}:${t.claimed_by || ""}:${t.branch || ""}:${t.runnable}:${t.heads_down_until || ""}`)
       .join("|");
     tasksActive = active;
+    roster = Array.isArray(s.roster) ? s.roster : [];
     const hasActive = active.length > 0;
     els.tasksBadge.textContent = String(active.length);
     els.tasksBadge.classList.toggle("hidden", !hasActive);
@@ -245,6 +391,20 @@ export function createTasksDrawer({ els, isExpanded }) {
     return tasksActive.find((t) => t.claimed_by === seatName && t.heads_down_until);
   }
 
+  async function submitCreate() {
+    const line = createTaskCommand(els.tasksCreateInput.value);
+    if (!line || !sendLine) return;
+    els.tasksCreateBtn.disabled = true;
+    try {
+      // A refused title stays in the box so the human can fix it.
+      if (await sendLine(line)) {
+        els.tasksCreateInput.value = "";
+      }
+    } finally {
+      els.tasksCreateBtn.disabled = false;
+    }
+  }
+
   function bindEvents() {
     els.tasksShowFinished.addEventListener("change", () => {
       showFinished = els.tasksShowFinished.checked;
@@ -254,6 +414,21 @@ export function createTasksDrawer({ els, isExpanded }) {
         render();
       }
     });
+    els.tasksActiveList.addEventListener("focusout", () => {
+      // Focus has not moved yet while this event runs, so look again once it has.
+      setTimeout(() => {
+        if (activeRenderHeld) renderActive();
+      }, 0);
+    });
+    if (els.tasksCreateInput && els.tasksCreateBtn) {
+      els.tasksCreateBtn.addEventListener("click", () => submitCreate());
+      els.tasksCreateInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+          e.preventDefault();
+          submitCreate();
+        }
+      });
+    }
   }
 
   return {

@@ -1021,6 +1021,14 @@ class Engine:
         if not text.strip():
             return False
         self._record_human(text)
+        self._wake_for_human()
+        return False
+
+    def _wake_for_human(self) -> None:
+        """Starts a lobby with two seats, or resumes a pause, after a human line is recorded.
+
+        A pause that no seat can leave yet is marked so the first agent back resumes it.
+        """
         if self._state is State.LOBBY and len(self._seats) >= 2:
             self.start()
         elif self._state is State.PAUSED:
@@ -1029,7 +1037,6 @@ class Engine:
             except Refusal:
                 # No one can take a turn yet; the first agent back resumes the session.
                 self._resume_on_rejoin = True
-        return False
 
     def report_compaction(self, name: str) -> Entry:
         """Records that a seat's harness compacted its context, as its hook reports it.
@@ -1527,6 +1534,96 @@ class Engine:
             task_updates=({"id": task_id, "release": True},),
         )
         if had_lease:
+            self._resume_if_idle_paused()
+        return text
+
+    def create_task(self, title: str) -> str:
+        """Opens a new task in the ledger on the human's behalf, for a seat to claim.
+
+        The task carries only a title: the seats decide who takes it and declare the paths
+        it will change with `add_owns` (Jim, entries 5597 and 5614). It is recorded as a
+        human line that opens the task, so the ledger names the human as its opener and a
+        replay rebuilds it like any post's task.
+
+        Because the entry is a human line, it acts like one on purpose: it cancels this
+        round's passes, wakes seats waiting with lookahead, starts a lobby that has two
+        seats, and resumes a pause. A new task is work the seats have not seen, so a table
+        that went quiet because nothing was left should look again.
+
+        Args:
+            title: What the work is. Runs of whitespace, newlines included, are collapsed
+                to single spaces before the length rule an agent's open meets is applied.
+
+        Returns:
+            One-line confirmation for the human naming the new task.
+
+        Raises:
+            Refusal: The session has ended, or the title is empty or too long.
+        """
+        if self._state is State.ENDED:
+            raise Refusal(messages.refuse_ended())
+        clean = " ".join(title.split())
+        try:
+            # The same check an agent's post runs, so the title rule cannot drift apart.
+            opened, _updates = self._tasks.check(HUMAN, [{"title": clean}], [])
+        except tasks_mod.TaskError as exc:
+            raise Refusal(str(exc)) from None
+        task_id = str(opened[0]["id"])
+        entry = self._append(
+            HUMAN,
+            Kind.MESSAGE,
+            messages.human_task_opened(task_id, clean),
+            tasks=opened,
+        )
+        self._log(messages.log_post(entry))
+        self._wake_for_human()
+        return messages.human_task_created(task_id)
+
+    def cancel_task(self, task_ref: str) -> str:
+        """Cancels an unfinished task immediately as the human moderator.
+
+        An open, claimed or pushed task becomes cancelled; its branch and reviews stay on
+        record. A heads-down spell its holder had on that task ends, and a session paused
+        only because no seat was free to speak resumes (Jim, entry 5620).
+
+        Args:
+            task_ref: Task name typed by the human.
+
+        Returns:
+            One-line confirmation for the human.
+
+        Raises:
+            Refusal: The session has ended, the task does not exist, or it is already
+                merged or cancelled.
+        """
+        if self._state is State.ENDED:
+            raise Refusal(messages.refuse_ended())
+        task_id = tasks_mod.normalize_id(task_ref)
+        if task_id is None:
+            raise Refusal(messages.refuse_unknown_task(task_ref))
+        task = self._tasks.get(task_id)
+        if task is None:
+            raise Refusal(f"There is no task named {task_id}.")
+        if task.status in (tasks_mod.MERGED, tasks_mod.CANCELLED):
+            raise Refusal(f"{task.id} is already {task.status}.")
+        prev_owner = task.claimed_by
+        had_lease = bool(
+            prev_owner
+            and (lease := self._leases.get(prev_owner)) is not None
+            and lease.task == task_id
+        )
+        text = messages.ev_task_cancelled_by_human(task_id, prev_owner)
+        # A trusted status update moves any unfinished task straight to cancelled, so a
+        # replay of this entry needs no rule of its own.
+        self._system(
+            text,
+            {"type": "task_cancelled", "id": task_id, "from": prev_owner, "by": HUMAN},
+            task_updates=({"id": task_id, "status": tasks_mod.CANCELLED},),
+        )
+        if had_lease and prev_owner is not None:
+            # The lease book does not read this event, so the end is its own entry, which
+            # a replay applies the same way.
+            self._end_lease(prev_owner)
             self._resume_if_idle_paused()
         return text
 

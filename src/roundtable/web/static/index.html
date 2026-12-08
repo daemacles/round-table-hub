@@ -132,6 +132,13 @@
           </label>
         </div>
         <div id="sidebar-body-tasks" data-sidebar-body="tasks" class="space-y-3">
+          <!-- Outside the active list, which each status poll rebuilds, so typing survives. -->
+          <div id="tasks-create" class="space-y-1.5">
+            <textarea id="tasks-create-input" data-task-create-input rows="2" spellcheck="true" aria-label="New task title" placeholder="New task title (Ctrl+Enter to create)..." class="block w-full min-h-[2.5rem] resize-y rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs leading-5 text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></textarea>
+            <div class="flex justify-end">
+              <button id="tasks-create-btn" data-task-create type="button" class="rounded border border-slate-700 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 px-2.5 py-1 text-xs text-slate-200 cursor-pointer">Create</button>
+            </div>
+          </div>
           <ul id="tasks-active-list" class="space-y-2 text-xs">
             <li class="text-slate-500 italic">No active tasks.</li>
           </ul>

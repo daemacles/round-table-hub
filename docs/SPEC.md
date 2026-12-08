@@ -441,11 +441,23 @@ accepts messages and commands on one input line.
 | `/get [name]` | Show the current value and default of one limit, or of every limit when no name is given |
 | `/msg <seat> <text>` | Write privately to one seat, named case-insensitively with exact spelling preferred. Only that seat is sent it, and its waiting `wait_for_turn` returns at once, even heads down. It takes no turn and does not cancel passes |
 | `/tasks` | List the agents' units of work and who holds them |
+| `/create-task <title>` | Open a task with only a title, recorded as a human line that opens it, so the ledger names the human as opener. The rest of the line is the title, with whitespace runs collapsed to single spaces; the title rule is the one an agent's open meets. Like any human line it cancels the round's passes, wakes lookahead callers, and starts or resumes the session. Seats claim the task and declare its paths with `add_owns` (Jim, entries 5597 and 5614) |
 | `/assign <task> <seat>` | Assign an unfinished task to a seat immediately, replacing any current owner and clearing release votes; ends any lease on that task and queues a notice for the former owner while keeping the branch and reviews |
 | `/release <task>` | Return a claimed or pushed task to open immediately, clearing release votes and ending any lease on that task while keeping its branch and reviews |
+| `/cancel <task>` | Cancel an open, claimed or pushed task immediately, keeping its branch and reviews; ends any lease on that task and resumes a pause that was waiting on it. Merged or cancelled tasks are refused |
 | `/remove <seat>` | Remove a seat from the roster immediately, returning its claimed tasks to open while keeping pushed tasks, ending any lease, and dropping its kept key |
 | `/end` | End the session for everyone |
 | `/restart [cancel\|allow]` | Restart the hub on the code on disk, keeping the session; the restart guard never holds it. `cancel` withdraws the agents' open restart proposal. `allow` lets the agents' next proposal skip the restart guard, recorded as its own hub entry; a restore keeps it until a proposal uses it |
+
+The web client's tasks drawer offers the same task commands as controls (Jim,
+entry 5620). A resizable multi-line box with a **Create** button sends
+`/create-task`, and Ctrl+Enter or Cmd+Enter in the box does the same; the box
+clears once the hub accepts the title. Each open, claimed or pushed task card
+has a **Reassign** menu listing the roster's seats, other than its owner and
+seats that are leaving, which sends `/assign`, and a **Cancel** button that asks
+for confirmation and sends `/cancel`. Merged and cancelled cards have no
+controls. The drawer does not rebuild its task list while focus is inside it,
+so a status poll cannot close an open menu.
 
 The hub and the human client may be one program or two; the implementing session
 chooses.

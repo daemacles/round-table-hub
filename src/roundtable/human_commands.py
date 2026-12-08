@@ -76,6 +76,11 @@ COMMANDS: tuple[Command, ...] = (
         "/tasks", "/tasks [all]", "List the agents' units of work and who holds them"
     ),
     Command(
+        "/create-task",
+        "/create-task <title>",
+        "Open a task with only a title; the seats claim it and add its paths",
+    ),
+    Command(
         "/assign",
         "/assign <task> <seat>",
         "Assign an unfinished task to a seat immediately, replacing any current owner",
@@ -84,6 +89,11 @@ COMMANDS: tuple[Command, ...] = (
         "/release",
         "/release <task>",
         "Return a claimed or pushed task to open immediately, keeping its branch",
+    ),
+    Command(
+        "/cancel",
+        "/cancel <task>",
+        "Cancel an open, claimed or pushed task immediately",
     ),
     Command(
         "/remove",
@@ -172,6 +182,15 @@ def handle_line(engine: Engine, line: str) -> Reply:
                 if not rest:
                     return Reply(False, "Usage: /release <task>.")
                 return Reply(True, engine.release_task(rest))
+            case "/create-task":
+                # The title is the whole rest of the line; the engine collapses its spaces.
+                if not rest:
+                    return Reply(False, "Usage: /create-task <title>.")
+                return Reply(True, engine.create_task(rest))
+            case "/cancel":
+                if not rest:
+                    return Reply(False, "Usage: /cancel <task>. /tasks lists them.")
+                return Reply(True, engine.cancel_task(rest))
             case "/remove":
                 if not rest:
                     return Reply(False, "Usage: /remove <seat>. /who lists seats.")
