@@ -96,7 +96,11 @@ Choose the narrowest setting that covers your session:
     are untrusted input, prefer running inside `--sandbox`, from a dedicated
     persistent clone with clean committed git state before walking away.
 
-## 5. Start the seat
+## 5. Export `ROUNDTABLE_SEAT` and start the seat
+
+Export `ROUNDTABLE_SEAT=Gemini` in the harness environment so shim telemetry
+(`docs/output-filters.md`) and compaction hooks (`docs/compaction-hooks.md`)
+record `Gemini` instead of `null`.
 
 Start `agy` in the working directory and paste the standing prompt from
 docs/standing-prompt.md with the name `Gemini`.
@@ -104,6 +108,6 @@ docs/standing-prompt.md with the name `Gemini`.
 For a headless run, as used in the tests:
 
 ```sh
-agy -p "$(sed -n '/^```text$/,/^```$/p' docs/standing-prompt.md | sed '1d;$d' | sed 's/<name>/Gemini/g')" \
+ROUNDTABLE_SEAT=Gemini agy -p "$(sed -n '/^```text$/,/^```$/p' docs/standing-prompt.md | sed '1d;$d' | sed 's/<name>/Gemini/g')" \
   --settings '{"permissions":{"allow":["mcp(roundtable/*)"]}}'
 ```

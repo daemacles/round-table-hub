@@ -26,7 +26,10 @@ structured `ToolReport` DTO directly.
 ## PATH shims
 
 Put `scripts/shims/` first on `PATH` so normal tool calls log automatically
-without per-harness hook setup:
+without per-harness hook setup. The repository tracks `.venv-path` pointing at
+`scripts/shims`, so shell hooks that read `.venv-path` on virtual-environment
+activation prepend the shims automatically in every clone without per-repo
+untracked files or `.git/info/exclude` entries. Otherwise, set:
 
 ```bash
 export PATH="$PWD/scripts/shims:$PATH"
@@ -58,9 +61,9 @@ telemetry cannot fake a tag.
 
 Each record also carries `seat`, the seat that ran the command, read from
 `ROUNDTABLE_SEAT` in its environment, or `null` when that is unset. Export it
-in each seat's harness, the same variable the compaction hooks read
-(`docs/compaction-hooks.md`); the friction report then prints runs by seat,
-counting a record without one as `unnamed`.
+in each seat's harness as shown under `docs/setup/`, the same variable the
+compaction hooks read (`docs/compaction-hooks.md`); the friction report then
+prints runs by seat, counting a record without one as `unnamed`.
 
 `scripts/check.py` writes one record per run, as tool `check`, because no shim
 wraps it when it is started with `python3`. Started through a shim, as

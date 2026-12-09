@@ -102,7 +102,12 @@ default policy leaves open, and the reason this page recommends the `ask`
 baseline above. Do not run a seat with all safety prompts bypassed on a shared
 interactive desktop account.
 
-## 4. Start the seat
+## 4. Export `ROUNDTABLE_SEAT` and start the seat
+
+Export `ROUNDTABLE_SEAT` (`export ROUNDTABLE_SEAT=QwenFlash`) in the OpenCode
+process environment so shim telemetry (`docs/output-filters.md`) and compaction
+hooks (`docs/compaction-hooks.md`) attribute records to the seat rather than
+`null`.
 
 Start `opencode` in the seat's own clone of the repository and paste the
 standing prompt from docs/standing-prompt.md with the seat's name.
