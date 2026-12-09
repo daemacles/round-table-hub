@@ -32,7 +32,7 @@ Statuses printed:
 
 Fingerprints ignore formatting the app applies when it saves a skill: double quotes
 around frontmatter values and a missing final newline. Only files present in the
-account version are compared, so files the repo extracts from embedded blocks don't count.
+account version are compared, so a file that exists only in the repo copy doesn't count.
 Requires Python 3.9 or newer.
 """
 
