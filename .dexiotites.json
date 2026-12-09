@@ -1,10 +1,11 @@
 {
   "dexiotites:managed": "The dexiotites installer writes this file and replaces it on every run. It records what was installed, from which commit and with which options, and the installed check scripts read its list of files. Do not edit it. To change what is installed, rerun install.py with other options.",
   "source": "https://github.com/daemacles/dexiotites",
-  "commit": "2ec84b7d0f24eb85d55b7478e6db6fbb84f685d4",
+  "commit": "96d2f9e7953835849ee83622caae4236938f89ce",
   "skills": [
     "annotate-code",
     "dex-code-review",
+    "dex-dataviz",
     "distill-lessons",
     "distill-spec",
     "fix-escaped-defect",
@@ -28,6 +29,8 @@
     ".agents/skills/annotate-code/scripts/comment_diff_check.py": "d10d5326ab89e04f99483d638a9ba2dfb61c04a710ba9312a625424b6e55d932",
     ".agents/skills/annotate-code/scripts/comment_load.py": "c512d2bab74a4f43458e591447da1d4b2d59147b657089f62a89b379c38d8f14",
     ".agents/skills/dex-code-review/SKILL.md": "79fa19df8005a3745ff2aad208b11b0272d9b4bae590638804bba0d3329b386f",
+    ".agents/skills/dex-dataviz/SKILL.md": "0d1fa2c9e6489f04793a9e392fd87725bf6ee747ad0f88ba162ba7de9b0bc4c7",
+    ".agents/skills/dex-dataviz/scripts/dexviz.py": "10f484478b8a05ed6112ce2adb3bafb3914924a862a7ec8645656aac5268d5ad",
     ".agents/skills/distill-lessons/SKILL.md": "a3904a40677538e589a4a1e6ebf8e62fd42e267b5b5c8eaffe96abeb51471665",
     ".agents/skills/distill-spec/SKILL.md": "2a364fe1b1d5fa04445a9d1bdb098c0cdad82111788f669a639a8bd40f0814d3",
     ".agents/skills/fix-escaped-defect/SKILL.md": "edaedc624a62a043f7281d3b358d80b5a49b6e72fee28f58affdc2f72880662c",
