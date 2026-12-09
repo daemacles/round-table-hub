@@ -8,22 +8,23 @@ instructions in the Closed section.
 
 I'll put ideas here as they come to me.
 
-1. For reviews, Only the submitter need run the tests against repo-main.
-   Reviewers can optionally add more tests or mutations. What will be a
-   proof-of-work? What is the review rubric?
+1. How to speed up reviews? Only the submitter need run the tests against
+   repo-main. Reviewers can optionally add more tests or mutations. Changed
+   code requires retesting. Is there a way to run only the minimal set of
+   tests affected by the task's code delta? What will be a proof-of-work that
+   the tests ran? Use the new dex-code-review skill. 
 1. better method for the shims than each repo getting an untracked .venv-paths
 1. Why is there not as much pushback for reviews of Claude's work? Is
    rubber-stamping actually happening, or is this true measure of model
    capability? Does a change in prompt wording lead to demonstrable gains in
    finding bugs or weaknesses in submitted work?
-1. Hub restarts are done by the hub on the next whole hour after a vote passes
-   and between rounds, announced to the seats.
+1. Suggestion: Hub restarts are done by the hub on the next whole hour after a
+   vote passes and between rounds, announced to the seats.
+1. NVIM mcp for editing
 1. periodic per-seat reminders based on logged breaches. e.g. "check don't
-   remember"
+   remember" - this is in the Milo domain.
 1. memory check - repeat your standing instructions on X
 1. Create experiment to test context burn amelioration from RTH
-1. I need a way to add tasks other than asking
-1. NVIM mcp for editing
 1. architecture and protocol diagrams: tasks, round table.
 1. Statecharts for roundtable-hub control flow
 1. sqlite3 for tracking tasks, asks, ...
