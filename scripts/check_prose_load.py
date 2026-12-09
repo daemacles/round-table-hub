@@ -1,3 +1,8 @@
+# dexiotites:managed. The dexiotites installer owns this file and replaces it
+#   on update. An edit made here is reported as a conflict and stops the update.
+#   To leave files out of this check, name them in its ignore file,
+#   .prose-load-ignore. To change this file for every project, report it: see
+#   section 12 of docs/SOFTWARE-ENGINEERING.md.
 """Count the sentence rules of docs/WRITING.md in the documents a person reads. Advice only.
 
 docs/WRITING.md asks for short sentences that carry few code names and no asides. This

@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# dexiotites:managed. The dexiotites installer owns this file and replaces it
+#   on update. An edit made here is reported as a conflict and stops the update.
+#   To change this skill for this project alone, copy its folder under another
+#   name and edit the copy; the installer's --no-skill option leaves this one
+#   out. To change this file for every project, report it: see section 12 of
+#   docs/SOFTWARE-ENGINEERING.md.
 """Classify each account skill against its repo copy using a recorded merge base.
 
 The Claude app's synced skills are the master copies. They live in an account root: a

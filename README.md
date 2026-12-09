@@ -248,6 +248,7 @@ dexiotites markers.
 Guides:
 
 - `docs/COMMENTING.md`: how code comments are written.
+- `docs/SOFTWARE-ENGINEERING.md`: engineering practice and its checks.
 - `docs/WRITING.md`: how documents for a person are written.
 
 Checks to run before finishing a change:

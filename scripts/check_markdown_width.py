@@ -1,3 +1,8 @@
+# dexiotites:managed. The dexiotites installer owns this file and replaces it
+#   on update. An edit made here is reported as a conflict and stops the update.
+#   To leave files out of this check, name them in its ignore file,
+#   .markdown-width-ignore. To change this file for every project, report it:
+#   see section 12 of docs/SOFTWARE-ENGINEERING.md.
 r"""Checks that the prose in a project's Markdown files is wrapped at 80 columns.
 
 The finish gate in `docs/SOFTWARE-ENGINEERING.md` section 9 runs this script, which enforces

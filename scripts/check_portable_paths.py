@@ -1,3 +1,8 @@
+# dexiotites:managed. The dexiotites installer owns this file and replaces it
+#   on update. An edit made here is reported as a conflict and stops the update.
+#   To leave files out of this check, name them in its ignore file,
+#   .portable-paths-ignore. To change this file for every project, report it:
+#   see section 12 of docs/SOFTWARE-ENGINEERING.md.
 r"""Checks that a project's tracked files hold no path into someone's home directory.
 
 A path into a home directory works on one machine and names its owner. The finish gate in

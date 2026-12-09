@@ -3,6 +3,13 @@ name: "distill-spec"
 description: "Distills a finished working conversation (plus its artifacts, project files and any chats the user names) into a standalone functional spec that a fresh LLM can implement from and a human can read and edit. Use only when the user runs /distill-spec or explicitly asks to turn this conversation into a spec, brief or requirements document. Do not use for writing a spec from scratch with no conversation behind it."
 ---
 
+<!-- dexiotites:managed. The dexiotites installer owns this file and replaces it
+on update. An edit made here is reported as a conflict and stops the update.
+To change this skill for this project alone, copy its folder under another
+name and edit the copy; the installer's --no-skill option leaves this one
+out. To change this file for every project, report it: see section 12 of
+docs/SOFTWARE-ENGINEERING.md. -->
+
 # distill-spec
 
 ## Why this skill exists

@@ -3,6 +3,13 @@ name: write-retrospective
 description: Write the next part of a project's retrospective, docs/RETROSPECTIVE.md, a readable synthesis of a span of work that the user rereads later as external memory - what worked, what did not and what changed, lessons, the options compared, and the patterns helping or holding back the project's goals. Use when the user asks for a retrospective, a retro, a write-up or synthesis of the work so far, "what have we learned", or a record to refresh their memory later. When the user asks for a hand-off to a new session, or to wrap up a long stretch of work, offer to write a part first.
 ---
 
+<!-- dexiotites:managed. The dexiotites installer owns this file and replaces it
+on update. An edit made here is reported as a conflict and stops the update.
+To change this skill for this project alone, copy its folder under another
+name and edit the copy; the installer's --no-skill option leaves this one
+out. To change this file for every project, report it: see section 12 of
+docs/SOFTWARE-ENGINEERING.md. -->
+
 # write-retrospective
 
 A retrospective is a readable synthesis of a span of work on a project, written

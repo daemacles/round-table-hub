@@ -1,3 +1,9 @@
+<!-- dexiotites:managed. The dexiotites installer owns this file and replaces it
+on update. An edit made here is reported as a conflict and stops the update.
+To add a rule for this project, or make one stricter, write it in AGENTS.md,
+outside the dexiotites markers. To change this file for every project,
+report it: see section 12 of docs/SOFTWARE-ENGINEERING.md. -->
+
 # Writing for a Human Reader
 
 This guide holds the rules for documents a person reads. It is installed at

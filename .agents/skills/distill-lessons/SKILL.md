@@ -3,6 +3,13 @@ name: distill-lessons
 description: Compare how this project actually came to work against the dexiotites standards installed in it, and write the differences up as findings for the dexiotites maintainer - each with its evidence, its conditions, what a project needs in order to follow it, and how it relates to the installed guides. Use when the user asks to distill lessons or best practices from this project, to make its lessons project-agnostic, general or reusable, to feed lessons back to dexiotites, or to diff the project's practice against the baseline. Not for a retrospective the user rereads (write-retrospective) or for a spec (distill-spec).
 ---
 
+<!-- dexiotites:managed. The dexiotites installer owns this file and replaces it
+on update. An edit made here is reported as a conflict and stops the update.
+To change this skill for this project alone, copy its folder under another
+name and edit the copy; the installer's --no-skill option leaves this one
+out. To change this file for every project, report it: see section 12 of
+docs/SOFTWARE-ENGINEERING.md. -->
+
 # distill-lessons
 
 A findings report tells the maintainer of dexiotites what this project learned

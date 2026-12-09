@@ -1,3 +1,8 @@
+# dexiotites:managed. The dexiotites installer owns this file and replaces it
+#   on update. An edit made here is reported as a conflict and stops the update.
+#   To leave files out of this check, name them in its ignore file,
+#   .bug-lint-ignore. To change this file for every project, report it: see
+#   section 12 of docs/SOFTWARE-ENGINEERING.md.
 """Run each language's linter for bug patterns only. Fail on any finding.
 
 A bug pattern is code that is almost certainly a mistake whatever the project's style: an

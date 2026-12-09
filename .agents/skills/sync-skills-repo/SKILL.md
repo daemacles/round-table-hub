@@ -3,6 +3,13 @@ name: "sync-skills-repo"
 description: "Copy Jim's own account skills into his dexiotites GitHub repo (skills/ folder), then commit and push. Use when Jim asks to sync, back up, or update the skills repo, or right after a new skill has been saved. Optional argument is the path to an existing local clone of the repo."
 ---
 
+<!-- dexiotites:managed. The dexiotites installer owns this file and replaces it
+on update. An edit made here is reported as a conflict and stops the update.
+To change this skill for this project alone, copy its folder under another
+name and edit the copy; the installer's --no-skill option leaves this one
+out. To change this file for every project, report it: see section 12 of
+docs/SOFTWARE-ENGINEERING.md. -->
+
 # Sync account skills into the dexiotites repo
 
 The repo `github.com/daemacles/dexiotites` (remote

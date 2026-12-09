@@ -3,6 +3,13 @@ name: dex-code-review
 description: Review a code change against the project's own checks, written standards and stated intent, verify every finding before reporting it, and say what was not checked. Use when the user asks to review a branch, a pull request, a commit range or work in progress, asks "is this ready to merge", or asks for a second look at a change that an agent or a person wrote. Also use when acting on a review someone else wrote. Not for a security audit of a whole codebase, and not for a bug that already escaped the checks (fix-escaped-defect).
 ---
 
+<!-- dexiotites:managed. The dexiotites installer owns this file and replaces it
+on update. An edit made here is reported as a conflict and stops the update.
+To change this skill for this project alone, copy its folder under another
+name and edit the copy; the installer's --no-skill option leaves this one
+out. To change this file for every project, report it: see section 12 of
+docs/SOFTWARE-ENGINEERING.md. -->
+
 # dex-code-review
 
 A review answers one question: is this change ready to merge, and if not, what

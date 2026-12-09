@@ -3,6 +3,13 @@ name: "prompt-guide-update"
 description: "Update Jim's living prompting guide (Google Doc) with prompt feedback from chats not yet processed. Use for \"update my prompt guide\" or any request to fold new feedback into it."
 ---
 
+<!-- dexiotites:managed. The dexiotites installer owns this file and replaces it
+on update. An edit made here is reported as a conflict and stops the update.
+To change this skill for this project alone, copy its folder under another
+name and edit the copy; the installer's --no-skill option leaves this one
+out. To change this file for every project, report it: see section 12 of
+docs/SOFTWARE-ENGINEERING.md. -->
+
 # Update the prompting guide
 
 The guide is a Google Doc: **Prompting Guide: Working with Claude**

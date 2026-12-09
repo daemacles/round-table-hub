@@ -1,3 +1,8 @@
+# dexiotites:managed. The dexiotites installer owns this file and replaces it
+#   on update. An edit made here is reported as a conflict and stops the update.
+#   To leave files out of this check, name them in its ignore file,
+#   .js-docs-ignore. To change this file for every project, report it: see
+#   section 12 of docs/SOFTWARE-ENGINEERING.md.
 """Check that JavaScript and TypeScript declarations have doc comments. Fail on any finding.
 
 docs/COMMENTING.md asks for a header comment on every file and a doc comment on every

@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# dexiotites:managed. The dexiotites installer owns this file and replaces it
+#   on update. An edit made here is reported as a conflict and stops the update.
+#   To change this skill for this project alone, copy its folder under another
+#   name and edit the copy; the installer's --no-skill option leaves this one
+#   out. To change this file for every project, report it: see section 12 of
+#   docs/SOFTWARE-ENGINEERING.md.
 r"""Report how hard a file's doc comments are to read, by the sentence rules of COMMENTING.md.
 
 The commenting guide's section 10, "Voice", limits what one sentence of a doc comment may ask

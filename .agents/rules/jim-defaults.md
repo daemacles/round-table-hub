@@ -3,6 +3,12 @@ trigger: always_on
 description: Standing defaults for every reply when working with Jim - teach terms of art, show a plan before multi-step work, and end each reply to real work with a prompt feedback section.
 ---
 
+<!-- dexiotites:managed. The dexiotites installer owns this file and replaces it
+on update. An edit made here is reported as a conflict and stops the update.
+To add rules of your own, write another file in this folder. To change this
+file for every project, report it: see section 12 of
+docs/SOFTWARE-ENGINEERING.md. -->
+
 # Working with Jim
 
 Teach me terms of art: where I describe a concept in lay terms, give the term an

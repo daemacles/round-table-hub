@@ -3,6 +3,13 @@ name: "annotate-code"
 description: "Retrofit existing source files with purpose-focused comments that follow the project's COMMENTING.md, changing comments only and verifying that the diff is comment-only. Use when asked to annotate, document, comment, or \"add comments to\" existing code, or to bring older generated code up to the commenting guide."
 ---
 
+<!-- dexiotites:managed. The dexiotites installer owns this file and replaces it
+on update. An edit made here is reported as a conflict and stops the update.
+To change this skill for this project alone, copy its folder under another
+name and edit the copy; the installer's --no-skill option leaves this one
+out. To change this file for every project, report it: see section 12 of
+docs/SOFTWARE-ENGINEERING.md. -->
+
 # Annotate existing code (comment-only retrofit)
 
 Goal: after this pass, a reader can understand each file by reading only its

@@ -3,6 +3,13 @@ name: fix-escaped-defect
 description: Handle a bug that got past the project's checks - find the gap it came through, add the check that catches that kind of bug and see it fail, then fix the bug and record what was found. Use when a review, a user or a running system finds a bug that the tests, build and linters passed; when the user asks why the tests missed something, asks for a root-cause analysis or post-mortem of a defect, or says a fix keeps coming back. Not for a test that fails during ordinary development - that check already works.
 ---
 
+<!-- dexiotites:managed. The dexiotites installer owns this file and replaces it
+on update. An edit made here is reported as a conflict and stops the update.
+To change this skill for this project alone, copy its folder under another
+name and edit the copy; the installer's --no-skill option leaves this one
+out. To change this file for every project, report it: see section 12 of
+docs/SOFTWARE-ENGINEERING.md. -->
+
 # fix-escaped-defect
 
 A defect has escaped when a person or a running system finds a bug that the
