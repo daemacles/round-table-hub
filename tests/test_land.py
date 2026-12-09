@@ -6,6 +6,7 @@ and says what the ledger still needs once a merge lands.
 """
 
 import http.server
+import importlib.util
 import json
 import os
 import shutil
@@ -44,6 +45,7 @@ def repo(tmp_path: Path) -> Path:
         _ROOT / "scripts" / "check_test_expectations.py",
         root / "scripts" / "check_test_expectations.py",
     )
+    shutil.copy(_ROOT / "scripts" / "receipts.py", root / "scripts" / "receipts.py")
     shutil.copy(_ROOT / "land.sh", root / "land.sh")
     (root / "transcripts").mkdir()
     return root
@@ -969,6 +971,120 @@ def test_no_lint_skips_the_linters(repo: Path) -> None:
     assert out.returncode == 0, out.stdout + out.stderr
     assert "Linting the merged main" not in out.stdout
     assert merged_already(repo, "agents/a")
+
+
+# ----- A test receipt for the merged tree skips the runs it records -------------------------------
+#
+# The submitter's `check.py --receipt` run is the proof of work; a landing whose merged tree is
+# exactly that tree, jim/ aside, need not repeat it (transcript entries 6759, 6774 and 6780). Any
+# other tree must still be tested, which is the half that keeps a receipt from landing untested
+# code.
+
+
+def _receipts_module():
+    """Imports `scripts/receipts.py` by path, to write receipts the way `check.py` does."""
+    spec = importlib.util.spec_from_file_location("receipts", _ROOT / "scripts" / "receipts.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault("receipts", module)
+    spec.loader.exec_module(module)
+    return module
+
+
+receipts = _receipts_module()
+
+
+def write_receipt(repo: Path, rev: str, *gates: str) -> str:
+    """Records a receipt for `rev`'s tree in which each named gate passed; returns the ref."""
+    tree = receipts.tree_without_jim(repo, rev)
+    body = {
+        "gates": [{"name": g, "ok": True, "summary": f"{g} ok"} for g in gates],
+        "time": "2026-12-08T00:00:00Z",
+    }
+    return receipts.write(repo, tree, body)
+
+
+def marking_tests(repo: Path) -> tuple[str, Path]:
+    """Returns a test command that leaves a marker file and fails, and the marker's path."""
+    marker = repo.parent / "tests-ran"
+    stub = repo.parent / "marking-tests.sh"
+    stub.write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 1\n")
+    stub.chmod(0o755)
+    return str(stub), marker
+
+
+def test_a_receipt_for_the_merged_tree_skips_the_tests(repo: Path) -> None:
+    a_pushed_task(repo)
+    write_receipt(repo, "agents/a", "pytest")
+    tests, marker = marking_tests(repo)
+    out = run_with_tests(repo, tests)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "Tests skipped: receipt for tree" in out.stdout
+    assert "pytest ok, 2026-12-08T00:00:00Z" in out.stdout
+    assert not marker.exists()
+    assert merged_already(repo, "agents/a")
+
+
+def test_jim_edits_do_not_stop_a_receipt_applying(repo: Path) -> None:
+    # land.sh commits Jim's sandbox before merging, so the merged tree differs from the tip's
+    # by jim/ alone, and the key leaves jim/ out for exactly that reason.
+    a_pushed_task(repo)
+    write_receipt(repo, "agents/a", "pytest")
+    (repo / "jim").mkdir()
+    (repo / "jim" / "scratch.md").write_text("Jim's edit\n")
+    tests, marker = marking_tests(repo)
+    out = run_with_tests(repo, tests)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "Tests skipped" in out.stdout and not marker.exists()
+
+
+def test_no_receipt_runs_the_tests(repo: Path) -> None:
+    a_pushed_task(repo)
+    tests, marker = marking_tests(repo)
+    out = run_with_tests(repo, tests)
+    assert out.returncode == 1 and marker.exists()
+    assert "Tests skipped" not in out.stdout
+
+
+def test_a_receipt_without_pytest_runs_the_tests(repo: Path) -> None:
+    a_pushed_task(repo)
+    write_receipt(repo, "agents/a", "ruff", "ruff-doc")
+    tests, marker = marking_tests(repo)
+    out = run_with_tests(repo, tests)
+    assert out.returncode == 1 and marker.exists()
+
+
+def test_a_merge_commit_onto_a_moved_main_runs_the_tests(repo: Path) -> None:
+    # The branch's receipt vouches for its own tree; merged with work main gained since, the
+    # result is a tree nobody tested, so the receipt must not apply.
+    a_pushed_task(repo)
+    write_receipt(repo, "agents/a", "pytest")
+    (repo / "other.md").write_text("main moved\n")
+    git(repo, "add", "--", "other.md")
+    git(repo, "commit", "-q", "-m", "main moves on")
+    tests, marker = marking_tests(repo)
+    out = run_with_tests(repo, tests)
+    assert out.returncode == 1, out.stdout + out.stderr
+    assert marker.exists() and "Tests skipped" not in out.stdout
+
+
+def test_a_receipt_with_both_ruff_runs_skips_the_linters(repo: Path) -> None:
+    a_pushed_task(repo)
+    write_receipt(repo, "agents/a", "ruff", "ruff-doc")
+    (repo / "ruff.toml").write_text("[lint]\n")
+    out = run(repo, env={"LAND_RUFF": a_ruff_that_finds_something(repo)})
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "Lint skipped: receipt for tree" in out.stdout
+    assert "Linting the merged main" not in out.stdout
+
+
+def test_prune_deletes_the_receipt_of_a_merged_tip(repo: Path) -> None:
+    a_pushed_task(repo)
+    ref = write_receipt(repo, "agents/a", "pytest")
+    out = run(repo, "--only", "agents/a", "--prune")
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert f"Deleted receipt {ref}" in out.stdout
+    assert git(repo, "for-each-ref", "refs/receipts/").strip() == ""
 
 
 # ----- The landing spell: the seat stays heads down for the run ---------------------------------

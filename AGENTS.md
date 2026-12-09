@@ -150,7 +150,11 @@ of 2026-12-03, entries 517 to 521). The reasons and exact commands are in
   (`docs/standing-prompt.md`, Working rules).
 - **Read every test run whole.** Use `uv run pytest -q -n 12 --dist worksteal`,
   look for `FAILED` lines, report a failed run instead of re-running until it
-  passes, and fix the cause.
+  passes, and fix the cause. Before pushing, the submitter runs
+  `uv run python scripts/check.py --receipt` and pushes the receipt ref it
+  prints; a reviewer's `check.py <branch>` and `land.sh` then skip the gates
+  that receipt records for the tip's exact tree. Spend the saved time on
+  mutations (Jim, entry #6759; `scripts/receipts.py`).
 - **Web changes also run** `node --check` on the script,
   `scripts/build_web_css.py` and `scripts/ui_check.py`.
 - **Verify, don't recall.** State facts about code, git or the ledger only after

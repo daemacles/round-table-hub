@@ -10,7 +10,8 @@
 #                                the length of the run; every run but a dry run needs it, e.g.
 #                                ./land.sh --seat Claude --only agents/x --prune
 #   ./land.sh -n         list what would be merged and change nothing; needs no seat
-#   ./land.sh --no-test  skip the test run after merging
+#   ./land.sh --no-test  skip the test run after merging. A test receipt skips it too, for a
+#                                merged tree some seat already tested: see below
 #   ./land.sh --no-md-wrap
 #                                skip the markdown line-width check on the lines the run merged
 #   ./land.sh --no-lint
@@ -18,7 +19,8 @@
 #                                repository configures ruff, in ruff.toml, .ruff.toml or
 #                                [tool.ruff] in pyproject.toml, because a check no seat has to
 #                                remember is the only kind that holds (docs/notes/meta-log.md, row 40)
-#   ./land.sh --prune    also delete agents/* branches main now contains, except wip
+#   ./land.sh --prune    also delete agents/* branches main now contains, except wip, and the
+#                                test receipts for the tips of the branches it deletes
 #   ./land.sh --check-owns
 #                                also hold back a branch whose task changed files it did not claim
 #   ./land.sh --allow-unreviewed
@@ -63,6 +65,15 @@
 # down, and ends that spell when it exits, whether it passed, failed or crashed (transcript
 # entries 6596 and 6615). A hub that cannot be reached or refuses gets a one-line note and the
 # run lands anyway: the spell only spares the seat from being moved aside.
+#
+# A test receipt (scripts/receipts.py) records that a seat ran `scripts/check.py --receipt` on a
+# tree and every gate passed (transcript entries 6759, 6774 and 6780). When the merged main's tree,
+# jim/ left out, is exactly a tree with a receipt, the run prints `Tests skipped: receipt for tree
+# ...` instead of running the tests if the receipt records pytest passing, and likewise skips the
+# linters if it records both ruff runs passing. The width and notes checks judge only what this
+# run merged, which a receipt taken against another base cannot answer for, so they always run.
+# A merge whose tree differs from every receipt, such as a merge commit onto a moved main, runs
+# everything as before.
 #
 # After a merge it prints the `task_updates=[...]` an agent should post, because the hub never runs
 # git: without that line the ledger keeps calling merged work `pushed`, and any task needing it
@@ -488,7 +499,18 @@ main() {
         "${py[@]}" scripts/slip_stats.py || true
     fi
 
-    if ((run_lint)) && ((${#merged[@]})) && ruff_is_configured; then
+    # The merged tree's receipt, if any, read once for the lint and test steps below. Only an
+    # exact tree match counts (scripts/receipts.py); a missing helper or receipt runs everything.
+    local lint_receipt="" test_receipt=""
+    if ((${#merged[@]})) && [[ -f scripts/receipts.py ]]; then
+        lint_receipt="$("${py[@]}" scripts/receipts.py covers HEAD ruff ruff-doc 2>/dev/null)" || lint_receipt=""
+        test_receipt="$("${py[@]}" scripts/receipts.py covers HEAD pytest 2>/dev/null)" || test_receipt=""
+    fi
+
+    if ((run_lint)) && ((${#merged[@]})) && ruff_is_configured && [[ -n "$lint_receipt" ]]; then
+        echo
+        echo "Lint skipped: receipt for tree $lint_receipt"
+    elif ((run_lint)) && ((${#merged[@]})) && ruff_is_configured; then
         # The linters run on the merged result, beside the tests, because a seat's own check list is
         # whatever it remembered: two lint errors reached a reviewer before landing, and `land.sh`
         # ran nothing that would have caught them (docs/notes/meta-log.md, row 40). It runs before
@@ -515,7 +537,10 @@ main() {
         fi
     fi
 
-    if ((run_tests)) && ((${#merged[@]})); then
+    if ((run_tests)) && ((${#merged[@]})) && [[ -n "$test_receipt" ]]; then
+        echo
+        echo "Tests skipped: receipt for tree $test_receipt"
+    elif ((run_tests)) && ((${#merged[@]})); then
         echo
         echo "Running the tests on the merged main..."
         if ! "${test_cmd[@]}"; then
@@ -547,6 +572,12 @@ main() {
                 git for-each-ref --format='%(refname:short)' --merged=main 'refs/heads/agents/' |
                     grep -v '^agents/wip/' || true
             )
+        fi
+        # A receipt is worth keeping only until its tree lands, so the receipts for the tips about
+        # to be deleted go first, while the branch names still resolve. Best effort: a failure
+        # here leaves a stale ref behind and never fails the run.
+        if ((${#done_branches[@]})) && [[ -f scripts/receipts.py ]]; then
+            "${py[@]}" scripts/receipts.py prune "${done_branches[@]}" || true
         fi
         for b in "${done_branches[@]+"${done_branches[@]}"}"; do
             local err

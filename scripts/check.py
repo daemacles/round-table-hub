@@ -6,11 +6,23 @@ commands behind deterministic pipes and filters that emit compact Data Transfer 
 
 Usage:
     uv run python scripts/check.py [BRANCH] [OPTIONS]
+    uv run python scripts/check.py --receipt        # submitter: record a receipt on a pass
+    uv run python scripts/check.py BRANCH           # reviewer: reuse the tip's receipt
+    uv run python scripts/check.py BRANCH --no-receipt
 
 Run inside an author's worktree without `BRANCH` to check local work against `--base`, or pass
 `BRANCH` to detach its tip into a temporary worktree, check it, and clean up the worktree before
 returning. Exit codes: 0 all checks passed and any mutation was killed; 1 a gate, scope check, or
 mutation check failed; 2 invalid arguments, missing repository target, or unmatched mutation pattern.
+
+Test receipts (`scripts/receipts.py`) spare reviewers and `land.sh` a repeat of a run the
+submitter already made (transcript entries 6759, 6774 and 6780). The submitter runs
+`check.py --receipt`; when every gate passed, that records each gate's result under
+`refs/receipts/<tree>` and prints the `git push` that shares it. A reviewer's `check.py BRANCH`
+then finds the receipt for the tip's exact tree, `jim/` left out, reports
+`receipt: <summary> at <time>`, and runs only the gates it does not record as passing; gates
+that compare against `--base` are reused only when the base is still the commit the receipt
+was taken against. `--no-receipt` forces every gate to run.
 """
 
 from __future__ import annotations
@@ -21,13 +33,15 @@ import hashlib
 import importlib.util
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 # Matches xdist node startup banners and pytest percentage progress bars.
@@ -63,6 +77,7 @@ class GateResult:
         code: Process exit status returned by the underlying tool.
         summary: Single-line filtered verdict suitable for compact reporting.
         details: Offending output lines, or removed expectations reported at exit zero.
+        from_receipt: Whether the result was taken from a test receipt instead of run.
     """
 
     name: str
@@ -70,6 +85,7 @@ class GateResult:
     code: int
     summary: str
     details: tuple[str, ...] = ()
+    from_receipt: bool = False
 
 
 @dataclass(frozen=True)
@@ -143,6 +159,10 @@ class CheckReport:
         gates: Ordered outcomes of every executed gate.
         git: Filtered git diff, ownership, and worktree summary.
         mutation: Copy-aside mutation outcome when requested; `None` otherwise.
+        receipt: `<summary> at <time>` of the receipt whose gates were reused, or `None`
+            when no receipt applied.
+        receipt_ref: The receipt ref this run wrote, or `None` when it wrote none.
+        receipt_error: Why a requested receipt was not written, or `None`.
     """
 
     tip: str
@@ -151,6 +171,9 @@ class CheckReport:
     gates: tuple[GateResult, ...]
     git: GitSummary
     mutation: MutationResult | None = None
+    receipt: str | None = None
+    receipt_ref: str | None = None
+    receipt_error: str | None = None
 
 
 def _clean_lines(text: str) -> list[str]:
@@ -372,6 +395,8 @@ def format_report_text(report: CheckReport) -> str:
     ]
     if report.git.worktree_leaked:
         parts.append("worktree=LEAKED")
+    if report.receipt is not None:
+        parts.append(f"receipt: {report.receipt}")
     # A dirty tree goes on the headline, the line seats quote, so a count taken
     # with uncommitted work in place never reads as a count of the commit.
     if not report.git.clean:
@@ -383,6 +408,9 @@ def format_report_text(report: CheckReport) -> str:
         parts.append(f"mut {mut_verdict} ({mut.summary}, {restore_tag})")
 
     lines = [" | ".join(parts)]
+    reused = [g.name for g in report.gates if g.from_receipt]
+    if reused:
+        lines.append(f"- taken from the receipt, not run: {', '.join(reused)}")
     for gate in report.gates:
         if not gate.ok or gate.details:
             header = f"- {gate.name} (exit {gate.code}): {gate.summary}"
@@ -410,6 +438,13 @@ def format_report_text(report: CheckReport) -> str:
                 f"({mut.summary})"
             )
             lines.extend(f"  {line}" for line in mut.failed)
+    if report.receipt_ref is not None:
+        lines.append(
+            f"- receipt written: {report.receipt_ref}; share it with: "
+            f"git push origin {report.receipt_ref}"
+        )
+    if report.receipt_error is not None:
+        lines.append(f"- receipt not written: {report.receipt_error}")
     return "\n".join(lines)
 
 
@@ -577,7 +612,12 @@ def run_mutation(
 
 
 def _run_gates(
-    repo: Path, base: str, skip_pytest: bool, jobs: int, transcript: Path | None = None
+    repo: Path,
+    base: str,
+    skip_pytest: bool,
+    jobs: int,
+    transcript: Path | None = None,
+    reuse: Mapping[str, GateResult] | None = None,
 ) -> tuple[GateResult, ...]:
     """Executes the ten project finish gates in a target repository directory.
 
@@ -587,6 +627,11 @@ def _run_gates(
         skip_pytest: Whether to omit the pytest gate.
         jobs: Maximum pytest xdist workers.
         transcript: Optional hub transcript path passed to `check_citations.py`.
+        reuse: Results taken from a test receipt, by gate name; a gate named here is
+            reported from it in its usual place and not run. `None` runs every gate.
+
+    Returns:
+        One result per gate, in the fixed gate order.
     """
     env = _child_env(repo)
     ruff = _ruff_cmd(repo)
@@ -657,6 +702,9 @@ def _run_gates(
 
     results: list[GateResult] = []
     for name, cmd in specs:
+        if reuse is not None and name in reuse:
+            results.append(reuse[name])
+            continue
         gate_env = lint_env if name == "bug-patterns" else env
         code, out = _run_cmd(cmd, cwd=repo, env=gate_env)
         if name == "pytest":
@@ -673,6 +721,96 @@ def _run_gates(
     return tuple(results)
 
 
+# Gates whose verdict depends on the base revision as well as the tree, because they
+# judge the diff against it; a receipt answers for them only at the same base commit.
+_BASE_GATES = frozenset({"md-wrap", "md-tables", "citations", "test-expectations"})
+
+
+def receipt_reuse(
+    receipt: Mapping[str, object],
+    base_commit: str | None,
+    transcript: Path | None,
+) -> dict[str, GateResult]:
+    """Chooses the gate results a review run may take from a receipt instead of running.
+
+    A gate is reused only when the receipt records it passing and its inputs match the
+    review's: a gate in `_BASE_GATES` also needs the same base commit, and the citations
+    gate is never reused when the review passes a transcript the receipt run did not see.
+
+    Args:
+        receipt: A receipt as `receipts.lookup_tree` returns it, already matched to the
+            tip's tree.
+        base_commit: Full hash the review's `--base` resolves to, or `None` if it does
+            not resolve, which reuses no base-dependent gate.
+        transcript: The review's `--transcript`, or `None`.
+
+    Returns:
+        Reusable results by gate name, each marked `from_receipt`.
+    """
+    passed = _load_receipts().passing_gates(receipt)
+    same_base = base_commit is not None and receipt.get("base_commit") == base_commit
+    reuse: dict[str, GateResult] = {}
+    for name, gate in passed.items():
+        if name in _BASE_GATES and not same_base:
+            continue
+        if name == "citations" and transcript is not None:
+            continue
+        reuse[name] = GateResult(
+            name=name,
+            ok=True,
+            code=0,
+            summary=str(gate.get("summary", "passed")),
+            from_receipt=True,
+        )
+    return reuse
+
+
+def build_receipt(
+    gates: Sequence[GateResult],
+    commit: str,
+    dirty: bool,
+    base: str,
+    base_commit: str | None,
+) -> dict[str, object]:
+    """Builds the record a passing run stores as its receipt.
+
+    Args:
+        gates: Every gate result of the run, all of them run rather than reused.
+        commit: Full hash of the commit checked out when the run started.
+        dirty: Whether the checked tree held uncommitted or untracked work, which the
+            receipt's tree then includes.
+        base: The `--base` revision as given.
+        base_commit: Full hash `base` resolved to, or `None`.
+
+    Returns:
+        A JSON-serializable mapping; `receipts.write` adds the tree.
+    """
+    return {
+        "commit": commit,
+        "dirty": dirty,
+        "base": base,
+        "base_commit": base_commit,
+        "gates": [{"name": g.name, "ok": g.ok, "summary": g.summary} for g in gates],
+        "python": platform.python_version(),
+        "time": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+
+
+def _receipt_note(receipt: Mapping[str, object], reuse: Mapping[str, GateResult]) -> str:
+    """Formats `<summary> at <time>` for the report headline of a reused receipt."""
+    if "pytest" in reuse:
+        summary = reuse["pytest"].summary
+    else:
+        summary = f"{len(reuse)} gates"
+    return f"{summary} at {receipt.get('time', 'unknown time')}"
+
+
+def _rev(repo: Path, rev: str) -> str | None:
+    """Returns the full commit hash `rev` names in `repo`, or `None` when it names none."""
+    code, out = _run_cmd(["git", "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"], cwd=repo)
+    return out.strip() if code == 0 and out.strip() else None
+
+
 def run_checks(
     repo: Path,
     branch: str | None = None,
@@ -683,12 +821,16 @@ def run_checks(
     mutate: tuple[str, str, str] | None = None,
     mutate_tests: Sequence[str] = (),
     transcript: Path | None = None,
+    use_receipt: bool = True,
+    write_receipt: bool = False,
 ) -> CheckReport:
     """Runs gates, git scope checks, and optional copy-aside mutation against a tree or branch.
 
     When `branch` is provided, checks out its tip in a temporary detached worktree, runs all checks
     there with `PYTHONPATH` pointed at that worktree's `src/`, and removes the detached worktree in
-    `finally` before returning.
+    `finally` before returning. A branch check reuses the gates a test receipt for the tip's tree
+    records as passing, as `receipt_reuse` allows, fetching the receipt from `origin` when the
+    local repository lacks it.
 
     Args:
         repo: Git repository root directory.
@@ -700,9 +842,16 @@ def run_checks(
         mutate: Optional `(rel_path, find, replace)` mutation specification.
         mutate_tests: Optional test files or node IDs scoping the mutation pytest run.
         transcript: Optional hub transcript file passed to `check_citations.py`.
+        use_receipt: Whether a branch check may reuse a receipt's gates; ignored without
+            `branch`, because the submitter's own run is the one that writes receipts.
+        write_receipt: Whether to store a receipt when the run passes with every gate run.
 
     Returns:
-        Completed `CheckReport` DTO aggregating all gates, git checks, and mutation outcome.
+        Completed `CheckReport` DTO aggregating all gates, git checks, mutation outcome, and
+        any receipt reused or written.
+
+    Side effects:
+        With `write_receipt`, stores a receipt blob and ref; a branch check may fetch one.
 
     Raises:
         ValueError: Invalid repository path, unknown branch/base ref, or invalid mutation target.
@@ -710,30 +859,50 @@ def run_checks(
     root = repo.resolve()
     if not root.is_dir():
         raise ValueError(f"repository directory does not exist: {repo}")
+    receipts = _load_receipts()
+    base_commit = _rev(root, base)
+    receipt_note: str | None = None
+    tree_before: str | None = None
+    tree_after: str | None = None
 
     if branch is None:
         git = _git_summary(
             root, target="HEAD", base=base, owns=owns, worktree_leaked=False
         )
+        commit = _rev(root, "HEAD") or ""
+        # The key is taken before and after the gates, so a file that changed while
+        # they ran cannot leave a receipt for content no gate saw.
+        if write_receipt:
+            tree_before = receipts.worktree_tree_without_jim(root)
         gates = _run_gates(
             root, base=base, skip_pytest=skip_pytest, jobs=jobs, transcript=transcript
         )
+        if write_receipt:
+            tree_after = receipts.worktree_tree_without_jim(root)
         mutation = (
             run_mutation(root, mutate[0], mutate[1], mutate[2], mutate_tests, jobs)
             if mutate is not None
             else None
         )
     else:
-        verify_code, _ = _run_cmd(
-            ["git", "rev-parse", "--verify", f"{branch}^{{commit}}"], cwd=root
-        )
-        if verify_code != 0:
+        commit = _rev(root, branch) or ""
+        if not commit:
             raise ValueError(f"branch or revision does not exist: {branch}")
+        tree_before = tree_after = receipts.tree_without_jim(root, commit)
+        reuse: dict[str, GateResult] = {}
+        if use_receipt:
+            receipt = receipts.lookup_tree(root, tree_before)
+            if receipt is None and receipts.fetch(root, tree_before):
+                receipt = receipts.lookup_tree(root, tree_before)
+            if receipt is not None:
+                reuse = receipt_reuse(receipt, base_commit, transcript)
+                if reuse:
+                    receipt_note = _receipt_note(receipt, reuse)
         leaked = _branch_checked_out(root, branch)
         tmp_dir = Path(tempfile.mkdtemp(prefix="rt-check-"))
         wt = tmp_dir / "wt"
         add_code, add_out = _run_cmd(
-            ["git", "worktree", "add", "--detach", str(wt), branch], cwd=root
+            ["git", "worktree", "add", "--detach", str(wt), commit], cwd=root
         )
         if add_code != 0:
             shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -745,7 +914,12 @@ def run_checks(
                 wt, target=branch, base=base, owns=owns, worktree_leaked=leaked
             )
             gates = _run_gates(
-                wt, base=base, skip_pytest=skip_pytest, jobs=jobs, transcript=transcript
+                wt,
+                base=base,
+                skip_pytest=skip_pytest,
+                jobs=jobs,
+                transcript=transcript,
+                reuse=reuse,
             )
             mutation = (
                 run_mutation(wt, mutate[0], mutate[1], mutate[2], mutate_tests, jobs)
@@ -758,6 +932,21 @@ def run_checks(
 
     mut_ok = mutation is None or (mutation.killed and mutation.restored)
     overall_ok = all(g.ok for g in gates) and git.ok and mut_ok
+    receipt_ref: str | None = None
+    receipt_error: str | None = None
+    if write_receipt:
+        if not overall_ok:
+            receipt_error = "the run did not pass"
+        elif any(g.from_receipt for g in gates):
+            receipt_error = "some gates were taken from a receipt rather than run"
+        elif tree_before is None or tree_before != tree_after:
+            receipt_error = "files changed while the gates ran"
+        else:
+            receipt_ref = receipts.write(
+                root,
+                tree_before,
+                build_receipt(gates, commit, not git.clean, base, base_commit),
+            )
     return CheckReport(
         tip=git.tip,
         base=base,
@@ -765,6 +954,9 @@ def run_checks(
         gates=gates,
         git=git,
         mutation=mutation,
+        receipt=receipt_note,
+        receipt_ref=receipt_ref,
+        receipt_error=receipt_error,
     )
 
 
@@ -806,6 +998,17 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         type=int,
         default=12,
         help="Maximum pytest xdist workers when xdist is installed (default: 12).",
+    )
+    parser.add_argument(
+        "--receipt",
+        action="store_true",
+        help="When every gate passes, record a test receipt for the checked tree and print "
+        "the push that shares it.",
+    )
+    parser.add_argument(
+        "--no-receipt",
+        action="store_true",
+        help="Run every gate on a BRANCH check even when a test receipt covers its tip.",
     )
     parser.add_argument(
         "--json",
@@ -870,6 +1073,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             mutate=mutate,
             mutate_tests=args.mutate_test,
             transcript=args.transcript.resolve() if args.transcript else None,
+            use_receipt=not args.no_receipt,
+            write_receipt=args.receipt,
         )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -924,6 +1129,17 @@ def log_own_run(
     )
     filters.append_noise_log(filters.default_log_path(repo), report)
     return True
+
+
+def _load_receipts():
+    """Returns `scripts/receipts.py`, loaded from beside this script."""
+    path = Path(__file__).resolve().parent / "receipts.py"
+    spec = importlib.util.spec_from_file_location("receipts", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault("receipts", module)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _load_tool_filters():
