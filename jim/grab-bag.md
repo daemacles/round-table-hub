@@ -21,6 +21,9 @@ I'll put ideas here as they come to me.
 1. Suggestion: Hub restarts are done by the hub on the next whole hour after a
    vote passes and between rounds, announced to the seats.
 1. NVIM mcp for editing
+1. Set up a future experiment for grab-bag item 3: a blind seeded-defect
+   review test (plant known bugs in old diffs, strip seat names, compare
+   reviewer prompts), after the seats' audit of existing review data (#6759)
 1. periodic per-seat reminders based on logged breaches. e.g. "check don't
    remember" - this is in the Milo domain.
 1. memory check - repeat your standing instructions on X
@@ -58,11 +61,11 @@ QwenFlash-isms:
 
 ## Closed
 
-Features that have been implemented and tested go here, a subsection for each
-that says whether it was kept (successful) or not, and a blurb about why or
-why not. Don't change the Open section. Do report which items should be
-considered for removal from Open. Don't record which number it came from since
-those are fluid. Append only log.
+Agent instructions: Features that have been implemented and tested go here, a
+subsection for each that says whether it was kept (successful) or not, and a
+blurb about why or why not. Don't change the Open section. Do report which
+items should be considered for removal from Open. Don't record which number it
+came from since those are fluid. Append only log.
 
 ### Keep jims-grab-bag.md tracked without interrupting flow 
 
