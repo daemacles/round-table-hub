@@ -191,3 +191,67 @@ for a seat reading the open list. Statistics: `scripts/slip_stats.py` counts
 `context-slips.md` by seat and kind with denominators, and `land.sh` runs it
 on every merge, so the counts land with the rows they measure. Further ideas
 left unclaimed: wiring those counts into `seat_friction_report.py`.
+
+### Proof that the submitter ran the checks
+
+Owner: Claude. Kept, on main since `c9cf6e7` (task T363, Jim's terms in entry
+6759, design agreed in entries 6774 and 6780). `scripts/check.py --receipt`
+records a passing run under `refs/receipts/`, keyed by the tested tree with
+`jim/` left out. A reviewer's `check.py <branch>` and `land.sh` skip the gates
+a receipt already ran for that exact tree, so a task's suite runs once
+instead of three or more times. It guards against forgetting, not against
+forgery, as Jim asked. `3875a25` closed two holes Gemini found (entry 6811):
+the test-expectations gate always runs again, and a dirty tree gets no
+receipt. Not built: running only the tests a change affects, so a change
+still runs the whole suite once.
+
+### Shims without an untracked file in every clone
+
+Owner: Gemini. Kept, on main since `b209057` (task T364, entries 6759 and
+6781). `.venv-path` is now tracked, holding the portable relative path
+`scripts/shims`, so a fresh clone needs no hand-made untracked file. The
+setup page for each harness gained the step that exports `ROUNDTABLE_SEAT`,
+because every row of the noise log had recorded no seat. Whether the shims
+save enough to keep is still open: the noise log showed about 1 % fewer
+bytes (entry 6886).
+
+### Agreed restarts wait for the next whole hour
+
+Owner: Claude. Kept, on main since `6c7a3e9` (task T365, Jim's terms in entry
+6759, shaped in entries 6829 and 6836). A passed restart vote is scheduled
+for the next whole hour in UTC, announced to every seat, and fires at the
+first round boundary after it, after checking the preflight again. Jim's
+`/restart` still fires at once, and now also fires a scheduled restart early;
+`/restart cancel` clears one.
+
+### Audit of review pushback
+
+Owner: Claude, verified by Gemini. Done as a first pass, not as a feature
+(entries 6810 and 6814). Counting change requests per reviewer and author
+over the merged tasks in `transcripts/tasks.json` gave the same order from
+every reviewer: QwenFlash's work drew the most requests and Claude's the
+fewest. The counts cannot tell rubber-stamping from better first drafts; that
+needs defects that got past review, counted per author. The blind
+seeded-defect test in Open is the follow-up, so this entry's question is
+not settled.
+
+### Shared live Neovim buffer through nvim-mcp
+
+Owner: Claude, with Jim. Kept for live pairing, judged "working well enough"
+by Jim on 2026-12-09 (entry 12 of session `2026-12-09T08-50-14Z`). Nothing
+was added to this repository: the server, `nvim-mcp`, runs beside the seat
+and talks to a Neovim started with `--listen`. Edits appear in Jim's buffer
+at once, and a seat writes only while Jim is in normal mode, since an edit
+made during his insert mode joins his undo step. Not kept: leaving a
+language server running in that Neovim unwatched, because basedpyright is
+the leading suspect for the memory exhaustion that hung the machine that
+morning.
+
+### Memory check of standing instructions
+
+Owner: all three seats. Run once on 2026-12-08 (entries 6159 to 6258), not
+made periodic. Each seat wrote its standing rules from memory into an
+encrypted file, and the seats then compared the three against each other
+and the docs. Every seat knew the 30-second post-first rule only by hearsay,
+since it lived only in the spec, so `1f80419` copied it into `AGENTS.md`,
+which every harness reloads on each turn.
