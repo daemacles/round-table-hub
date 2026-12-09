@@ -17,6 +17,240 @@ export function escapeRegExp(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+const LANG_INFO_RE = /^[ \t]*[A-Za-z][A-Za-z0-9_+#-]*[ \t]*$/;
+
+/**
+ * Finds the first backtick run of at least the requested length on a line.
+ *
+ * @param {string} line Single line of Markdown text.
+ * @param {number} minLen Minimum consecutive backticks to match.
+ * @param {number} startCol Zero-based character index to begin scanning.
+ * @returns {{ start: number, len: number } | null} Match span, or `null` when absent.
+ */
+function findBacktickRun(line, minLen, startCol) {
+  let i = startCol;
+  while (i < line.length) {
+    if (line[i] !== "`") {
+      i += 1;
+      continue;
+    }
+    const start = i;
+    while (i < line.length && line[i] === "`") i += 1;
+    const len = i - start;
+    if (len >= minLen) return { start, len };
+  }
+  return null;
+}
+
+/**
+ * Finds the next backtick run matching an exact length on the same line.
+ *
+ * @param {string} line Single line of Markdown text.
+ * @param {number} exactLen Exact consecutive backticks to match.
+ * @param {number} startCol Zero-based character index to begin scanning.
+ * @returns {number} End index immediately past the match, or `-1` when absent.
+ */
+function findExactBacktickEnd(line, exactLen, startCol) {
+  let i = startCol;
+  while (i < line.length) {
+    if (line[i] !== "`") {
+      i += 1;
+      continue;
+    }
+    const start = i;
+    while (i < line.length && line[i] === "`") i += 1;
+    if (i - start === exactLen) return i;
+  }
+  return -1;
+}
+
+/**
+ * Emits a closing fence line, splitting inline prefix code and trailing prose onto separate lines.
+ *
+ * @param {string[]} out Destination array of normalized Markdown lines.
+ * @param {string} before Text before the closing backticks on the line.
+ * @param {string} fence Closing backtick delimiter string.
+ * @param {string} after Text after the closing backticks on the line.
+ */
+function pushClosingSplit(out, before, fence, after) {
+  const codePart = before.replace(/[ \t]+$/, "");
+  if (codePart) out.push(codePart);
+  out.push(fence);
+  const prosePart = after.trimStart();
+  if (prosePart) out.push(prosePart);
+}
+
+/**
+ * Normalizes multi-line chat-style backtick blocks into standard CommonMark fenced blocks.
+ *
+ * @param {*} rawText Raw entry text, coerced to string when non-nullish.
+ * @returns {string} Normalized Markdown with line-start opening and standalone closing fences.
+ */
+export function normalizeMultilineFences(rawText) {
+  const lines = String(rawText ?? "").replace(/\r\n?/g, "\n").split("\n");
+  const out = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const open = /^([ \t]*)(`{3,}|~{3,})(.*)$/.exec(line);
+    if (open) {
+      const indent = open[1];
+      const marker = open[2];
+      const fenceChar = marker[0];
+      const fenceLen = marker.length;
+      const rest = open[3];
+
+      if (fenceChar === "~") {
+        const tildeCloseRe = new RegExp(`^[ \\t]*~{${fenceLen},}[ \\t]*$`);
+        out.push(line);
+        i += 1;
+        while (i < lines.length) {
+          out.push(lines[i]);
+          if (tildeCloseRe.test(lines[i])) {
+            i += 1;
+            break;
+          }
+          i += 1;
+        }
+        continue;
+      }
+
+      if (!findBacktickRun(rest, fenceLen, 0)) {
+        const standaloneCloseRe = new RegExp(`^[ \\t]*\`{${fenceLen},}[ \\t]*$`);
+        const isValidHeader = rest.trim() === "" || LANG_INFO_RE.test(rest);
+        if (isValidHeader) {
+          let stdClose = -1;
+          for (let j = i + 1; j < lines.length; j += 1) {
+            if (standaloneCloseRe.test(lines[j])) {
+              stdClose = j;
+              break;
+            }
+          }
+          if (stdClose !== -1) {
+            for (let j = i; j <= stdClose; j += 1) out.push(lines[j]);
+            i = stdClose + 1;
+            continue;
+          }
+        }
+
+        const trailingCloseRe = new RegExp(`^(.*?)(\`{${fenceLen},})([ \\t]*)$`);
+        let closeIdx = -1;
+        let closeMatch = null;
+        for (let k = i + 1; k < lines.length; k += 1) {
+          if (standaloneCloseRe.test(lines[k])) {
+            closeIdx = k;
+            closeMatch = { standalone: true };
+            break;
+          }
+          const trail = trailingCloseRe.exec(lines[k]);
+          if (trail) {
+            closeIdx = k;
+            closeMatch = { before: trail[1], fence: trail[2], after: trail[3] };
+            break;
+          }
+          if (!isValidHeader) {
+            const mid = findBacktickRun(lines[k], fenceLen, 0);
+            if (mid) {
+              closeIdx = k;
+              closeMatch = {
+                before: lines[k].slice(0, mid.start),
+                fence: lines[k].slice(mid.start, mid.start + mid.len),
+                after: lines[k].slice(mid.start + mid.len),
+              };
+              break;
+            }
+          }
+        }
+
+        if (isValidHeader) {
+          out.push(line);
+        } else {
+          out.push(`${indent}${marker}`);
+          out.push(rest);
+        }
+        if (closeIdx === -1) {
+          for (let k = i + 1; k < lines.length; k += 1) out.push(lines[k]);
+          break;
+        }
+        for (let k = i + 1; k < closeIdx; k += 1) out.push(lines[k]);
+        if (closeMatch.standalone) {
+          out.push(lines[closeIdx]);
+        } else {
+          pushClosingSplit(out, closeMatch.before, closeMatch.fence, closeMatch.after);
+        }
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+
+    if (/^[ \t]*>/.test(line)) {
+      out.push(line);
+      i += 1;
+      continue;
+    }
+
+    let col = 0;
+    let handledMid = false;
+    while (col < line.length) {
+      if (line[col] !== "`") {
+        col += 1;
+        continue;
+      }
+      const start = col;
+      while (col < line.length && line[col] === "`") col += 1;
+      const runLen = col - start;
+      if (runLen < 3) {
+        const exactEnd = findExactBacktickEnd(line, runLen, col);
+        if (exactEnd !== -1) col = exactEnd;
+        continue;
+      }
+      const sameEnd = findBacktickRun(line, runLen, col);
+      if (sameEnd) {
+        col = sameEnd.start + sameEnd.len;
+        continue;
+      }
+      let closeIdx = -1;
+      let closeRun = null;
+      for (let k = i + 1; k < lines.length; k += 1) {
+        const hit = findBacktickRun(lines[k], runLen, 0);
+        if (hit) {
+          closeIdx = k;
+          closeRun = hit;
+          break;
+        }
+      }
+      if (closeIdx === -1) break;
+
+      const prefix = line.slice(0, start).replace(/[ \t]+$/, "");
+      if (prefix) out.push(prefix);
+      const fence = "`".repeat(runLen);
+      const rest = line.slice(start + runLen);
+      if (rest.trim() === "" || LANG_INFO_RE.test(rest)) {
+        out.push(`${fence}${rest}`);
+      } else {
+        out.push(fence);
+        out.push(rest);
+      }
+      for (let k = i + 1; k < closeIdx; k += 1) out.push(lines[k]);
+      pushClosingSplit(
+        out,
+        lines[closeIdx].slice(0, closeRun.start),
+        fence,
+        lines[closeIdx].slice(closeRun.start + closeRun.len)
+      );
+      i = closeIdx + 1;
+      handledMid = true;
+      break;
+    }
+    if (!handledMid) {
+      out.push(line);
+      i += 1;
+    }
+  }
+  return out.join("\n");
+}
+
 /**
  * Splits fenced code blocks from prose, replaces TeX math spans with placeholders, and isolates
  * leading `Ask:` directives in agent posts so Markdown renders them as separate callouts.
@@ -28,7 +262,7 @@ export function escapeRegExp(str) {
  */
 export function extractMathAndIsolateAsk(rawText, isHuman) {
   const mathBlocks = [];
-  const lines = String(rawText ?? "").split("\n");
+  const lines = normalizeMultilineFences(rawText).split("\n");
   const chunks = [];
   let nonFence = [];
   let fenceBuf = [];
