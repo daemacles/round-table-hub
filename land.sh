@@ -521,7 +521,9 @@ main() {
         echo "Linting the merged main..."
         # Overridable for the same reason as LAND_TESTS: a test needs to make this step fail without
         # installing anything, and a repository that keeps ruff elsewhere can point at it.
-        local -a ruff=(${LAND_RUFF:-uv run python -m ruff check})
+        # The concise format prints one line per finding, without the source excerpt, for the
+        # same reason the test run is filtered (Jim, transcript entry 7441).
+        local -a ruff=(${LAND_RUFF:-uv run python -m ruff check --output-format concise})
         local lint_ok=1
         if ! "${ruff[@]}" .; then
             lint_ok=0
@@ -543,7 +545,15 @@ main() {
     elif ((run_tests)) && ((${#merged[@]})); then
         echo
         echo "Running the tests on the merged main..."
-        if ! "${test_cmd[@]}"; then
+        # The run goes through the same filter as a seat's own test run, so a pass prints its tally
+        # and a failure only the lines that name and locate each failure: context is what a seat
+        # spends reading this (Jim, transcript entry 7441). A repository without the filter, or
+        # with no `scripts/check.py` for it to load, runs the tests unfiltered.
+        local -a test_run=("${test_cmd[@]}")
+        if [[ -f scripts/tool_filters.py && -f scripts/check.py ]]; then
+            test_run=("${py[@]}" scripts/tool_filters.py pytest -- "${test_cmd[@]}")
+        fi
+        if ! "${test_run[@]}"; then
             # The record is deliberately not written on this path: it outlives the run, so writing it
             # here would leave the hub marking tasks merged that this run has just been told to undo.
             echo "Tests failed. To undo every merge: git reset --hard $start" >&2

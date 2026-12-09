@@ -619,6 +619,78 @@ def test_the_default_test_command_fails_a_repository_with_no_tests(
     assert read_record(repo) is None
 
 
+# A failing pytest run with the chatter a fix does not start from: progress dots, a source excerpt
+# and captured output.
+_NOISY_FAILURE = (
+    "..F.  [100%]\n"
+    "    def test_adds() -> None:\n"
+    ">       assert add(1, 2) == 4\n"
+    "E       assert 3 == 4\n"
+    "tests/test_math.py:12: AssertionError\n"
+    "captured chatter nobody needs\n"
+    "FAILED tests/test_math.py::test_adds - assert 3 == 4\n"
+    "1 failed, 3 passed in 0.12s\n"
+)
+
+
+@pytest.mark.parametrize("passes", [False, True])
+def test_the_merged_test_run_prints_only_actionable_lines(
+    repo: Path, tmp_path: Path, passes: bool
+) -> None:
+    # Context is what a seat spends reading a landing, so the test step goes through the same
+    # filter as a seat's own test run (Jim, transcript entry 7441).
+    shutil.copy(_ROOT / "scripts" / "tool_filters.py", repo / "scripts" / "tool_filters.py")
+    shutil.copy(_ROOT / "scripts" / "check.py", repo / "scripts" / "check.py")
+    add_branch(repo, "agents/a", "src/a.py")
+    write_ledger(
+        repo,
+        {
+            "id": "T1",
+            "branch": "agents/a",
+            "status": "pushed",
+            "reviews": [approval(repo, "agents/a")],
+            "owns": ["src/a.py"],
+            "needs": [],
+        },
+    )
+    fake = tmp_path / "fake_tests"
+    output = "....  [100%]\n4 passed in 0.10s\n" if passes else _NOISY_FAILURE
+    (tmp_path / "out.txt").write_text(output)
+    fake.write_text(f"#!/usr/bin/env bash\ncat {tmp_path / 'out.txt'}\nexit {0 if passes else 1}\n")
+    fake.chmod(0o755)
+    out = subprocess.run(
+        ["bash", "land.sh", "--seat", SEAT],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+        env={
+            **os.environ,
+            **NO_HUB,
+            "LAND_PYTHON": sys.executable,
+            "LAND_TESTS": str(fake),
+            "ROUNDTABLE_NOISE_LOG": str(tmp_path / "noise.jsonl"),
+        },
+    )
+    shown = out.stdout + out.stderr
+    assert "[100%]" not in shown
+    if passes:
+        assert out.returncode == 0, shown
+        assert "4 passed in 0.10s" in shown
+        return
+    assert out.returncode == 1, shown
+    assert "Tests failed" in shown
+    for kept in (
+        "1 failed, 3 passed in 0.12s",
+        "E       assert 3 == 4",
+        "tests/test_math.py:12: AssertionError",
+        "FAILED tests/test_math.py::test_adds - assert 3 == 4",
+    ):
+        assert kept in shown
+    assert "captured chatter" not in shown
+    assert "def test_adds" not in shown
+
+
 def test_only_succeeds_although_an_unrelated_branch_is_held(repo: Path) -> None:
     # Someone else's work in flight is not this run's failure. It is still reported, because the
     # operator wants to know what is waiting, but it does not decide the exit code (entry 380).
