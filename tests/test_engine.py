@@ -935,3 +935,128 @@ def test_wait_for_turn_delivers_auto_heads_down_notice_in_for_you() -> None:
     assert reply.startswith("status: your_turn")
     assert "For you:" in reply
     assert f"You were automatically placed heads down in #{yield_seq}" in reply
+
+
+def test_join_while_paused_between_rounds_enters_current_round_and_human_resumes() -> None:
+    """New seats joining while paused between rounds enter the current round in rotation."""
+    engine, _, _, (a, b) = seated(2)
+    engine.start("goal")
+    engine.post(a, "", kind="pass")
+    engine.post(b, "", kind="pass")
+    assert engine.state is State.PAUSED
+    assert engine.status().round == 2
+
+    engine.leave(a)
+    engine.leave(b)
+    engine.join("c", "new 1")
+    engine.join("d", "new 2")
+
+    assert {r["name"]: r["in_rotation"] for r in engine.status().roster} == {
+        "c": True,
+        "d": True,
+    }
+    engine.human_say("continue")
+    assert engine.state is State.RUNNING
+    assert engine.status().round == 2
+    assert engine.status().holder in ("c", "d")
+
+
+def test_fresh_join_resumes_when_human_spoke_while_no_seats_remained() -> None:
+    """A fresh join wakes a pause after a human message arrived with nobody seated."""
+    engine, _, _, (a, b) = seated(2)
+    engine.start("goal")
+    engine.post(a, "", kind="pass")
+    engine.post(b, "", kind="pass")
+    engine.leave(a)
+    engine.leave(b)
+
+    engine.human_say("back")
+    assert engine.state is State.PAUSED
+
+    c = engine.join("c", "new")
+    assert engine.state is State.RUNNING
+    assert engine.status_for(c.key) is TurnStatus.YOUR_TURN
+
+
+def test_resume_advances_round_when_only_next_round_seats_remain() -> None:
+    """Resuming skips an empty round only when a next-round seat can take the turn."""
+    engine, stored, _, (a, b) = seated(2, random_first=True)
+    engine.start("goal")
+    holder = engine.status().holder
+    holder_key = a if holder == "a" else b
+    other_key = b if holder == "a" else a
+    c = engine.join("c", "late").key
+    engine.pause()
+    engine.post(holder_key, "pausing mid-round")
+    engine.leave(holder_key)
+    engine.leave(other_key)
+
+    # When the only next-round seat is heads down, resume refuses without stepping the round.
+    engine.landing("c", True)
+    round_first_before = len(events(stored, "round_first"))
+    with pytest.raises(Refusal):
+        engine.resume()
+    assert engine.status().round == 1
+    assert len(events(stored, "round_first")) == round_first_before
+
+    # Once that seat is free, resume steps directly to its round and grants the token.
+    engine.landing("c", False)
+    engine.resume()
+    assert engine.status().round == 2
+    assert engine.state is State.RUNNING
+    assert engine.status_for(c) is TurnStatus.YOUR_TURN
+
+
+def test_restore_advances_round_when_only_next_round_seats_remain() -> None:
+    """Restoring a paused empty round steps into the round where remaining seats enter."""
+    engine, stored, clock, (a, b) = seated(2)
+    engine.start("goal")
+    engine.post(a, "", kind="pass")
+    engine.post(b, "", kind="pass")
+    engine.leave(a)
+    engine.leave(b)
+
+    # Simulate a pre-fix transcript where seats joined during paused round 2 with enters_round=3
+    # followed by a human message before restart.
+    last = stored[-1]
+    transcript = list(stored)
+    for name in ("c", "d"):
+        transcript.append(
+            Entry(
+                seq=len(transcript) + 1,
+                ts=last.ts,
+                speaker=HUB,
+                kind=Kind.SYSTEM,
+                text=f"{name} joined.",
+                round=2,
+                event={
+                    "type": "join",
+                    "name": name,
+                    "description": name,
+                    "enters_round": 3,
+                },
+            )
+        )
+    transcript.append(
+        Entry(
+            seq=len(transcript) + 1,
+            ts=last.ts,
+            speaker=HUMAN,
+            kind=Kind.MESSAGE,
+            text="wake up",
+            round=2,
+        )
+    )
+
+    reopened: list[Entry] = []
+    restored = Engine.restore(transcript, Limits(), sink=reopened.append, clock=clock)
+    assert restored.status().round == 3
+    assert {r["name"]: r["in_rotation"] for r in restored.status().roster} == {
+        "c": True,
+        "d": True,
+    }
+
+    c = restored.join("c", "back")
+    assert restored.state is State.RUNNING
+    assert restored.status().round == 3
+    assert restored.status_for(c.key) is TurnStatus.YOUR_TURN
