@@ -66,7 +66,7 @@ ScopeCheck = Callable[[str, tuple[str, ...]], list[str]]
 # Most tasks one post may open, and the most paths one task may own.
 MAX_PER_POST = 10
 MAX_PATHS = 40
-MAX_TITLE_CHARS = 300
+MAX_TITLE_CHARS = 500
 
 
 class TaskError(ValueError):

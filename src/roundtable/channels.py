@@ -60,6 +60,7 @@ OPS_EVENTS = frozenset(
         "session_start",
         "start",
         "goal",
+        "focus",
         "end",
         "join",
         "leave",

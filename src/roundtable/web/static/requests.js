@@ -92,15 +92,48 @@ export function formatRequestCommand(template, values) {
  * @param {() => boolean} [deps.isEnded] Reports whether the session has ended.
  * @param {(line: string) => Promise<boolean>} deps.sendLine Dispatches `/request` or edited text to `/human/line`.
  * @param {string} [deps.fetchUrl="/human/requests"] Endpoint serving template metadata.
- * @returns {object} Methods to load templates, sync session state, query selection, and bind events.
+ * @param {string} [deps.focusUrl="/human/focus"] Endpoint updating the session focus text.
+ * @returns {object} Methods to load templates, sync session state, query selection, save focus, and bind events.
  */
-export function createRequestsDrawer({ els, isEnded, sendLine, fetchUrl = "/human/requests" }) {
+export function createRequestsDrawer({
+  els,
+  isEnded,
+  sendLine,
+  fetchUrl = "/human/requests",
+  focusUrl = "/human/focus",
+}) {
   let templates = [];
   let loadErrors = [];
   let selectedName = "";
   let values = {};
   let previewEdited = false;
   let sending = false;
+  let lastSavedFocus = "";
+  let savingFocus = false;
+
+  function focusInputHasFocus() {
+    const active = typeof document !== "undefined" ? document.activeElement : null;
+    return Boolean(els.focusInput && active === els.focusInput);
+  }
+
+  function setFocusStatus(text, isError = false) {
+    if (!els.focusStatus) return;
+    els.focusStatus.textContent = text || "";
+    els.focusStatus.classList.remove("text-slate-500", "text-emerald-400", "text-rose-400");
+    if (isError) {
+      els.focusStatus.classList.add("text-rose-400");
+    } else if (text === "Saved" || text === "Cleared") {
+      els.focusStatus.classList.add("text-emerald-400");
+    } else {
+      els.focusStatus.classList.add("text-slate-500");
+    }
+  }
+
+  function updateFocusControlsState() {
+    if (!els.focusInput) return;
+    const ended = Boolean(isEnded && isEnded());
+    els.focusInput.disabled = ended || savingFocus;
+  }
 
   function selectedTemplate() {
     return templates.find((t) => t.name === selectedName) || null;
@@ -146,6 +179,7 @@ export function createRequestsDrawer({ els, isEnded, sendLine, fetchUrl = "/huma
         !tpl ||
         (previewEdited ? !previewVal : missing.length > 0);
     }
+    updateFocusControlsState();
   }
 
   function updatePreviewFromParams() {
@@ -306,11 +340,69 @@ export function createRequestsDrawer({ els, isEnded, sendLine, fetchUrl = "/huma
     }
   }
 
-  function syncFromStatus(_status) {
+  async function saveFocus() {
+    if (!els.focusInput || savingFocus) return false;
+    if (isEnded && isEnded()) return false;
+    const next = els.focusInput.value.trim();
+    if (next === lastSavedFocus) {
+      els.focusInput.value = next;
+      return true;
+    }
+    savingFocus = true;
+    setFocusStatus("Saving...");
+    updateFocusControlsState();
+    try {
+      const resp = await fetch(focusUrl, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ focus: next }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data.ok) {
+        setFocusStatus(data.text || `Save failed (HTTP ${resp.status})`, true);
+        return false;
+      }
+      lastSavedFocus = typeof data.focus === "string" ? data.focus : next;
+      els.focusInput.value = lastSavedFocus;
+      setFocusStatus(lastSavedFocus ? "Saved" : "Cleared");
+      return true;
+    } catch (_err) {
+      setFocusStatus("Save failed", true);
+      return false;
+    } finally {
+      savingFocus = false;
+      updateFocusControlsState();
+    }
+  }
+
+  function syncFromStatus(status) {
     updateControlsState();
+    updateFocusControlsState();
+    if (els.focusInput && status && typeof status.focus === "string") {
+      lastSavedFocus = status.focus;
+      if (!focusInputHasFocus() && !savingFocus) {
+        els.focusInput.value = status.focus;
+      }
+    }
   }
 
   function bindEvents() {
+    if (els.focusInput) {
+      els.focusInput.addEventListener("blur", () => {
+        saveFocus();
+      });
+      els.focusInput.addEventListener("input", () => {
+        if (els.focusStatus && els.focusStatus.textContent) {
+          setFocusStatus("");
+        }
+      });
+      els.focusInput.addEventListener("keydown", (event) => {
+        if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+          event.preventDefault();
+          saveFocus();
+        }
+      });
+    }
     if (els.requestsSelect) {
       els.requestsSelect.addEventListener("change", () => {
         selectedName = els.requestsSelect.value;
@@ -361,6 +453,7 @@ export function createRequestsDrawer({ els, isEnded, sendLine, fetchUrl = "/huma
   return {
     load,
     submit,
+    saveFocus,
     syncFromStatus,
     bindEvents,
     isPreviewEdited: () => previewEdited,

@@ -748,13 +748,18 @@ class Hub:
         )
         notices = f"{hint}{stumble_block}".strip()
         notice_block = f"For you:\n{notices}\n\n" if notices else ""
+        focus_block = (
+            messages.render_focus(self.engine.focus)
+            if status is TurnStatus.YOUR_TURN
+            else ""
+        )
         body = (
             messages.render_entries_compact(entries)
             if compact
             else messages.render_entries(entries)
         )
         return (
-            f"{head}\n\n{notice_block}{messages.entries_header(entries, follows=follows)}\n\n"
+            f"{head}\n\n{focus_block}{notice_block}{messages.entries_header(entries, follows=follows)}\n\n"
             f"{body}\n\n"
             f"{asks_block}{tasks_block}{merged_block}Next: {nxt}"
         )
@@ -979,6 +984,33 @@ class Hub:
                 {"ok": reply.ok, "text": reply.text, "queued": reply.queued}
             )
 
+        @mcp.custom_route("/human/focus", methods=["PUT"])
+        async def human_focus(request: Request) -> JSONResponse:
+            try:
+                body = await request.json()
+                if not isinstance(body, dict):
+                    raise TypeError("Focus payload must be a JSON object.")
+                raw_focus = body.get("focus", "")
+                if raw_focus is None:
+                    raw_focus = ""
+                if not isinstance(raw_focus, str):
+                    raise TypeError("Focus field must be a string.")
+                focus, changed = self.engine.set_focus(raw_focus)
+            except Refusal as refusal:
+                return JSONResponse(
+                    {"ok": False, "text": str(refusal)}, status_code=400
+                )
+            except (ValueError, TypeError) as exc:
+                return JSONResponse(
+                    {"ok": False, "text": str(exc)}, status_code=400
+                )
+            if changed:
+                self.notify()
+                self.console.info(
+                    f"focus: {focus[:60]!r}" if focus else "focus cleared"
+                )
+            return JSONResponse({"ok": True, "focus": focus, "changed": changed})
+
     def status_json(self) -> dict[str, Any]:
         """Returns the session snapshot as JSON-ready data for the human client.
 
@@ -1003,6 +1035,7 @@ class Hub:
             "asks": s.asks,
             "tasks": s.tasks,
             "restart": s.restart,
+            "focus": s.focus,
         }
 
     # ----- Lifecycle -------------------------------------------------------------------------

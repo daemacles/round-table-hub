@@ -92,6 +92,8 @@ RECENT_KEY_WARN_S = 120
 # How long a scheduled restart that found land.sh merging waits before the tick tries it
 # again, in seconds; a round boundary tries it whenever one comes.
 MERGE_RETRY_S = 30
+# Maximum length accepted for the human's focus note in characters.
+MAX_FOCUS_CHARS = 1000
 
 
 class State(StrEnum):
@@ -231,6 +233,7 @@ class Status:
             lease lapses, as timestamp text or `None`.
         restart: The open restart proposal, with who made it, in which entry, why, who has
             accepted and who has still to answer; `None` when there is none.
+        focus: High-level focus note set by the human for injection into each agent turn.
     """
 
     state: State
@@ -247,6 +250,7 @@ class Status:
     asks: list[dict[str, Any]] = field(default_factory=list)
     tasks: list[dict[str, Any]] = field(default_factory=list)
     restart: dict[str, Any] | None = None
+    focus: str = ""
 
 
 @dataclass
@@ -345,6 +349,7 @@ class Engine:
         self._state = State.LOBBY
         self._round = 0
         self._goal = ""
+        self._focus = ""
         self._holder: str | None = None
         self._turn_started: float | None = None
         self._deadline: float | None = None
@@ -1484,6 +1489,35 @@ class Engine:
             raise Refusal(messages.refuse_msg_no_seat(name))
         return seat
 
+    @property
+    def focus(self) -> str:
+        """High-level focus note injected into agent turn prompts."""
+        return self._focus
+
+    def set_focus(self, text: str) -> tuple[str, bool]:
+        """Updates or clears the human's focus note without changing turn state.
+
+        Args:
+            text: New focus text before outer whitespace trimming. An empty trimmed string
+                clears the active focus.
+
+        Returns:
+            Pair of the stored trimmed focus string and whether the value changed.
+
+        Raises:
+            Refusal: The session has ended or the trimmed text exceeds the character cap.
+        """
+        if self._state is State.ENDED:
+            raise Refusal(messages.refuse_ended())
+        cleaned = text.strip()
+        if len(cleaned) > MAX_FOCUS_CHARS:
+            raise Refusal(messages.refuse_focus_too_long(MAX_FOCUS_CHARS))
+        if cleaned == self._focus:
+            return self._focus, False
+        self._focus = cleaned
+        self._system(messages.ev_focus(cleaned), {"type": "focus", "focus": cleaned})
+        return self._focus, True
+
     def human_msg(self, name: str, text: str) -> Entry:
         """Records a private line from the human to one seat, outside the turn order.
 
@@ -2313,6 +2347,7 @@ class Engine:
             asks=[a.to_json() for a in self._asks.listing()],
             tasks=[self.task_json(t) for t in self._tasks.listing()],
             restart=self.restart_proposal(),
+            focus=self._focus,
         )
 
     def task_json(self, task: tasks_mod.Task) -> dict[str, Any]:
@@ -2426,6 +2461,8 @@ class Engine:
                 engine._goal = ev["goal"]
                 if kind == "start":
                     engine._state = State.RUNNING
+            elif kind == "focus":
+                engine._focus = str(ev.get("focus", ""))
             elif kind == "round_first":
                 engine._first = ev["name"]
             elif kind == "end":
