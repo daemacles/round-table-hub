@@ -24,11 +24,23 @@ from roundtable.tasks import RELEASE_VOTE_QUORUM
 # ----- Transcript system events ------------------------------------------------------------
 
 
-def ev_session_started() -> str:
-    """Returns the text of the first entry of every session."""
-    return (
+def ev_session_started(previous: str | None = None, previous_last: int = 0) -> str:
+    """Returns the text of the first entry of every session.
+
+    Args:
+        previous: File name of the session that came before this one, or `None` when this is
+            the first in its directory.
+        previous_last: Number of that session's last entry; read only with `previous`.
+    """
+    text = (
         "Session created. Agents may join; the human's first message starts the session once "
         "two have joined."
+    )
+    if previous is None:
+        return text
+    return (
+        f"{text} It follows the session in {previous}, whose last entry is #{previous_last}; "
+        "read it with read_transcript(session='prev') and cite its entries as prev#N."
     )
 
 
@@ -302,6 +314,14 @@ def rejoin_recent_warning(name: str, age_s: int) -> str:
     return (
         f"Warning: '{name}' was active with another key {age_s} s ago; that previous key just "
         "stopped working. Make sure two clients are not sharing this seat."
+    )
+
+
+def refuse_no_previous() -> str:
+    """Returns the refusal for reading an earlier session when this one names none."""
+    return (
+        "This session names no earlier session, or its file cannot be read; "
+        "call read_transcript without session."
     )
 
 

@@ -16,11 +16,13 @@ import os
 import socket
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from roundtable import hub_ports, key_store, logfile, notify, transcript
 from roundtable.console import Console
 from roundtable.engine import Engine, Refusal
+from roundtable.entry import Entry
 from roundtable.limits import DEFAULTS, LIMIT_INFO, LimitError, Limits
 from roundtable.reconcile import git_runner, reconcile_merged
 from roundtable.restart_preflight import code_change_checker, preflight_checker
@@ -57,7 +59,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--resume-latest",
         action="store_true",
         help="reopen the newest session in --transcript-dir if it has not ended; "
-        "otherwise start a new one",
+        "this is the default, and the flag is kept so older launch lines still work",
+    )
+    parser.add_argument(
+        "--new",
+        action="store_true",
+        help="start a new session even when the newest one has not ended; "
+        "the new session still links the one before it",
     )
     parser.add_argument(
         "--log-file",
@@ -107,6 +115,34 @@ def _queue_path(transcript_path: Path) -> Path:
     return transcript_path.with_name(transcript_path.stem + "-human-queue.json")
 
 
+def _previous_loader(
+    directory: Path, previous: dict[str, object] | None
+) -> Callable[[], list[Entry]] | None:
+    """Returns how to load the session a session follows, for `read_transcript`.
+
+    Args:
+        directory: The directory both sessions' transcripts live in.
+        previous: The link from the session's first entry, or `None` when it names none.
+
+    Returns:
+        A function that loads the earlier transcript, or `None` when there is none to load.
+        The function raises `ValueError` when the file is unreadable as a transcript, and
+        `OSError` when it cannot be opened.
+    """
+    if not previous:
+        return None
+    # Only a bare file name is honoured, so a crafted link cannot read outside the directory.
+    prev_path = directory / Path(str(previous["file"])).name
+
+    def load() -> list[Entry]:
+        try:
+            return transcript.load(prev_path)
+        except transcript.TranscriptError as exc:
+            raise ValueError(str(exc)) from exc
+
+    return load
+
+
 def main(argv: list[str] | None = None) -> int:
     """Starts the hub and serves until interrupted.
 
@@ -145,7 +181,11 @@ def main(argv: list[str] | None = None) -> int:
 
 
     try:
-        if args.resume_latest and not args.transcript:
+        # Reopening is the default, so a plain restart never forks the transcript into a
+        # second session (#38 of session 2026-12-09T08-50-14Z, approved by Jim at its #43).
+        if args.new and args.transcript:
+            raise ValueError("--new and --transcript cannot be used together")
+        if not args.new and not args.transcript:
             args.transcript = transcript.latest_open(args.transcript_dir)
         if args.transcript:
             path = args.transcript
@@ -181,6 +221,12 @@ def main(argv: list[str] | None = None) -> int:
         else:
             for name, value in given.items():
                 limits.set_from_text(name, value, at_runtime=False)
+            before = transcript.newest(args.transcript_dir)
+            previous = (
+                {"file": before.name, "last_seq": len(transcript.load(before))}
+                if before is not None
+                else None
+            )
             path = transcript.new_path(
                 args.transcript_dir, datetime.datetime.now(datetime.UTC)
             )
@@ -191,6 +237,7 @@ def main(argv: list[str] | None = None) -> int:
                 clock=time.time,
                 log=console.info,
                 queue=hub_ports.FileHumanQueue(_queue_path(path), console.warn),
+                previous=previous,
             )
     except (
         LimitError,
@@ -201,6 +248,8 @@ def main(argv: list[str] | None = None) -> int:
     ) as exc:
         console.warn(f"error: {exc}")
         return EXIT_CANNOT_START
+
+    engine.previous_loader = _previous_loader(path.parent, engine.previous)
 
     # Every working key goes beside the transcript, so a planned restart can give them back.
     keys_path = key_store.path_for(path)
