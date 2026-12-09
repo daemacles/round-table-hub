@@ -310,6 +310,7 @@ class Engine:
         *,
         rng: random.Random | None = None,
         queue: HumanQueue | None = None,
+        previous: dict[str, Any] | None = None,
         _restoring: bool = False,
     ) -> None:
         """Creates the object; see the class description for its lifecycle.
@@ -325,6 +326,9 @@ class Engine:
             queue: Where a message typed during a turn waits, so it survives a stop. `None`
                 keeps the list in this process only, which is what a session with nowhere to
                 write gets; a message then still lands at the boundary, and is lost by a crash.
+            previous: The session this one follows, as `file`, the transcript's file name, and
+                `last_seq`, its last entry's number; `None` for the first session in its
+                directory. Recorded in the first entry, so a reopen knows it too.
         """
         self.limits = limits
         self._rng = rng or random.Random()
@@ -421,10 +425,22 @@ class Engine:
         self._reopened_at: float | None = None
         # Incremented on every change, so the server can tell waiters something happened.
         self.version = 0
+        # The session this one follows, from the first entry, or `None` (see `previous`).
+        self.previous: dict[str, Any] | None = previous
+        # Loads the earlier session's entries for `read_previous`. The command line wires it
+        # from `previous`; `None` means there is nothing to read.
+        self.previous_loader: Callable[[], list[Entry]] | None = None
+        self._previous_cache: list[Entry] | None = None
         if not _restoring:
+            start_event: dict[str, Any] = {"type": "session_start", "limits": limits.as_dict()}
+            if previous is not None:
+                start_event["previous"] = dict(previous)
             self._system(
-                messages.ev_session_started(),
-                {"type": "session_start", "limits": limits.as_dict()},
+                messages.ev_session_started(
+                    previous["file"] if previous else None,
+                    int(previous["last_seq"]) if previous else 0,
+                ),
+                start_event,
             )
 
     # ----- Agent operations -------------------------------------------------------------------
@@ -997,6 +1013,48 @@ class Engine:
             page, more_from = self._channel_page(max(0, since_seq) + 1, cap, channels)
         # A page can come back shorter than the cap when it held private lines for others.
         return self._blind_page([e for e in page if e.visible_to(reader)], reader), more_from
+
+    def read_previous(
+        self, key: str | None, since_seq: int, limit: int | None = None
+    ) -> tuple[list[Entry], int | None]:
+        """Returns a page of the session this one follows, for reading across a restart.
+
+        Args:
+            key: The agent's key, or `None` when the human asks.
+            since_seq: Return entries after this number in the earlier session; zero means
+                from its start.
+            limit: Most entries to return; `None` or anything above the page limit means the
+                page limit.
+
+        Returns:
+            The entries the reader may see, and the first number not returned, or `None` at
+            the end.
+
+        Raises:
+            Refusal: The key is unknown, or this session names no readable earlier one.
+
+        Side effects:
+            The first call loads the earlier transcript and keeps it in memory.
+        """
+        reader = self._seat_by_key(key).name if key is not None else HUMAN
+        if self._previous_cache is None:
+            if self.previous_loader is None:
+                raise Refusal(messages.refuse_no_previous())
+            try:
+                self._previous_cache = self.previous_loader()
+            except (OSError, ValueError) as exc:
+                raise Refusal(messages.refuse_no_previous()) from exc
+        entries = self._previous_cache
+        cap = (
+            self.limits.history_page
+            if limit is None
+            else max(1, min(limit, self.limits.history_page))
+        )
+        first = max(0, since_seq)
+        page = entries[first : first + cap]
+        after = first + len(page) + 1
+        more_from = after if after <= len(entries) else None
+        return [e for e in page if e.visible_to(reader)], more_from
 
     def _channel_page(
         self, first_seq: int, cap: int, channels: frozenset[Channel]
@@ -2304,6 +2362,7 @@ class Engine:
             ev = entry.event or {}
             kind = ev.get("type")
             if kind == "session_start":
+                engine.previous = ev.get("previous")
                 for name, value in ev.get("limits", {}).items():
                     if hasattr(limits, name):
                         setattr(limits, name, value)

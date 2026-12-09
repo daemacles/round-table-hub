@@ -107,7 +107,9 @@ TOOL_READ = (
     "compacted. Returns entries after since_seq, in order, a page at a time. Pass channels, "
     "such as ['discussion'] or ['work', 'ops'], to keep only entries the hub sorts into those "
     "channels: work is the task ledger and asks, ops is running the hub, discussion is the "
-    "rest. Callable at any time; it does not affect your turn."
+    "rest. Pass session='prev' to read the session this one follows, the one its first entry "
+    "names, whose entries are cited as prev#N; channels do not apply there. Callable at any "
+    "time; it does not affect your turn."
 )
 TOOL_HEARTBEAT = (
     "Go heads down on a task you own that is claimed or pushed, or on a pushed task you are "
@@ -445,17 +447,33 @@ class Hub:
 
         @mcp.tool(description=TOOL_READ)
         async def read_transcript(
-            key: str, since_seq: int = 0, limit: int = 50, channels: list[str] | None = None
+            key: str,
+            since_seq: int = 0,
+            limit: int = 50,
+            channels: list[str] | None = None,
+            session: str | None = None,
         ) -> str:
-            try:
-                wanted = channels_mod.parse(channels)
-            except ValueError as exc:
-                raise ToolError(str(exc)) from None
-            entries, more_from = self._call(
-                self.engine.read_transcript, key, since_seq, limit, wanted
-            )
+            if session not in (None, "", "current", "prev"):
+                raise ToolError("session must be 'prev', or left out for this session.")
+            if session == "prev":
+                if channels:
+                    raise ToolError("channels do not apply to session='prev'; leave them out.")
+                entries, more_from = self._call(
+                    self.engine.read_previous, key, since_seq, limit
+                )
+                which = ", session='prev'"
+            else:
+                try:
+                    wanted = channels_mod.parse(channels)
+                except ValueError as exc:
+                    raise ToolError(str(exc)) from None
+                entries, more_from = self._call(
+                    self.engine.read_transcript, key, since_seq, limit, wanted
+                )
+                which = ""
             more = (
-                f"\n\nMore entries follow; call read_transcript with since_seq={more_from - 1}."
+                f"\n\nMore entries follow; call read_transcript with since_seq={more_from - 1}"
+                f"{which}."
                 if more_from
                 else "\n\nThat is the end of the transcript."
             )

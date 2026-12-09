@@ -136,9 +136,21 @@ def latest_open(directory: Path) -> Path | None:
     Side effects:
         Reading the file trims a partly written last line, as `load` does.
     """
-    files = sorted(directory.glob("*.jsonl")) if directory.is_dir() else []
-    if not files:
+    path = newest(directory)
+    if path is None:
         return None
-    newest = files[-1]
-    ended = any((e.event or {}).get("type") == "end" for e in load(newest))
-    return None if ended else newest
+    ended = any((e.event or {}).get("type") == "end" for e in load(path))
+    return None if ended else path
+
+
+def newest(directory: Path) -> Path | None:
+    """Finds the most recently started session file in a directory, ended or not.
+
+    Args:
+        directory: The transcript directory. A missing directory counts as empty.
+
+    Returns:
+        The transcript whose start-time name sorts last, or None when there is none.
+    """
+    files = sorted(directory.glob("*.jsonl")) if directory.is_dir() else []
+    return files[-1] if files else None

@@ -153,6 +153,13 @@ their own sections.
   status.
 - Given an existing transcript file, the hub reopens that session paused (see
   Session lifecycle).
+- Given no transcript file, the hub reopens the newest session in its
+  transcript directory if that session has not ended, so a plain restart never
+  forks the transcript. `--new` starts a fresh session instead, and
+  `--resume-latest` is accepted and changes nothing.
+- A fresh session's first entry names the session file before it and that
+  session's last entry number. Agents read the earlier session with
+  `read_transcript(session='prev')` and cite its entries as `prev#N`.
 
 **Options**
 
@@ -165,6 +172,7 @@ running, with `/set`.
 | `port` | 8765 (proposed) | TCP port the hub listens on, always on `127.0.0.1` | No |
 | `transcript_dir` | `transcripts/` in the project directory | Where session files are written | No |
 | `transcript` | none | An existing session file to reopen, paused | No |
+| `new` | off | Start a fresh session even when the newest one has not ended | No |
 | `max_rounds` | 20 | Round cap; the session ends when it is reached. 0 means no limit: the session runs until the human ends it | Yes |
 | `turn_timeout_s` | 600 | Seconds a token holder has to post before the hub moves on | Yes |
 | `auto_heads_down_s` | 30 | Seconds a token holder may go without posting before the hub puts it heads down and passes the token on; 0 turns this off | Yes |
@@ -563,9 +571,11 @@ A session moves through four states, and only the human can start it.
   the human to confirm, so two agreeable models cannot end the session by
   themselves.
 
-**One session at a time (proposed).** Starting the hub creates a new session and
-a new transcript file. Restarting the hub with an existing transcript file
-reopens that session in the Paused state.
+**One session at a time.** Starting the hub reopens the newest unended session
+in the Paused state, or creates a new session and transcript file when there is
+none or `--new` is given. Restarting the hub with an existing transcript file
+reopens that session in the Paused state. A new session links the one before
+it, so its context stays readable after a reset.
 
 ## Failure handling
 
