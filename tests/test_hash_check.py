@@ -102,6 +102,28 @@ def test_only_commits_in_the_repository_resolve(tmp_path: Path) -> None:
     assert unresolved_hashes(text, exists) == [blob[:9], "badc0de"]
 
 
+def test_a_tree_hash_is_not_reported(tmp_path: Path) -> None:
+    """A receipt is keyed by a tree, so a quoted tree hash is a true claim, not a phantom.
+
+    A blob is still reported: only trees are quoted on purpose (entries 6928 and 6945).
+    """
+    repo, sha = scratch_repo(tmp_path)
+    tree = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD^{tree}"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    blob = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD:f.txt"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    text = f"receipt `{tree[:7]}`, tip `{sha[:7]}`, file `{blob[:9]}`"
+    assert unresolved_hashes(text, commit_checker(repo)) == [blob[:9]]
+
+
 def test_a_commit_that_no_ref_reaches_is_reported(tmp_path: Path) -> None:
     # A rebased-away tip is a commit object git will happily resolve, and no seat
     # can fetch it by hash, so quoting it is exactly the mistake to warn about.

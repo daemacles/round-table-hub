@@ -16,6 +16,11 @@ hash at all. The span pattern takes a code span that is nothing but hex, so
 cannot reach, and the seat has said so already. The reply names that spelling,
 because a warning that leaves the remedy to be guessed sends a seat off to
 change the checker instead (entries 1848 and 1851, where both happened).
+
+A hash that names a tree is not a false claim either. A test receipt is keyed by
+a tree, not a commit (`scripts/receipts.py`), and seats quote it when they report
+what a landing skipped (entries 6928 and 6945). Nobody fetches or checks out a
+tree by itself, so the reachability rule for commits does not apply to it.
 """
 
 import re
@@ -84,8 +89,8 @@ def commit_checker(repo: Path) -> CommitExists:
         repo: The repository to look in, normally the one land.sh merges into.
 
     Returns:
-        A check that is true when a branch, remote branch or tag holds the commit. It
-        is also true when git cannot be run, does not answer in time, or refuses the
+        A check that is true when a branch, remote branch or tag holds the commit, or
+        when the token names a tree, such as a receipt's key. It is also true when git cannot be run, does not answer in time, or refuses the
         ref walk, so a broken check never produces a warning.
     """
 
@@ -98,7 +103,7 @@ def commit_checker(repo: Path) -> CommitExists:
                 check=False,
             )
             if held.returncode != 0:
-                return False
+                return _is_tree(repo, token)
             # One ref is enough to answer, hence --count=1, and the three namespaces
             # cover what a seat can fetch: a branch, a remote branch, or a tag, which
             # is how a release commit stays reachable with no branch on it.
@@ -128,3 +133,28 @@ def commit_checker(repo: Path) -> CommitExists:
         return bool(reaching.stdout.strip())
 
     return exists
+
+
+def _is_tree(repo: Path, token: str) -> bool:
+    """Says whether a token names a tree object in a repository.
+
+    Args:
+        repo: The repository to look in.
+        token: A quoted hex token, 7 to 40 digits.
+
+    Returns:
+        True when git reads the token as a tree. False when it reads it as anything
+        else or not at all; true as well when git cannot be run or does not answer in
+        time, matching `commit_checker`, so a broken check never produces a warning.
+    """
+    try:
+        kind = subprocess.run(
+            ["git", "-C", str(repo), "cat-file", "-t", token],
+            capture_output=True,
+            text=True,
+            timeout=GIT_TIMEOUT_S,
+            check=False,
+        )
+    except OSError, subprocess.TimeoutExpired:
+        return True
+    return kind.returncode == 0 and kind.stdout.strip() == "tree"
