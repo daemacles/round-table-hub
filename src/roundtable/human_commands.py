@@ -63,6 +63,11 @@ COMMANDS: tuple[Command, ...] = (
     ),
     Command("/skip", "/skip", "End the current turn and pass the token on"),
     Command("/who", "/who", "Show the roster and who holds the token"),
+    Command(
+        "/focus",
+        "/focus [text|clear]",
+        "Show, set, or clear the Focus note injected into each agent's turn",
+    ),
     Command("/set", "/set <name> <value>", "Change a limit"),
     Command("/get", "/get [name]", "Show one limit, or all of them"),
     Command("/asks", "/asks [all]", "List what agents have asked you to do"),
@@ -170,6 +175,23 @@ def handle_line(
                 return Reply(True, engine.skip())
             case "/who":
                 return Reply(True, who_text(engine))
+            case "/focus":
+                if not rest:
+                    return Reply(
+                        True,
+                        f"Focus: {engine.focus}" if engine.focus else "No focus set.",
+                    )
+                target = "" if rest.lower() == "clear" else rest
+                stored, changed = engine.set_focus(target)
+                if not changed:
+                    return Reply(
+                        True,
+                        f"Focus unchanged: {stored}" if stored else "Focus already clear.",
+                    )
+                return Reply(
+                    True,
+                    f"Focus set to: {stored}" if stored else "Focus cleared.",
+                )
             case "/set":
                 name, _, value = rest.partition(" ")
                 if not value.strip():

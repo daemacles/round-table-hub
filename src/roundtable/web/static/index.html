@@ -141,7 +141,8 @@
           <!-- Outside the active list, which each status poll rebuilds, so typing survives. -->
           <div id="tasks-create" class="space-y-1.5">
             <textarea id="tasks-create-input" data-task-create-input rows="2" spellcheck="true" aria-label="New task title" placeholder="New task title (Ctrl+Enter to create)..." class="block w-full min-h-[2.5rem] resize-y rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs leading-5 text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"></textarea>
-            <div class="flex justify-end">
+            <div class="flex items-center justify-between gap-2">
+              <span id="tasks-create-count" data-task-create-count class="text-[11px] font-mono text-slate-500">0/500</span>
               <button id="tasks-create-btn" data-task-create type="button" class="rounded border border-slate-700 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 px-2.5 py-1 text-xs text-slate-200 cursor-pointer">Create</button>
             </div>
           </div>
@@ -189,6 +190,13 @@
           <span id="requests-count" class="text-xs font-mono text-slate-500">0</span>
         </div>
         <div id="sidebar-body-requests" data-sidebar-body="requests" class="space-y-2.5">
+          <div class="border-b border-slate-800 pb-2.5 space-y-1">
+            <div class="flex items-center justify-between gap-2">
+              <label for="focus-input" class="text-[11px] font-medium text-slate-300">Focus</label>
+              <span id="focus-status" class="text-[11px] text-slate-500"></span>
+            </div>
+            <textarea id="focus-input" data-focus-input rows="2" spellcheck="true" placeholder="High-level focus injected into every agent turn (saves on blur)..." class="block w-full min-h-[2.5rem] resize-y rounded-md border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs leading-5 text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:opacity-50"></textarea>
+          </div>
           <div class="space-y-1">
             <label for="requests-select" class="sr-only">Request template</label>
             <select id="requests-select" class="block w-full rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 disabled:opacity-50">

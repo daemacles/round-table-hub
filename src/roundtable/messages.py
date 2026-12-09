@@ -180,6 +180,11 @@ def ev_set(name: str, value: object) -> str:
     return f"Limit {name} set to {value}."
 
 
+def ev_focus(focus: str) -> str:
+    """Returns the transcript line recorded when the focus note changes."""
+    return f"Focus set to: {focus}" if focus else "Focus cleared."
+
+
 def ev_ended(reason: str) -> str:
     """Returns the text recorded when the session ends."""
     return f"Session ended: {reason}"
@@ -572,6 +577,11 @@ def refuse_cannot_pause(state: str) -> str:
 def refuse_not_paused(state: str) -> str:
     """Returns the refusal for resuming a session that is not paused."""
     return f"The session is not paused; it is {state}."
+
+
+def refuse_focus_too_long(max_chars: int) -> str:
+    """Returns the refusal when a focus note exceeds the maximum allowed length."""
+    return f"Focus note may be at most {max_chars} characters; shorten it or use /focus clear."
 
 
 def refuse_no_seats() -> str:
@@ -1638,6 +1648,11 @@ def render_entry(entry: Entry) -> str:
         body = f" passed{vote}." + (f" {entry.text}" if entry.text else "")
         return f"#{entry.seq} [round {entry.round}] {entry.speaker}{body}{changes}"
     return f"#{entry.seq} [round {entry.round}] {entry.speaker}{vote}:\n{entry.text}{changes}"
+
+
+def render_focus(focus: str) -> str:
+    """Formats the active focus note for an agent holding the turn token."""
+    return f"Focus: {focus}\n\n" if focus else ""
 
 
 def render_open_asks(asks: list[Any]) -> str:

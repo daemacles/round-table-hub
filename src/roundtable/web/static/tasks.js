@@ -85,6 +85,20 @@ export function isUnfinishedTask(task) {
   return status === "open" || status === "claimed" || status === "pushed";
 }
 
+export const DEFAULT_MAX_TITLE_CHARS = 500;
+
+/**
+ * Computes the length of a task title after collapsing outer and internal whitespace.
+ *
+ * Mirrors how the hub normalizes multi-line task input before enforcing the character cap.
+ *
+ * @param {string} text Raw text from the task creation input.
+ * @returns {number} Character count of the whitespace-collapsed title.
+ */
+export function normalizedTitleLength(text) {
+  return String(text || "").split(/\s+/).filter(Boolean).join(" ").length;
+}
+
 /**
  * Builds the command that opens a task from text typed in the create box.
  *
@@ -146,11 +160,12 @@ export function assignChoices(roster, task) {
  * @param {() => boolean} deps.isExpanded Reports whether the tasks sidebar section is visible.
  * @param {(line: string) => Promise<boolean>} [deps.sendLine] Sends a slash command to the hub
  *     and resolves to whether the hub accepted it. Without it, cards show no controls.
+ * @param {() => number} [deps.getMaxTitleChars] Reads the maximum task title length reported by hub metadata.
  * @param {(question: string) => boolean} [deps.confirm] Asks the human to confirm a cancel;
  *     defaults to `window.confirm`.
- * @returns {object} Methods to render, fetch, sync from status, query leases, and bind events.
+ * @returns {object} Methods to render, fetch, sync from status, query leases, update counters, and bind events.
  */
-export function createTasksDrawer({ els, isExpanded, sendLine, confirm }) {
+export function createTasksDrawer({ els, isExpanded, sendLine, getMaxTitleChars, confirm }) {
   let tasksActive = [];
   let tasksAll = [];
   let tasksActiveSig = "";
@@ -391,7 +406,33 @@ export function createTasksDrawer({ els, isExpanded, sendLine, confirm }) {
     return tasksActive.find((t) => t.claimed_by === seatName && t.heads_down_until);
   }
 
+  function updateCreateCounter() {
+    if (!els.tasksCreateInput) return;
+    const len = normalizedTitleLength(els.tasksCreateInput.value);
+    const max = (getMaxTitleChars && getMaxTitleChars()) || DEFAULT_MAX_TITLE_CHARS;
+    if (els.tasksCreateCount) {
+      els.tasksCreateCount.textContent = `${len}/${max}`;
+      els.tasksCreateCount.classList.remove("text-slate-500", "text-amber-300", "text-rose-400");
+      if (len > max) {
+        els.tasksCreateCount.classList.add("text-rose-400");
+      } else if (len >= max - 50) {
+        els.tasksCreateCount.classList.add("text-amber-300");
+      } else {
+        els.tasksCreateCount.classList.add("text-slate-500");
+      }
+    }
+    if (els.tasksCreateBtn) {
+      els.tasksCreateBtn.disabled = len === 0 || len > max;
+    }
+  }
+
   async function submitCreate() {
+    const len = normalizedTitleLength(els.tasksCreateInput.value);
+    const max = (getMaxTitleChars && getMaxTitleChars()) || DEFAULT_MAX_TITLE_CHARS;
+    if (len === 0 || len > max) {
+      updateCreateCounter();
+      return;
+    }
     const line = createTaskCommand(els.tasksCreateInput.value);
     if (!line || !sendLine) return;
     els.tasksCreateBtn.disabled = true;
@@ -402,6 +443,7 @@ export function createTasksDrawer({ els, isExpanded, sendLine, confirm }) {
       }
     } finally {
       els.tasksCreateBtn.disabled = false;
+      updateCreateCounter();
     }
   }
 
@@ -421,6 +463,7 @@ export function createTasksDrawer({ els, isExpanded, sendLine, confirm }) {
       }, 0);
     });
     if (els.tasksCreateInput && els.tasksCreateBtn) {
+      els.tasksCreateInput.addEventListener("input", () => updateCreateCounter());
       els.tasksCreateBtn.addEventListener("click", () => submitCreate());
       els.tasksCreateInput.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
@@ -428,6 +471,7 @@ export function createTasksDrawer({ els, isExpanded, sendLine, confirm }) {
           submitCreate();
         }
       });
+      updateCreateCounter();
     }
   }
 
@@ -437,6 +481,7 @@ export function createTasksDrawer({ els, isExpanded, sendLine, confirm }) {
     syncFromStatus,
     refreshIfShowingFinished,
     findActiveLease,
+    updateCreateCounter,
     bindEvents,
   };
 }

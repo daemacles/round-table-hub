@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from roundtable.engine import HUMAN
 from roundtable.human_commands import COMMANDS
 from roundtable.limits import DEFAULTS, LIMIT_INFO
+from roundtable.tasks import MAX_TITLE_CHARS
 
 if TYPE_CHECKING:
     from roundtable.engine import Engine
@@ -81,6 +82,7 @@ def create_web_app(engine: Engine) -> FastAPI:
         current = engine.limits.as_dict()
         return {
             "human": HUMAN,
+            "max_task_title_chars": MAX_TITLE_CHARS,
             "commands": [
                 {"name": c.name, "usage": c.usage, "help": c.help} for c in COMMANDS
             ],

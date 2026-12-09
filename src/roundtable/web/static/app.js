@@ -64,6 +64,7 @@ import { createTranscriptView } from "./transcript.js";
     tasksShowFinished: document.getElementById("tasks-show-finished"),
     tasksActiveList: document.getElementById("tasks-active-list"),
     tasksCreateInput: document.getElementById("tasks-create-input"),
+    tasksCreateCount: document.getElementById("tasks-create-count"),
     tasksCreateBtn: document.getElementById("tasks-create-btn"),
     tasksFinishedSection: document.getElementById("tasks-finished-section"),
     tasksFinishedList: document.getElementById("tasks-finished-list"),
@@ -75,6 +76,8 @@ import { createTranscriptView } from "./transcript.js";
     asksClosedSection: document.getElementById("asks-closed-section"),
     asksClosedList: document.getElementById("asks-closed-list"),
     requestsCount: document.getElementById("requests-count"),
+    focusInput: document.getElementById("focus-input"),
+    focusStatus: document.getElementById("focus-status"),
     requestsSelect: document.getElementById("requests-select"),
     requestsHelp: document.getElementById("requests-help"),
     requestsParams: document.getElementById("requests-params"),
@@ -175,6 +178,7 @@ import { createTranscriptView } from "./transcript.js";
     els,
     isExpanded: () => sidebar.isSectionExpanded("tasks"),
     sendLine: (line) => composer.sendLine(line),
+    getMaxTitleChars: () => (state.meta && state.meta.max_task_title_chars) || 500,
   });
 
   const asksDrawer = createAsksDrawer({
@@ -371,6 +375,7 @@ import { createTranscriptView } from "./transcript.js";
       if (!resp.ok) return;
       state.meta = await resp.json();
       limitsPanel.resetAndRender();
+      tasksDrawer.updateCreateCounter();
     } catch (_err) {
       // Fallback uses status.limits once fetched.
     }

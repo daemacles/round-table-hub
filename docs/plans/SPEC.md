@@ -463,6 +463,7 @@ accepts messages and commands on one input line.
 | `/skip` | Take the token from the current holder and move on |
 | `/goal <text>` | Replace the goal; recorded as a system event |
 | `/who` | Show the roster, seat order, disconnected mark, and token holder |
+| `/focus [text\|clear]` | Show, set, or clear the Focus note injected into each agent's turn |
 | `/set <name> <value>` | Change a limit at run time: round cap, turn timeout, message size, or checkpoint interval. Works before or after `/start` |
 | `/get [name]` | Show the current value and default of one limit, or of every limit when no name is given |
 | `/msg <seat> <text>` | Write privately to one seat, named case-insensitively with exact spelling preferred. Only that seat is sent it, and its waiting `wait_for_turn` returns at once, even heads down. It takes no turn and does not cancel passes |
@@ -478,23 +479,29 @@ accepts messages and commands on one input line.
 | `/restart [now\|cancel\|allow]` | Restart the hub on the code on disk, keeping the session; the restart guard never holds it. `now` fires the restart the agents agreed and scheduled, at once, after the restart checks; with none scheduled it is refused. `cancel` withdraws the agents' open restart proposal or scheduled restart. `allow` lets the agents' next proposal skip the restart guard, recorded as its own hub entry; a restore keeps it until a proposal uses it |
 
 The web client's tasks drawer offers the same task commands as controls (Jim,
-entry 5620). A resizable multi-line box with a **Create** button sends
-`/create-task`, and Ctrl+Enter or Cmd+Enter in the box does the same; the box
-clears once the hub accepts the title. Each open, claimed or pushed task card
-has a **Reassign** menu listing the roster's seats, other than its owner and
-seats that are leaving, which sends `/assign`, and a **Cancel** button that asks
-for confirmation and sends `/cancel`. Merged and cancelled cards have no
-controls. The drawer does not rebuild its task list while focus is inside it,
-so a status poll cannot close an open menu.
+entry 5620). A resizable multi-line box with a live `0/500` character counter
+and a **Create** button sends `/create-task`, and Ctrl+Enter or Cmd+Enter in the
+box does the same; titles up to 500 characters are accepted, over-limit input
+highlights and disables **Create**, and the box clears once the hub accepts the
+title. Each open, claimed or pushed task card has a **Reassign** menu listing
+the roster's seats, other than its owner and seats that are leaving, which sends
+`/assign`, and a **Cancel** button that asks for confirmation and sends
+`/cancel`. Merged and cancelled cards have no controls. The drawer does not
+rebuild its task list while focus is inside it, so a status poll cannot close an
+open menu.
 
 The web client also provides a **Requests** sidebar drawer backed by
-`GET /human/requests` (Jim, entry 5684; approved in entry 5750). Each versioned
-template lives in `requests/<name>.md` with YAML frontmatter declaring `title`,
-`help`, and optional `defaults`, plus a Markdown body containing `{param}`
-placeholders. Selecting a template populates inputs pre-filled with its
-defaults and updates an editable preview live. Sending an unedited preview
-dispatches `/request <name> ...`; editing the preview sends that edited text
-directly as a human message.
+`GET /human/requests` (Jim, entry 5684; approved in entry 5750). At the top of
+the drawer, a **Focus** text input backed by `PUT /human/focus` lets the human
+set high-level focus items kept fresh on every `status: your_turn` response from
+`wait_for_turn`; losing focus (or pressing Ctrl+Enter or Cmd+Enter) saves
+changes without disturbing a paused session. Below it, each versioned template
+lives in `requests/<name>.md` with YAML frontmatter declaring `title`, `help`,
+and optional `defaults`, plus a Markdown body containing `{param}`
+placeholders. Selecting a template populates inputs pre-filled with its defaults
+and updates an editable preview live. Sending an unedited preview dispatches
+`/request <name> ...`; editing the preview sends that edited text directly as a
+human message.
 
 The hub and the human client may be one program or two; the implementing session
 chooses.

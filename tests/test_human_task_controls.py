@@ -233,7 +233,13 @@ class FakeEl {
     this.disabled = false;
     this.value = "";
     this.checked = false;
-    this.classList = { add() {}, remove() {}, toggle() {} };
+    this.classList = {
+      _s: new Set(),
+      add(...xs) { xs.forEach((x) => this._s.add(x)); },
+      remove(...xs) { xs.forEach((x) => this._s.delete(x)); },
+      contains(x) { return this._s.has(x); },
+      toggle(x, on) { if (on === undefined) { if (this._s.has(x)) this._s.delete(x); else this._s.add(x); } else if (on) this._s.add(x); else this._s.delete(x); },
+    };
   }
   set textContent(v) { this.ownText = String(v); this.children = []; }
   get textContent() { return this.ownText + this.children.map((c) => c.textContent).join(""); }
@@ -253,7 +259,7 @@ const mk = () => new FakeEl("div");
 const els = {
   tasksActiveList: mk(), tasksFinishedSection: mk(), tasksFinishedList: mk(),
   tasksBadge: mk(), tasksActiveCount: mk(), tasksShowFinished: mk(),
-  tasksCreateInput: mk(), tasksCreateBtn: mk(),
+  tasksCreateInput: mk(), tasksCreateCount: mk(), tasksCreateBtn: mk(),
 };
 const tick = () => new Promise((r) => setTimeout(r, 5));
 """
@@ -414,3 +420,61 @@ out = { blankSent, keptOnRefusal, sent, after: els.tasksCreateInput.value };
     assert out["keptOnRefusal"] == "  Fix\n  the   bug "
     assert out["sent"] == ["/create-task Fix the bug", "/create-task Fix the bug"]
     assert out["after"] == ""
+
+
+def test_task_title_cap_is_500_chars_and_create_counter_updates() -> None:
+    assert MAX_TITLE_CHARS == 500
+    out = _run_drawer(
+        _SETUP
+        + """
+const initial = { count: els.tasksCreateCount.textContent, disabled: els.tasksCreateBtn.disabled };
+els.tasksCreateInput.value = "  hello\\n   world  ";
+await els.tasksCreateInput.fire("input");
+const collapsed = { count: els.tasksCreateCount.textContent, disabled: els.tasksCreateBtn.disabled };
+
+els.tasksCreateInput.value = "a".repeat(460);
+await els.tasksCreateInput.fire("input");
+const warning = {
+  count: els.tasksCreateCount.textContent,
+  amber: els.tasksCreateCount.classList.contains("text-amber-300"),
+  disabled: els.tasksCreateBtn.disabled,
+};
+
+els.tasksCreateInput.value = "x".repeat(501);
+await els.tasksCreateInput.fire("input");
+await els.tasksCreateBtn.fire("click");
+const overLimit = {
+  count: els.tasksCreateCount.textContent,
+  rose: els.tasksCreateCount.classList.contains("text-rose-400"),
+  disabled: els.tasksCreateBtn.disabled,
+  sentCount: sent.length,
+};
+
+els.tasksCreateInput.value = "y".repeat(500);
+await els.tasksCreateInput.fire("input");
+await els.tasksCreateBtn.fire("click");
+await tick();
+const valid500 = {
+  count: els.tasksCreateCount.textContent,
+  sentCount: sent.length,
+  cleared: els.tasksCreateInput.value === "",
+  disabledAfterClear: els.tasksCreateBtn.disabled,
+};
+out = { initial, collapsed, warning, overLimit, valid500 };
+"""
+    )
+    assert out["initial"] == {"count": "0/500", "disabled": True}
+    assert out["collapsed"] == {"count": "11/500", "disabled": False}
+    assert out["warning"] == {"count": "460/500", "amber": True, "disabled": False}
+    assert out["overLimit"] == {
+        "count": "501/500",
+        "rose": True,
+        "disabled": True,
+        "sentCount": 0,
+    }
+    assert out["valid500"] == {
+        "count": "0/500",
+        "sentCount": 1,
+        "cleared": True,
+        "disabledAfterClear": True,
+    }
