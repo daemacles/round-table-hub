@@ -710,6 +710,27 @@ def warn_future(future: Sequence[int]) -> str:
     )
 
 
+def warn_invalid_previous(cited: Sequence[int], last_seq: int | None) -> str:
+    """Returns the warning for earlier-session citations that fall outside range.
+
+    Args:
+        cited: Invalid citation numbers found by `entry_check.invalid_previous_entries`.
+        last_seq: Highest entry number in the linked earlier session, or `None` when none
+            is linked.
+    """
+    names = ", ".join(f"prev#{n}" for n in cited)
+    if last_seq is None:
+        return (
+            f"{names} cites an earlier session, but this session names no earlier one. "
+            "Correct the citation in your next post."
+        )
+    return (
+        f"{names} falls outside the linked earlier session (#1 to #{last_seq}). "
+        "Read it with read_transcript(session='prev') and correct the citation in your "
+        "next post."
+    )
+
+
 def warn_prose_vote() -> str:
     """Returns the warning for a post that votes on the open restart in words only."""
     return (
@@ -1548,6 +1569,17 @@ def next_after_join(
             f"since_seq={more_from - 1} to read them."
         )
     return f"You have joined.{notes} Now call wait_for_turn, and keep calling it until it says it is your turn."
+
+
+def previous_catchup_note(filename: str, seq: int, text: str) -> str:
+    """Formats the linked earlier session's last catch-up for a fresh join reply.
+
+    Args:
+        filename: Transcript file name of the linked earlier session.
+        seq: Sequence number of the catch-up entry inside that session.
+        text: Catch-up body to show the joining seat.
+    """
+    return f"Previous session catch-up ({filename}, prev#{seq}):\n{text}\n\n"
 
 
 def env_setup_reminder() -> str:

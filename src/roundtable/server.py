@@ -437,6 +437,11 @@ class Hub:
                 task_statuses=statuses,
                 active_owns=self.engine.active_owns(),
                 participants=self.engine.participant_names(),
+                previous_last_seq=(
+                    int(self.engine.previous["last_seq"])
+                    if self.engine.previous
+                    else None
+                ),
             )
             notes = messages.ReplyNotes(
                 warnings=pc.collect(self.post_checks, facts),
@@ -605,6 +610,7 @@ class Hub:
         warn = f"{result.rejoin_warning}\n" if result.rejoin_warning else ""
         if result.head_note:
             warn += f"{result.head_note}\n"
+        prev_note = "" if result.rejoined else self._previous_catchup_note(name)
         return (
             f"You are '{name}', seat {result.seat}.\n"
             f"Your key is {result.key}\nPass it as the key argument to every other roundtable tool.\n"
@@ -613,9 +619,15 @@ class Hub:
             f"{messages.RULES}\n\nTranscript from entry {result.entries[0].seq if result.entries else '-'}:\n\n"
             f"{messages.render_entries(result.entries)}\n\n{messages.render_open_asks(self.engine.asks())}"
             f"{self._lease_note(name)}"
+            f"{prev_note}"
             f"{messages.env_setup_reminder()}"
             f"Next: {messages.next_after_join(result.more_from, result.skipped)}"
         )
+
+    def _previous_catchup_note(self, name: str) -> str:
+        """Formats the linked earlier session's last catch-up for a fresh join, or empty text."""
+        prev = self.engine.previous_catchup(name)
+        return messages.previous_catchup_note(*prev) if prev else ""
 
     def _lease_note(self, name: str) -> str:
         """Returns the paragraph telling a seat it holds a heads-down lease, or empty text."""

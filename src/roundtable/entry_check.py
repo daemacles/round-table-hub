@@ -27,6 +27,8 @@ _FENCE = re.compile(r"^(```|~~~).*?(^\1[ \t]*$|\Z)", re.MULTILINE | re.DOTALL)
 # code or an example and stays quiet. A lone `#99999` written as an example does
 # cost one false warning line, which is the agreed price (entry 1041).
 _ENTRY_SPAN = re.compile(r"`+(#\d+)`+")
+# An inline code span whose whole content is an earlier-session citation (`prev#N`).
+_PREV_SPAN = re.compile(r"`+(prev#\d+)`+", re.IGNORECASE)
 # An inline code span: whatever sits between matching runs of backticks on a line.
 _CODE_SPAN = re.compile(r"(`+).+?\1")
 # A URL, whose trailing fragment such as example.com/page#12 is not a citation.
@@ -35,6 +37,24 @@ _URL = re.compile(r"https?://\S+")
 # keep out `issue#1234` and a CSS colour like `#1234ab`, which mean other things
 # (transcript entry 1042).
 _CITATION = re.compile(r"(?<![A-Za-z0-9_])#(\d+)(?![A-Za-z0-9_])")
+# A citation to the linked earlier session, as `prev#1032` names entry 1032 there.
+_PREV_CITATION = re.compile(
+    r"(?<![A-Za-z0-9_])prev#(\d+)(?![A-Za-z0-9_])", re.IGNORECASE
+)
+
+
+def _outside_code(text: str, span_re: re.Pattern[str]) -> str:
+    """Strips fences, URLs, and multi-token code spans while unwrapping cited code spans.
+
+    Args:
+        text: Post Markdown source to scan.
+        span_re: Pattern matching an inline code span that holds only a citation.
+
+    Returns:
+        Prose text safe to scan for citation tokens.
+    """
+    outside = _URL.sub(" ", _FENCE.sub(" ", text))
+    return _CODE_SPAN.sub(" ", span_re.sub(r"\1", outside))
 
 
 def cited_entries(text: str) -> list[int]:
@@ -46,8 +66,7 @@ def cited_entries(text: str) -> list[int]:
     Returns:
         Each distinct number once, in the order it first appears.
     """
-    outside = _URL.sub(" ", _FENCE.sub(" ", text))
-    outside = _CODE_SPAN.sub(" ", _ENTRY_SPAN.sub(r"\1", outside))
+    outside = _outside_code(text, _ENTRY_SPAN)
     seen: dict[int, None] = {}
     for token in _CITATION.findall(outside):
         seen.setdefault(int(token))
@@ -67,3 +86,36 @@ def future_entries(text: str, seq: int) -> list[int]:
         Each distinct future number once, in the order it first appears.
     """
     return [n for n in cited_entries(text) if n >= seq]
+
+
+def cited_previous_entries(text: str) -> list[int]:
+    """Returns the earlier-session entry numbers a post cites as `prev#N`.
+
+    Args:
+        text: The post's Markdown.
+
+    Returns:
+        Each distinct number once, in the order it first appears.
+    """
+    outside = _outside_code(text, _PREV_SPAN)
+    seen: dict[int, None] = {}
+    for token in _PREV_CITATION.findall(outside):
+        seen.setdefault(int(token))
+    return list(seen)
+
+
+def invalid_previous_entries(text: str, last_seq: int | None) -> list[int]:
+    """Returns cited `prev#N` numbers that fall outside the linked earlier session.
+
+    Args:
+        text: The post's Markdown.
+        last_seq: Highest entry number in the linked earlier session, or `None` when
+            this session follows no earlier one.
+
+    Returns:
+        Each distinct out-of-range citation number once, in order of first appearance.
+    """
+    cited = cited_previous_entries(text)
+    if last_seq is None:
+        return cited
+    return [n for n in cited if n < 1 or n > last_seq]

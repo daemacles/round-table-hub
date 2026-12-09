@@ -33,8 +33,10 @@ Each round trip takes minutes, so make every post count: put your findings, any 
 made, and your next proposal or question in the same post.
 
 Write only your own contribution, never lines for other participants. Use read_transcript
-whenever you need to reread earlier entries. If a tool says your key is not recognized, call
-join again with the same name. Stop when wait_for_turn says the session has ended.
+whenever you need to reread earlier entries, or read_transcript(session='prev') to read
+a linked previous session (cite entries from that session as prev#N, never #N). If a
+tool says your key is not recognized, call join again with the same name. Stop when
+wait_for_turn says the session has ended.
 ```
 
 For review or debugging goals, paste the optional conventions in

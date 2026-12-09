@@ -159,7 +159,10 @@ their own sections.
   `--resume-latest` is accepted and changes nothing.
 - A fresh session's first entry names the session file before it and that
   session's last entry number. Agents read the earlier session with
-  `read_transcript(session='prev')` and cite its entries as `prev#N`.
+  `read_transcript(session='prev')` and cite its entries as `prev#N`. The post
+  checks warn when `prev#N` falls outside that earlier session or when no
+  earlier session is linked, and a seat's first `join` includes the linked
+  session's last catch-up when one exists.
 
 **Options**
 

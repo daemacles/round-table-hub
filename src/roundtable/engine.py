@@ -1014,6 +1014,54 @@ class Engine:
         # A page can come back shorter than the cap when it held private lines for others.
         return self._blind_page([e for e in page if e.visible_to(reader)], reader), more_from
 
+    def _load_previous_entries(self) -> list[Entry] | None:
+        """Loads and caches the earlier session's entries, returning `None` when absent."""
+        if self._previous_cache is None:
+            if self.previous_loader is None:
+                return None
+            try:
+                self._previous_cache = self.previous_loader()
+            except (OSError, ValueError):
+                return None
+        return self._previous_cache
+
+    def previous_catchup(self, reader: str = HUMAN) -> tuple[str, int, str] | None:
+        """Returns the linked earlier session's newest catch-up for a fresh join.
+
+        Args:
+            reader: Participant name joining the session, used to filter visibility.
+
+        Returns:
+            Tuple of file name, entry number, and catch-up text, or `None` when no
+            readable earlier session exists or it has no catch-up entry.
+        """
+        if not self.previous:
+            return None
+        entries = self._load_previous_entries()
+        if not entries:
+            return None
+        visible = [e for e in entries if e.visible_to(reader)]
+        filename = str(self.previous["file"])
+        for idx in range(len(visible) - 1, -1, -1):
+            entry = visible[idx]
+            if entry.kind is Kind.PASS and entry.catchup and entry.text.strip():
+                return filename, entry.seq, entry.text
+            if (
+                entry.kind is Kind.SYSTEM
+                and (entry.event or {}).get("type") == "catchup"
+            ):
+                # Prefer the seat-written bullet summary recorded at the same pause over
+                # its companion `Addressed to you` addendum when no post intervened.
+                for prev_idx in range(idx - 1, -1, -1):
+                    prior = visible[prev_idx]
+                    if prior.kind is Kind.SYSTEM:
+                        continue
+                    if prior.kind is Kind.PASS and prior.catchup and prior.text.strip():
+                        return filename, prior.seq, prior.text
+                    break
+                return filename, entry.seq, entry.text
+        return None
+
     def read_previous(
         self, key: str | None, since_seq: int, limit: int | None = None
     ) -> tuple[list[Entry], int | None]:
@@ -1037,14 +1085,9 @@ class Engine:
             The first call loads the earlier transcript and keeps it in memory.
         """
         reader = self._seat_by_key(key).name if key is not None else HUMAN
-        if self._previous_cache is None:
-            if self.previous_loader is None:
-                raise Refusal(messages.refuse_no_previous())
-            try:
-                self._previous_cache = self.previous_loader()
-            except (OSError, ValueError) as exc:
-                raise Refusal(messages.refuse_no_previous()) from exc
-        entries = self._previous_cache
+        entries = self._load_previous_entries()
+        if entries is None:
+            raise Refusal(messages.refuse_no_previous())
         cap = (
             self.limits.history_page
             if limit is None
