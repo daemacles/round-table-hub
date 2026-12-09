@@ -14,7 +14,12 @@ import pytest
 from conftest import Agent, start_hub, stop_hub
 
 from roundtable import messages
-from roundtable.entry_check import cited_entries, future_entries
+from roundtable.entry_check import (
+    cited_entries,
+    cited_previous_entries,
+    future_entries,
+    invalid_previous_entries,
+)
 
 
 def test_citations_are_read_from_prose_and_bare_spans() -> None:
@@ -89,3 +94,24 @@ async def test_a_post_citing_a_future_entry_is_accepted_with_a_warning(tmp_path:
             assert "Warning" not in quiet
     finally:
         stop_hub(hub)
+
+
+def test_prev_citations_resolve_prose_and_spans_and_never_count_as_current() -> None:
+    text = (
+        "From prev#7270 and `prev#1`, plus PREV#42 and duplicate prev#1;\n"
+        "```\nprev#9999\n```\n"
+        "`see prev#888 here`, http://hub/log#prev#7, myprev#12, and prev#12ab."
+    )
+    assert cited_previous_entries(text) == [7270, 1, 42]
+    # `prev#N` must not be picked up as current-session `#N`.
+    assert cited_entries(text) == []
+    assert future_entries(text, 5) == []
+
+
+def test_invalid_previous_entries_checks_range_and_missing_predecessor() -> None:
+    assert invalid_previous_entries("per prev#1 and `prev#7287`", 7287) == []
+    assert invalid_previous_entries("bad prev#0, prev#7288, and prev#12", 7287) == [
+        0,
+        7288,
+    ]
+    assert invalid_previous_entries("per prev#5 and prev#10", None) == [5, 10]

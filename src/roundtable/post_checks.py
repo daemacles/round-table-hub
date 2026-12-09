@@ -61,6 +61,8 @@ class PostFacts:
         task_statuses: Task identifier and current status pairs across the full ledger.
         active_owns: Repository paths declared on unmerged and uncancelled ledger tasks.
         participants: Seat names and human moderator name recognized in credit clauses.
+        previous_last_seq: Highest entry number in the linked earlier session, or
+            `None` when this session follows no earlier one.
     """
 
     seq: int
@@ -80,6 +82,7 @@ class PostFacts:
     task_statuses: tuple[tuple[str, str], ...] = ()
     active_owns: tuple[str, ...] = ()
     participants: tuple[str, ...] = ()
+    previous_last_seq: int | None = None
 
 
 # One check: the line it would add to the reply, or `None` for nothing to say.
@@ -114,6 +117,20 @@ def entry_warnings() -> PostCheck:
     def check(facts: PostFacts) -> str | None:
         future = ec.future_entries(facts.text, facts.seq)
         return messages.warn_future(future) if future else None
+
+    return check
+
+
+def prev_entry_warnings() -> PostCheck:
+    """Returns the check that flags earlier-session citations outside range."""
+
+    def check(facts: PostFacts) -> str | None:
+        bad = ec.invalid_previous_entries(facts.text, facts.previous_last_seq)
+        return (
+            messages.warn_invalid_previous(bad, facts.previous_last_seq)
+            if bad
+            else None
+        )
 
     return check
 
@@ -444,6 +461,7 @@ def default_checks(
     return (
         hash_warnings(read_commit_exists),
         entry_warnings(),
+        prev_entry_warnings(),
         restart_vote_warnings(),
         prose_ask_warnings(),
         review_seconding_warnings(),

@@ -103,7 +103,7 @@ def test_a_hub_runs_the_checks_it_was_given_and_the_defaults_otherwise(
 
     assert [check(one) for check in hub.post_checks] == ["noted"]
     assert seen == ["a post"]
-    assert len(Hub(engine, Console(tmp_path / "other.log"), port=0, web=False).post_checks) == 12
+    assert len(Hub(engine, Console(tmp_path / "other.log"), port=0, web=False).post_checks) == 13
 
 
 # ----- A restart vote written in prose ----------------------------------------------------------
@@ -741,3 +741,35 @@ async def test_a_live_hub_wires_path_and_credit_checks(tmp_path: Path) -> None:
             assert f"`{sha}` trailers credit a rather than jim" in reply
     finally:
         stop_hub(hub)
+
+
+def test_prev_entry_warnings_flags_out_of_range_and_unlinked_sessions() -> None:
+    check = pc.prev_entry_warnings()
+    assert check(pc.PostFacts(seq=10, text="per `prev#1` and prev#50", task_post=False, previous_last_seq=50)) is None
+
+    out_of_range = check(
+        pc.PostFacts(seq=10, text="per prev#0 and prev#51", task_post=False, previous_last_seq=50)
+    )
+    assert out_of_range is not None
+    assert "prev#0, prev#51" in out_of_range
+    assert "#1 to #50" in out_of_range
+
+    no_prev = check(
+        pc.PostFacts(seq=10, text="per prev#12", task_post=False, previous_last_seq=None)
+    )
+    assert no_prev is not None
+    assert "prev#12" in no_prev
+    assert "names no earlier one" in no_prev
+
+
+def test_default_checks_orders_current_future_before_invalid_previous() -> None:
+    facts_obj = pc.PostFacts(
+        seq=5,
+        text="see `#99` and `prev#99`",
+        task_post=False,
+        previous_last_seq=10,
+    )
+    warnings = pc.collect(pc.default_checks(lambda: None), facts_obj)
+    assert len(warnings) == 2
+    assert "#99" in warnings[0]
+    assert "prev#99" in warnings[1]
