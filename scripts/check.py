@@ -725,6 +725,11 @@ def _run_gates(
 # judge the diff against it; a receipt answers for them only at the same base commit.
 _BASE_GATES = frozenset({"md-wrap", "md-tables", "citations", "test-expectations"})
 
+# Gates a receipt never answers for. The test-expectations gate passes at exit zero and
+# reports removed assertions only in its details, which a receipt does not keep, so
+# reusing it would hide them from the reviewer (Gemini, transcript entry 6811).
+_NEVER_REUSED = frozenset({"test-expectations"})
+
 
 def receipt_reuse(
     receipt: Mapping[str, object],
@@ -736,6 +741,7 @@ def receipt_reuse(
     A gate is reused only when the receipt records it passing and its inputs match the
     review's: a gate in `_BASE_GATES` also needs the same base commit, and the citations
     gate is never reused when the review passes a transcript the receipt run did not see.
+    A gate in `_NEVER_REUSED` always runs again.
 
     Args:
         receipt: A receipt as `receipts.lookup_tree` returns it, already matched to the
@@ -751,6 +757,8 @@ def receipt_reuse(
     same_base = base_commit is not None and receipt.get("base_commit") == base_commit
     reuse: dict[str, GateResult] = {}
     for name, gate in passed.items():
+        if name in _NEVER_REUSED:
+            continue
         if name in _BASE_GATES and not same_base:
             continue
         if name == "citations" and transcript is not None:
@@ -777,8 +785,8 @@ def build_receipt(
     Args:
         gates: Every gate result of the run, all of them run rather than reused.
         commit: Full hash of the commit checked out when the run started.
-        dirty: Whether the checked tree held uncommitted or untracked work, which the
-            receipt's tree then includes.
+        dirty: Whether the checked tree held uncommitted work under `jim/`, the only
+            place a receipt run allows it, since the receipt's tree leaves `jim/` out.
         base: The `--base` revision as given.
         base_commit: Full hash `base` resolved to, or `None`.
 
@@ -794,6 +802,11 @@ def build_receipt(
         "python": platform.python_version(),
         "time": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
+
+
+def _in_jim(path: str) -> bool:
+    """Reports whether a repository path lies in Jim's sandbox folder, which receipts leave out."""
+    return path == "jim" or path.startswith("jim/")
 
 
 def _receipt_note(receipt: Mapping[str, object], reuse: Mapping[str, GateResult]) -> str:
@@ -939,6 +952,11 @@ def run_checks(
             receipt_error = "the run did not pass"
         elif any(g.from_receipt for g in gates):
             receipt_error = "some gates were taken from a receipt rather than run"
+        elif any(not _in_jim(path) for path in git.dirty):
+            # The gates that judge the diff against the base read only committed work,
+            # so a receipt for a dirty tree would vouch for files they never saw
+            # (Gemini, transcript entry 6811).
+            receipt_error = "uncommitted or untracked files outside jim/; commit them first"
         elif tree_before is None or tree_before != tree_after:
             receipt_error = "files changed while the gates ran"
         else:

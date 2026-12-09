@@ -232,6 +232,29 @@ def test_a_run_with_a_failing_gate_never_writes_a_receipt(
     assert receipt_refs(repo) == []
 
 
+def test_a_dirty_tree_outside_jim_gets_no_receipt(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Gates that judge the diff read only committed work, so a receipt for uncommitted
+    # files would vouch for content they never saw (#6811).
+    (repo / "untracked.md").write_text("x" * 120 + "\n")
+    fake_gates(monkeypatch)
+    report = check.run_checks(repo, base="main", write_receipt=True)
+    assert report.receipt_ref is None
+    assert report.receipt_error is not None and "commit them first" in report.receipt_error
+    assert receipt_refs(repo) == []
+
+
+def test_uncommitted_work_under_jim_still_gets_a_receipt(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo / "jim").mkdir()
+    (repo / "jim" / "notes.md").write_text("Jim's sandbox is outside the key\n")
+    fake_gates(monkeypatch)
+    report = check.run_checks(repo, base="main", write_receipt=True)
+    assert report.receipt_ref is not None
+
+
 def test_without_the_flag_no_receipt_is_written(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -260,10 +283,11 @@ def test_a_branch_check_runs_only_the_gates_the_receipt_lacks(
     ran = fake_gates(monkeypatch)
     report = check.run_checks(branch_with_receipt, branch="agents/x", base="main")
     # The receipt was taken with --no-pytest, so pytest is the one gate left to run.
-    assert ran == ["pytest"]
+    # test-expectations always runs again: its findings live in details a receipt drops.
+    assert sorted(ran) == ["pytest", "test-expectations"]
     assert report.ok and report.receipt is not None
     text = check.format_report_text(report)
-    assert "receipt: 9 gates at 2026-" in text
+    assert "receipt: 8 gates at 2026-" in text
     assert "taken from the receipt, not run: portable-paths" in text
 
 
