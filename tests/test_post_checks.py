@@ -637,6 +637,24 @@ def test_credit_check_flags_mismatched_nearest_commit_trailer_credits() -> None:
     ) is None
 
 
+def test_credit_check_reads_a_short_hash_made_only_of_digits() -> None:
+    # About one short hash in 27 has no letter; the live-hub test drew `9578117` on
+    # T361's land run, and the claim beside it was skipped (#6737).
+    claims = rc.credit_claims("Fixed by jim in `9578117`.", ("Claude", "jim"))
+    assert claims == [("jim", "9578117")]
+
+    check = pc.credit_warnings(lambda: lambda sha: {"9578117": ("claude",)}.get(sha, ()))
+    warn = check(
+        pc.PostFacts(
+            seq=10,
+            text="Fixed by jim in `9578117`.",
+            task_post=False,
+            participants=("Claude", "jim"),
+        )
+    )
+    assert warn is not None and "`9578117`" in warn
+
+
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(
         ["git", "-C", str(repo), *args],

@@ -95,7 +95,10 @@ def credit_claims(text: str, participants: Sequence[str]) -> list[tuple[str, str
     )
     seen: dict[tuple[str, str], None] = {}
     for clause in _CLAUSE_SPLIT.split(_strip_examples(text)):
-        hex_matches = [m for m in _HEX_SPAN.finditer(clause) if any(c in "abcdef" for c in m.group(1))]
+        # Unlike the hash check, an all-digit span counts: the trailer lookup answers
+        # nothing for a number that is not a commit, so the span costs no false warning,
+        # while skipping it missed the short hashes that hold no letter (#6737).
+        hex_matches = list(_HEX_SPAN.finditer(clause))
         if not hex_matches:
             continue
         for match in credit_re.finditer(clause):
