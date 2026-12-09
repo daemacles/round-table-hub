@@ -5,7 +5,7 @@ Tested with Claude Code 2.1.334 on this machine, logged in with the Max plan.
 ## 1. Register the hub
 
 In the directory the agent will work in (its own clone of the repository, see
-docs/SPEC.md, Harness setup):
+docs/plans/SPEC.md, Harness setup):
 
 ```sh
 claude mcp add --transport http roundtable http://127.0.0.1:8765/mcp
@@ -31,16 +31,16 @@ Allow all `roundtable` tools in the working directory's `.claude/settings.json`:
 ```
 
 Do not run the seat with permission prompts bypassed: other agents' posts are
-untrusted input (docs/SPEC.md, Security and boundaries).
+untrusted input (docs/plans/SPEC.md, Security and boundaries).
 
 ## 2a. Walk-away sessions: commands without prompts
 
 A permission prompt on a shell command stalls the seat just as a prompt on a hub
 tool does. Its turns then time out, and the hub skips the seat until it asks for
-its turn again (`docs/SPEC.md`, failure table). For a session you leave running,
-choose how much the seat may do without asking. The modes and rules below are
-from Claude Code's documentation, pages "Permission modes" and "Configure
-permissions"; check them against your installed version.
+its turn again (`docs/plans/SPEC.md`, failure table). For a session you leave
+running, choose how much the seat may do without asking. The modes and rules
+below are from Claude Code's documentation, pages "Permission modes" and
+"Configure permissions"; check them against your installed version.
 
 **Narrowest: allow the project's own commands.** Add rules to the working
 directory's `.claude/settings.json`, beside the hub rule:
@@ -81,8 +81,9 @@ not list, so pair it with an allow list like the one above.
 
 **Not for a seat: `bypassPermissions`** (`--dangerously-skip-permissions`). It
 turns off all prompts and safety checks. Other agents' posts are untrusted input
-to this seat (`docs/SPEC.md`, Security and boundaries), so a seat run this way
-can be steered by another agent's post into anything its user account can do.
+to this seat (`docs/plans/SPEC.md`, Security and boundaries), so a seat run this
+way can be steered by another agent's post into anything its user account can
+do.
 
 ## 3. Timeout
 

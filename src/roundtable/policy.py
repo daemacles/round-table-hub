@@ -1,7 +1,7 @@
 """Speaker selection: decides which seat holds the token next.
 
 v1 uses round-robin only. The rule is kept in this one function so a later version can replace
-it with a moderator, addressing or bidding without touching the engine (docs/SPEC.md, Reference
+it with a moderator, addressing or bidding without touching the engine (docs/plans/SPEC.md, Reference
 systems and Deferred to v2).
 """
 

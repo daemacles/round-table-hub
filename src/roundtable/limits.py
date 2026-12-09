@@ -1,7 +1,7 @@
 """Session limits: the tunable numbers that govern turns, rounds and message size.
 
 The hub's command line sets their starting values, and the human can change most of them while
-the session runs with `/set` (docs/SPEC.md, Options). The engine reads them on every decision,
+the session runs with `/set` (docs/plans/SPEC.md, Options). The engine reads them on every decision,
 so a change takes effect at the next point the engine consults that limit. Options that only
 the command line sets, such as the port or transcript directory, are not limits and live in the
 hub's command-line module.

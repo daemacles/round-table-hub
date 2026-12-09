@@ -1,6 +1,6 @@
 """The hub's console output: one timestamped line per event on standard output.
 
-The engine and server report status changes here (docs/SPEC.md, Hub functionality). Errors and
+The engine and server report status changes here (docs/plans/SPEC.md, Hub functionality). Errors and
 warnings go to standard error. Per-call detail, such as every waiting call and its result, is
 printed only while the verbose limit is on, which the human can toggle at run time.
 """

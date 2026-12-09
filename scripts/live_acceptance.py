@@ -1,4 +1,4 @@
-"""Runs acceptance tests 9 and 10 of docs/SPEC.md headless, with real Claude Code and Antigravity.
+"""Runs acceptance tests 9 and 10 of docs/plans/SPEC.md headless, with real Claude Code and Antigravity.
 
 Each test starts its own hub, starts one headless session per harness with the standing prompt
 (docs/standing-prompt.md), plays the human over the hub's HTTP routes, and checks the

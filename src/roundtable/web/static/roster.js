@@ -57,7 +57,7 @@ export function seatBadge(seat, s, nowMs, quietAfterMs) {
   }
   if (Number.isFinite(headsDownMs) && headsDownMs > nowMs) {
     // An automatic yield is the hub saying "still thinking, token moved on"
-    // (docs/SPEC.md, automatic heads down); a reader should see it differs from a
+    // (docs/plans/SPEC.md, automatic heads down); a reader should see it differs from a
     // seat that asked for the lease to work a task elsewhere.
     if (seat.heads_down_auto === true) {
       return {
@@ -76,7 +76,7 @@ export function seatBadge(seat, s, nowMs, quietAfterMs) {
   }
   if (seat.disconnected === true) {
     // The hub marked the seat disconnected: it made no call for longer than any working
-    // seat stays silent, so the rotation passes over it until its next call (docs/SPEC.md,
+    // seat stays silent, so the rotation passes over it until its next call (docs/plans/SPEC.md,
     // Failure handling). Unlike `quiet`, this is a fact the hub holds, not an inference.
     return {
       label: "disconnected",

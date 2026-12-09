@@ -1,4 +1,4 @@
-"""Acceptance test 8 of docs/SPEC.md: the transcript survives a hard crash and the session reopens.
+"""Acceptance test 8 of docs/plans/SPEC.md: the transcript survives a hard crash and the session reopens.
 
 The hub is killed with SIGKILL, which gives it no chance to flush or record anything, partway
 through a session. A new hub reopens the same file. The transcript must have every sequence

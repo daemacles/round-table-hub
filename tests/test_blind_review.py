@@ -82,7 +82,7 @@ def test_an_earlier_verdict_on_another_tip_still_blinds() -> None:
     engine.post(keys["a"], "", kind="pass")
     engine.post(
         keys["b"],
-        "second tip too: docs/SPEC.md covers it",
+        "second tip too: docs/plans/SPEC.md covers it",
         task_updates=[{"id": "T1", "review": "approve", "tip": "def4321"}],
     )
     text = text_for(engine, keys["c"], "b")

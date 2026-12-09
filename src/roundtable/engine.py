@@ -6,7 +6,7 @@ own. The server wraps it: it turns tool calls and human commands into method cal
 waiting agents after each change, and calls `tick` when a turn deadline passes. Tests drive it
 directly with a fake clock.
 
-Terms, from docs/SPEC.md: a *seat* is an agent's place in the turn order; the *token* is the
+Terms, from docs/plans/SPEC.md: a *seat* is an agent's place in the turn order; the *token* is the
 right to post, held by one seat at a time; a *turn* ends when the holder posts, times out, is
 skipped or leaves; a *round* is one pass of the token through every seat; the *turn boundary*
 is the moment between one turn's end and the next grant.
@@ -53,7 +53,7 @@ _HEAD = re.compile(r"[0-9a-fA-F]{7,40}")
 # extension, or a transcript entry. A bare word such as "evidence" is none of these.
 _REVIEW_EVIDENCE = re.compile(
     r"[\w./-]+\.\w+:\d+"  # file:line, such as engine.py:612
-    r"|\b[\w.-]+(?:/[\w.-]+)+\.\w+\b"  # a path with a folder, such as docs/SPEC.md
+    r"|\b[\w.-]+(?:/[\w.-]+)+\.\w+\b"  # a path with a folder, such as docs/plans/SPEC.md
     r"|#\d+"  # a transcript entry, such as #3301
 )
 
@@ -62,7 +62,7 @@ _REVIEW_EVIDENCE = re.compile(
 # seat looked, not what it checked.
 _SECONDING_EVIDENCE = re.compile(
     r"[\w./-]+\.\w+:\d+"  # file:line, such as engine.py:612
-    r"|\b[\w.-]+(?:/[\w.-]+)+\.\w+\b"  # a path with a folder, such as docs/SPEC.md
+    r"|\b[\w.-]+(?:/[\w.-]+)+\.\w+\b"  # a path with a folder, such as docs/plans/SPEC.md
 )
 
 def _same_tip(left: str, right: str) -> bool:
@@ -84,14 +84,14 @@ def _review_verdicts(entry: Entry) -> list[dict[str, Any]]:
     return [u for u in entry.task_updates if u.get("review")]
 
 
-# The human's fixed participant name (docs/SPEC.md, Participants and identity).
+# The human's fixed participant name (docs/plans/SPEC.md, Participants and identity).
 HUMAN = "jim"
 # Window after a seat's last authenticated call within which another join warns of two clients.
 RECENT_KEY_WARN_S = 120
 
 
 class State(StrEnum):
-    """The session's lifecycle state (docs/SPEC.md, Session lifecycle)."""
+    """The session's lifecycle state (docs/plans/SPEC.md, Session lifecycle)."""
 
     LOBBY = "lobby"
     RUNNING = "running"

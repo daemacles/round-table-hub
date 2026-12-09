@@ -4,7 +4,7 @@
  * Owns input auto-resizing, slash-command and `@mention` completions, up/down input history,
  * reply banner rendering, `/human/line` delivery with offline outbox fallback, and image
  * attachment: a picked image is uploaded to the hub's `/media/` route and its Markdown link
- * inserted into the message (Jim, transcript entry 3713; `docs/SPEC.md`, "Images in posts").
+ * inserted into the message (Jim, transcript entry 3713; `docs/plans/SPEC.md`, "Images in posts").
  */
 
 import { el } from "./dom.js";

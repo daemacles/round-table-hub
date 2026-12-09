@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://localhost/roundtable/entry.schema.json",
   "title": "Round Table Hub transcript entry",
-  "description": "One line of a session's JSONL transcript. See docs/SPEC.md, Message model.",
+  "description": "One line of a session's JSONL transcript. See docs/plans/SPEC.md, Message model.",
   "type": "object",
   "required": ["seq", "ts", "speaker", "kind", "text", "round", "done"],
   "additionalProperties": false,

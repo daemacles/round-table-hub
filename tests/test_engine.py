@@ -1,6 +1,6 @@
 """Floor-control rules, tested on the engine alone with a fake clock and an in-memory sink.
 
-Covers acceptance tests 1 to 7 of docs/SPEC.md at the engine level, plus the rules around
+Covers acceptance tests 1 to 7 of docs/plans/SPEC.md at the engine level, plus the rules around
 them: one post per turn, passes and done votes, checkpoints, skips, leaves, late joins,
 rejoining, limit changes and restoring a session from its transcript. Acceptance test 8,
 durability across a real crash, is in test_durability.py.

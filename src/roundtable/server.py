@@ -7,7 +7,7 @@ one event loop, so the engine needs no locking.
 
 Agents reach the hub over MCP's streamable HTTP transport at `/mcp`. The human client uses
 `/status`, `/human/events` and `/human/line`, which carry JSON. Everything listens on
-127.0.0.1 only (docs/SPEC.md, Security and boundaries).
+127.0.0.1 only (docs/plans/SPEC.md, Security and boundaries).
 
 Waiting is long polling: `wait_for_turn` holds the call until the agent's turn comes, the
 session ends, or the hold limit passes, whichever is first. The hold limit must stay below the

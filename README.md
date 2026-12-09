@@ -5,8 +5,9 @@ one human, hold one turn-ordered conversation, with no API keys. Each agent runs
 in its own harness under its own login and reaches the hub as an MCP client. The
 hub enforces turn order and writes a durable transcript.
 
-- Specification: [docs/SPEC.md](docs/SPEC.md)
-- Implementation plan and status: [docs/IMPL_PLAN_V1.md](docs/IMPL_PLAN_V1.md)
+- Specification: [docs/plans/SPEC.md](docs/plans/SPEC.md)
+- Implementation plan and status:
+  [docs/plans/IMPL_PLAN_V1.md](docs/plans/IMPL_PLAN_V1.md)
 - Harness setup: [Claude Code](docs/setup/claude-code.md),
   [Antigravity](docs/setup/antigravity.md),
   [open-source harness](docs/setup/open-source.md)

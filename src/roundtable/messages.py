@@ -2,7 +2,7 @@
 
 Models follow instructions in tool results more reliably than instructions given once, so
 every result restates the next step, and every refusal names the rule broken and what to do
-instead (docs/SPEC.md, Hub tool surface). Keeping the text here makes it consistent across the
+instead (docs/plans/SPEC.md, Hub tool surface). Keeping the text here makes it consistent across the
 engine and the server, and lets it be tuned without touching the rules.
 
 Functions starting `ev_` produce the text of transcript system events, `refuse_` the text of
@@ -391,7 +391,7 @@ def review_needs_evidence(task_ids: Sequence[str]) -> str:
     return (
         f"A review asking for changes on {', '.join(task_ids)} must cite its evidence in the "
         "post text: a file and line such as src/roundtable/engine.py:612, a repository path "
-        "such as docs/SPEC.md, or a transcript entry such as #3301."
+        "such as docs/plans/SPEC.md, or a transcript entry such as #3301."
     )
 
 

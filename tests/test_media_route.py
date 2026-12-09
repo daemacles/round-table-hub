@@ -1,7 +1,7 @@
 """The hub stores uploaded images and serves them back for posts to link to.
 
 Jim's request (transcript entry 3671): a post shows an image the hub serves from a local
-file, not base64 embedded in the post. The rules are in `docs/SPEC.md`, "Images in posts":
+file, not base64 embedded in the post. The rules are in `docs/plans/SPEC.md`, "Images in posts":
 upload by PUT, serve by GET, image types only and SVG refused (entry 3677), a stored name
 never replaced, and no media folder means no media routes.
 

@@ -2,7 +2,7 @@
 
 Shows the transcript live, with a status bar for the session state, round and token holder,
 and reads one line at a time from the human. A line starting with a slash is a command; any
-other line is a message the hub delivers at the next turn boundary (docs/SPEC.md, Human
+other line is a message the hub delivers at the next turn boundary (docs/plans/SPEC.md, Human
 client). The hub does all parsing and rule checking; this program only displays.
 
 Two tasks share the terminal. One long-polls the hub's events route and prints each new entry

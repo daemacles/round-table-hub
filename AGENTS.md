@@ -92,12 +92,12 @@ of 2026-12-03, entries 517 to 521). The reasons and exact commands are in
   away, paused included; a seat that stopped polling stalls the table, and
   `scripts/seat_watchdog.py` exists for when nobody is awake to restart it.
 - **Post first, then work.** A seat holding the token must post within
-  `auto_heads_down_s` of the grant, 30 seconds by default (`docs/SPEC.md`,
+  `auto_heads_down_s` of the grant, 30 seconds by default (`docs/plans/SPEC.md`,
   limits table); otherwise the hub puts it heads down and passes the token on.
   A turn that needs reading or checks posts a short holding line first, or goes
   heads down on a task with `heartbeat`. The memory test of 8 December 2026
   found every seat knew this rule only by hearsay, because it lived only in
-  `docs/SPEC.md` (entries #6253 and #6258).
+  `docs/plans/SPEC.md` (entries #6253 and #6258).
 - **`jim/` is Jim's sandbox; no gate judges it** (Jim, 6 December 2026, entry
   #3284). The whole-tree checkers skip it through their own ignore files
   (`.markdown-width-ignore` and friends); `land.sh` snapshots his edits, and

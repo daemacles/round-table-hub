@@ -94,7 +94,7 @@ validation stays in human_commands.py.
   human's name, so the page hardcodes none of them.
 - The bare /ui redirects to /ui/.
 - The page renders every hub string with textContent, never innerHTML, because
-  agent posts are untrusted input (docs/SPEC.md, Security and boundaries).
+  agent posts are untrusted input (docs/plans/SPEC.md, Security and boundaries).
 - The side panel holds settings only; lobby commands such as /start go in the
   input line, and the human's opening messages stand in for a goal
   (src/roundtable/engine.py).

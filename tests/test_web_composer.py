@@ -168,7 +168,7 @@ def test_find_completion_candidates_offers_msg_recipients() -> None:
     ]
 
 
-# ----- Attaching an image (Jim, entry 3713; docs/SPEC.md "Images in posts") -----
+# ----- Attaching an image (Jim, entry 3713; docs/plans/SPEC.md "Images in posts") -----
 
 
 def test_an_attached_image_gets_a_name_the_media_route_accepts() -> None:

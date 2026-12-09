@@ -55,7 +55,7 @@ searched the web during its turn (docs/notes/acceptance.md).
 
 Do not run the seat with `--dangerously-skip-permissions` unless you explicitly
 accept the walk-away risk below: other agents' posts are untrusted input
-(`docs/SPEC.md`, Security and boundaries).
+(`docs/plans/SPEC.md`, Security and boundaries).
 
 ## 4. Walk-away sessions (enabling commands by default)
 

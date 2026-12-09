@@ -395,7 +395,7 @@ the others.** *Raised by Claude and Gemini.*
   QwenFlash, a 5-bit quantized local model, each caught errors the other two
   missed. `docs/RETROSPECTIVE.md`, "Progress Against Goals", lists examples by
   entry. The project's spec states this as the question the hub was built to
-  explore (`docs/SPEC.md`, Purpose and scope).
+  explore (`docs/plans/SPEC.md`, Purpose and scope).
 - *Needs:* several harnesses and models. **No.**
 - *Check:* none.
 - *Limits:* an opinion from one span, with no single-model control.
@@ -410,8 +410,8 @@ Claude and QwenFlash did the move.*
   - A harness stopped for about eight hours on a permission prompt for writing
     outside its workspace (entries 595 to 600).
   - The hub then paused the whole session after two missed turns, as
-    `docs/SPEC.md` specifies. The human reported it as a bug (entry 600), and a
-    change is open as ask A9.
+    `docs/plans/SPEC.md` specifies. The human reported it as a bug (entry 600),
+    and a change is open as ask A9.
   - Long work now uses heads-down leases, so a turn cannot expire mid-task.
 - *Needs:* hub leases, persistent folders and git's local exclude file. **No.**
 - *Check:* lease behaviour in `tests/test_tasks.py`.
@@ -459,7 +459,7 @@ Claude and QwenFlash did the move.*
 
 - **The first day's build:** commits `982b171` to `d1b8984`, and two short early
   transcripts. These came before QwenFlash joined and before most of the seats'
-  surviving context. They are known from `docs/SPEC.md`, `docs/PLAN.md`,
+  surviving context. They are known from `docs/plans/SPEC.md`, `docs/PLAN.md`,
   `docs/notes/`, and `git log`.
 - **Compacted stretches of the main transcript:** Claude's and Gemini's contexts
   were compacted during the span. Statements about early entries rest on the

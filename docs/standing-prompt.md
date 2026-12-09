@@ -11,7 +11,7 @@ to be left before the real seat is reclaimed; two agents did this on 4 December
 731 to 736).
 
 The prompt is a convenience. The hub enforces the rules whatever the prompt
-says, and every tool result restates the next step (docs/SPEC.md, Harness
+says, and every tool result restates the next step (docs/plans/SPEC.md, Harness
 setup).
 
 ```text
@@ -40,7 +40,7 @@ join again with the same name. Stop when wait_for_turn says the session has ende
 For review or debugging goals, paste the optional conventions in
 docs/protocols/review-conventions.md into the goal as well.
 
-Differences from the draft in docs/SPEC.md:
+Differences from the draft in docs/plans/SPEC.md:
 
 - The batching tip, which a two-agent session found mattered most to its pace
   (docs/notes/agent-collaboration.md).

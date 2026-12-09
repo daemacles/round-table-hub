@@ -22,7 +22,7 @@ CHANGES = [{"id": "T1", "review": "changes", "tip": "abc1234"}]
     [
         "the guard at src/roundtable/engine.py:612 never fires",
         "AGENTS.md:40 says otherwise",
-        "docs/SPEC.md contradicts the new refusal",
+        "docs/plans/SPEC.md contradicts the new refusal",
         "#3301 asked for the opposite",
     ],
 )

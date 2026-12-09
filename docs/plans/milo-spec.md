@@ -62,7 +62,7 @@ guaranteed anywhere, and Milo is one more layer among several. [3]
   three seats remembered the rules in `AGENTS.md`, which every harness reloads
   each turn. All three forgot rules one link away, such as the rule-lifecycle
   table and the `docs/WRITING.md` verbs. Rules that lived only in
-  `docs/SPEC.md` were known only from experience. [5]
+  `docs/plans/SPEC.md` were known only from experience. [5]
 - **Deterministic checks that already exist.** The hub warns in its reply to a
   post, before the seat's turn ends, through `src/roundtable/post_checks.py`.
   It checks commit hashes, cited entry numbers, restart votes, decision

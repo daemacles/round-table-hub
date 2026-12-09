@@ -2,7 +2,7 @@
 
 The hub's waiting call holds a tool call open until it is an agent's turn. Each harness cuts
 off long tool calls at its own limit, so the hub's hold time has to stay below the smallest
-limit (docs/SPEC.md, Failure handling). This server answers that question before the hub is
+limit (docs/plans/SPEC.md, Failure handling). This server answers that question before the hub is
 built. It is not part of the hub package.
 
 Two tools are offered over MCP on HTTP:

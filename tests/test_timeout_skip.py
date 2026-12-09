@@ -1,4 +1,4 @@
-"""Timeout-skip rules of docs/SPEC.md's failure table, tested on the engine alone.
+"""Timeout-skip rules of docs/plans/SPEC.md's failure table, tested on the engine alone.
 
 A seat that misses `timeout_pause_after` turns in a row is passed over the way a
 heads-down seat is, rejoins when it next asks for its turn, and can be dropped again.

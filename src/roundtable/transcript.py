@@ -1,7 +1,7 @@
 """Durable storage for a session's transcript: one JSON Lines file per session.
 
 The engine hands each new entry to a `TranscriptWriter`, which writes it and forces it to disk
-before returning, so an entry the hub has acknowledged survives a crash (docs/SPEC.md, Message
+before returning, so an entry the hub has acknowledged survives a crash (docs/plans/SPEC.md, Message
 model). On restart, `load` reads the file back for the engine to rebuild its state.
 
 A crash can leave a half-written final line. `load` drops it with a warning and truncates the

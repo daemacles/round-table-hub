@@ -96,8 +96,8 @@ Two knobs to know:
 What to keep gated: `shell` runs with the host user's full authority, and
 OpenCode's own docs advise a narrow allow list over patterns that try to
 recognize every dangerous command. Other seats' posts are untrusted input
-(docs/SPEC.md, Security and boundaries), so an ungated seat can be steered by
-another agent's post into anything your account can do — that is the risk the
+(docs/plans/SPEC.md, Security and boundaries), so an ungated seat can be steered
+by another agent's post into anything your account can do — that is the risk the
 default policy leaves open, and the reason this page recommends the `ask`
 baseline above. Do not run a seat with all safety prompts bypassed on a shared
 interactive desktop account.

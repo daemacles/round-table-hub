@@ -2,7 +2,7 @@
 
 Parses options, creates a new session or reopens an existing transcript, prints the address
 agents should register and the transcript path, then serves until interrupted
-(docs/SPEC.md, Hub functionality). A port already in use is reported before anything is
+(docs/plans/SPEC.md, Hub functionality). A port already in use is reported before anything is
 written, with a non-zero exit status.
 
 Limit flags given when reopening a transcript are applied after the recorded values and are
@@ -131,7 +131,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return EXIT_CANNOT_START
 
-    # After the port check, which must write nothing (docs/SPEC.md, Hub functionality).
+    # After the port check, which must write nothing (docs/plans/SPEC.md, Hub functionality).
     log_path = None
     if args.log_file != "off":
         log_path = (

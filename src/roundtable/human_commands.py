@@ -2,7 +2,7 @@
 
 The human client sends each line it reads to the hub, and the server passes it here to apply
 to the engine. Keeping the parsing in the hub means every client behaves the same and the
-commands can be tested without a terminal (docs/SPEC.md, Human client).
+commands can be tested without a terminal (docs/plans/SPEC.md, Human client).
 """
 
 from dataclasses import dataclass

@@ -11,7 +11,7 @@ Drafted 2026-12-04 at Jim's request (hub transcript
 
 The seats agreed where the two halves meet in entries 619, 621 and 622. This is
 a proposal for Jim to accept or change. Nothing in it has been run against
-another project yet. `docs/IMPL_PLAN_V1.md`, named `docs/PLAN.md` until
+another project yet. `docs/plans/IMPL_PLAN_V1.md`, named `docs/PLAN.md` until
 2026-12-04, is a different document: the original build plan for this hub.
 
 **IV&V**, independent verification and validation, means checking a project with
@@ -191,9 +191,9 @@ needs a decision or a small task before the first engagement:
   The transcript is append-only, and the ledger and merge record are plain
   files.
 - **Known gap, ask A9.** When a seat misses two turns in a row, the hub pauses
-  the whole session until Jim sends a line (`docs/SPEC.md`). Unattended runs
-  need it to skip the silent seat instead, and pause only when no seat is left.
-  QwenFlash holds that task, pending Jim's answer.
+  the whole session until Jim sends a line (`docs/plans/SPEC.md`). Unattended
+  runs need it to skip the silent seat instead, and pause only when no seat is
+  left. QwenFlash holds that task, pending Jim's answer.
 
 ## 9. Decisions for Jim
 

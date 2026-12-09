@@ -1,4 +1,4 @@
-"""Acceptance tests 1 to 7 of docs/SPEC.md, run against a real hub process over HTTP.
+"""Acceptance tests 1 to 7 of docs/plans/SPEC.md, run against a real hub process over HTTP.
 
 The engine tests cover the rules exhaustively; these confirm the same behavior reaches agents
 through MCP and the human through the HTTP routes, including long-poll waiting, refusals as
