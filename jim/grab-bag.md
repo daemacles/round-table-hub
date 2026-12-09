@@ -21,7 +21,8 @@ I'll put ideas here as they come to me.
 1. Suggestion: Hub restarts are done by the hub on the next whole hour after a
    vote passes and between rounds, announced to the seats.
 1. NVIM mcp for editing
-1. Set up a future experiment for grab-bag item 3: a blind seeded-defect
+1. decide about 80-col linting
+1. Set up a future experiment for grab-bag: a blind seeded-defect
    review test (plant known bugs in old diffs, strip seat names, compare
    reviewer prompts), after the seats' audit of existing review data (#6759)
 1. periodic per-seat reminders based on logged breaches. e.g. "check don't
