@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 from conftest import Agent, start_hub, stop_hub, wait_until_restarted
 from test_engine import FakeClock, events, make
+from test_restart_window import fire_at_window
 
 from roundtable import compaction, key_store
 from roundtable.engine import Engine, Refusal, State
@@ -60,6 +61,7 @@ def agreed_restart(
     engine.post(keys[0], "landed", restart="propose")
     for key in keys[1:]:
         engine.post(key, "ok", restart="accept")
+    fire_at_window(engine, clock, keys)
     assert engine.restart_agreed
     return stored, clock, keys
 
@@ -162,6 +164,7 @@ def test_a_seat_that_left_before_an_agreed_restart_has_no_key_after_it() -> None
     engine.leave(c)
     engine.post(a, "landed", restart="propose")
     engine.post(b, "ok", restart="accept")
+    fire_at_window(engine, clock, [a, b])
     assert engine.restart_agreed
     assert set(kept) == {"a", "b"}
     restored = reopen(stored, clock, kept)

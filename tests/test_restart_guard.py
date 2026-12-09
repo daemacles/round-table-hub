@@ -221,7 +221,8 @@ def test_answers_to_an_open_proposal_are_not_held() -> None:
     engine.restart_code_check = lambda: UNCHANGED
     engine.post(b, "fine", restart="accept")
     engine.post(c, "fine", restart="accept")
-    assert engine.restart_agreed
+    # The completed vote schedules the restart (`test_restart_window.py`).
+    assert engine.restart_scheduled_at() is not None
 
 
 # ----- The human -------------------------------------------------------------------------------

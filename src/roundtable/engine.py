@@ -89,6 +89,10 @@ HUMAN = "jim"
 # Window after a seat's last authenticated call within which another join warns of two clients.
 RECENT_KEY_WARN_S = 120
 
+# How long a scheduled restart that found land.sh merging waits before the tick tries it
+# again, in seconds; a round boundary tries it whenever one comes.
+MERGE_RETRY_S = 30
+
 
 class State(StrEnum):
     """The session's lifecycle state (docs/plans/SPEC.md, Session lifecycle)."""
@@ -374,6 +378,9 @@ class Engine:
         self._vote = rv.VoteBook()
         # Set when the seats agreed to restart; the server then stops and re-executes the hub.
         self.restart_agreed = False
+        # Earliest moment the tick may retry a scheduled restart that found a merge running,
+        # in Unix-epoch seconds; in memory only, since a restore cancels the schedule.
+        self._restart_retry_at = 0.0
         # Reports whether land.sh is merging; the server supplies the real probe.
         self.merge_running: Callable[[], bool] = lambda: False
         # Checks whether a pushed branch exists and leads main; the server wires git when available.
@@ -815,8 +822,10 @@ class Engine:
             Ends the turn: queued human messages are recorded after the post, round-end rules
             are applied, and the token is granted to the next seat or the session pauses or
             ends. A restart vote is recorded as a hub entry straight after the post; the
-            accept that completes a proposal pauses the session and sets `restart_agreed`,
-            unless the hub's restart checks, run again then, fail and cancel the proposal.
+            accept that completes a proposal schedules the restart for the next whole hour
+            in UTC. A post that ends a round once that hour has come pauses the session and
+            sets `restart_agreed`, unless the hub's restart checks, run again then, fail
+            and cancel the restart.
 
         Raises:
             Refusal: The key is unknown, the caller does not hold the token, the kind is
@@ -1862,7 +1871,7 @@ class Engine:
     # ----- Time ------------------------------------------------------------------------------
 
     def next_deadline(self) -> float | None:
-        """Returns when `tick` next has work: a timeout, yield, lapse, release or disconnect.
+        """Returns when `tick` next has work: a timeout, yield, lapse, release, disconnect or restart.
 
         In Unix-epoch seconds, or `None` when nothing is due.
         """
@@ -1876,6 +1885,10 @@ class Engine:
         auto_at = self._auto_heads_down_at()
         if auto_at is not None:
             due.append(auto_at)
+        # A paused hub has no turn deadline, so the restart's hour must wake it.
+        retry_at = self._scheduled_restart_at()
+        if retry_at is not None and self._paused_between_rounds():
+            due.append(retry_at)
         grace = self.limits.failover_grace_s
         for seat in self._seats:
             # Only a seat holding claimed work can fall due for a release; one that has
@@ -2024,6 +2037,8 @@ class Engine:
         """Applies turn timeouts, automatic heads-down yields, lease lapses, releases and disconnects.
 
         Side effects:
+            Fires a scheduled restart whose hour has come when the session is paused
+            between rounds, after the hub's restart checks; see `_try_scheduled_restart`.
             On a hard timeout, records the event, counts a stumble and moves the token on.
             When the holder passes `auto_heads_down_s` while another seat is active, moves
             the token on without counting a timeout or stumble. Records lapsed leases
@@ -2032,6 +2047,16 @@ class Engine:
             the turn of a holder so marked.
         """
         now = self._clock()
+        # A session paused between rounds is at a round boundary, so a scheduled restart
+        # whose hour has come fires here (design #6829).
+        retry_at = self._scheduled_restart_at()
+        if (
+            retry_at is not None
+            and now >= retry_at
+            and self._paused_between_rounds()
+            and self._try_scheduled_restart()
+        ):
+            return
         lapsed = False
         for name, lease in self._leases.items():
             if lease.until <= now:
@@ -2378,6 +2403,14 @@ class Engine:
                 messages.ev_restart_cancelled(HUB, why),
                 {"type": rv.EV_CANCELLED, "by": HUB, "reason": why},
             )
+        if engine._vote.scheduled is not None:
+            # Any restart has loaded the code on disk already, so a restart scheduled and
+            # not yet fired is cancelled on the record (entries 6836 and 6846).
+            why = messages.restart_schedule_overtaken()
+            engine._system(
+                messages.ev_restart_cancelled(HUB, why),
+                {"type": rv.EV_CANCELLED, "by": HUB, "reason": why},
+            )
         engine._system(messages.ev_reopened(kept > 0), {"type": rv.EV_REOPEN})
         if agreed is not None:
             engine._restore_leases(agreed)
@@ -2696,19 +2729,56 @@ class Engine:
             "waiting": self._restart_waiting(),
         }
 
+    def restart_scheduled_at(self) -> int | None:
+        """Returns when the agreed restart may fire, in Unix-epoch seconds, or `None`.
+
+        `None` when no restart is scheduled; see `restart_vote`.
+        """
+        scheduled = self._vote.scheduled
+        return None if scheduled is None else scheduled.at
+
     def cancel_restart(self, by: str) -> None:
-        """Withdraws the open restart proposal at the human's request.
+        """Withdraws the open restart proposal or the scheduled restart, at the human's request.
+
+        Args:
+            by: Who cancelled it, named in the record.
 
         Raises:
-            Refusal: No restart is proposed.
+            Refusal: No restart is proposed or scheduled.
         """
-        if self._vote.proposal is None:
+        if self._vote.proposal is None and self._vote.scheduled is None:
             raise Refusal(messages.refuse_no_restart_open())
         why = "the human cancelled it"
         self._system(
             messages.ev_restart_cancelled(by, why),
             {"type": rv.EV_CANCELLED, "by": by, "reason": why},
         )
+
+    def restart_now(self, by: str) -> None:
+        """Fires the scheduled restart at once, at the human's word, after the restart checks.
+
+        Ends any turn under way, as the human's own `/restart` would. A failing check
+        cancels the restart on the record, as at a round boundary.
+
+        Args:
+            by: Who fired it, named in the log.
+
+        Raises:
+            Refusal: The session has ended, no restart is scheduled, or a merge is running.
+
+        Side effects:
+            Runs the hub's restart checks, which run git and a transcript replay. On
+            success pauses the session, records the agreement and sets `restart_agreed`.
+        """
+        if self._state is State.ENDED:
+            raise Refusal(messages.refuse_ended())
+        if self._vote.scheduled is None:
+            raise Refusal(messages.refuse_no_restart_scheduled())
+        if self.merge_running():
+            raise Refusal(messages.refuse_restart_now_merging())
+        self._log(f"{by} fires the scheduled restart now")
+        if self._restart_still_ready():
+            self._fire_restart()
 
     def allow_restart(self, by: str) -> None:
         """Lets the next agent restart proposal skip the restart guard, at the human's word.
@@ -2759,8 +2829,8 @@ class Engine:
             The vote to record, or `None` when the post carries none.
 
         Raises:
-            Refusal: The value is unknown; a proposal is made while one is open or a merge
-                is running, the restart guard holds it, or one of the hub's restart checks
+            Refusal: The value is unknown; any vote is given while a restart is scheduled;
+                a proposal is made while one is open or a merge is running, the restart guard holds it, or one of the hub's restart checks
                 fails; an answer is given with no proposal open or by the proposer; or a
                 proposal or objection has no text saying why.
 
@@ -2774,6 +2844,9 @@ class Engine:
         vote = str(raw).strip().lower()
         if vote not in rv.CHOICES:
             raise Refusal(messages.refuse_bad_restart(str(raw)))
+        if self._vote.scheduled is not None:
+            # The scheduled restart loads whatever is on main at its hour (design #6829).
+            raise Refusal(messages.refuse_restart_scheduled(self._vote.scheduled.at))
         if vote in (rv.PROPOSE, rv.OBJECT) and not text.strip():
             raise Refusal(messages.refuse_restart_reason())
         if vote == rv.PROPOSE:
@@ -2912,14 +2985,14 @@ class Engine:
     def _restart_still_ready(self) -> bool:
         """Reruns the hub's restart checks just before an agreed restart fires.
 
-        The tree or the transcript can change between the proposal and the last accept, so
-        the checks that passed on the proposal are run again here.
+        The tree or the transcript can change between the proposal and the restart's hour,
+        so the checks that passed on the proposal are run again here.
 
         Returns:
             True when the restart may fire: every check passed, or the hub has none.
 
         Side effects:
-            Runs git and a transcript replay. When a check fails, records the proposal's
+            Runs git and a transcript replay. When a check fails, records the restart's
             cancellation with every check's outcome, so the session carries on instead.
         """
         if self.restart_preflight is None:
@@ -2941,14 +3014,81 @@ class Engine:
         )
         return False
 
+    def _schedule_restart(self) -> None:
+        """Sets the agreed restart for the next whole hour in UTC and records it.
+
+        Agent-agreed restarts wait for a maintenance window rather than firing at once
+        (#6759, design #6829).
+
+        Side effects:
+            Records the schedule as a hub entry, which closes the vote.
+        """
+        proposal = self._vote.proposal
+        assert proposal is not None
+        at = rv.next_whole_hour(self._clock())
+        self._system(
+            messages.ev_restart_scheduled(proposal.by, at),
+            {
+                "type": rv.EV_SCHEDULED,
+                "at": at,
+                "proposal": proposal.seq,
+                "by": proposal.by,
+            },
+        )
+
+    def _scheduled_restart_at(self) -> float | None:
+        """Returns when the tick may next try a scheduled restart, or `None` with none scheduled.
+
+        In Unix-epoch seconds: the restart's hour, or later while it waits out a merge.
+        """
+        scheduled = self._vote.scheduled
+        if scheduled is None or self.restart_agreed:
+            return None
+        return max(scheduled.at, self._restart_retry_at)
+
+    def _paused_between_rounds(self) -> bool:
+        """True when the session is paused with no turn yet taken in the current round.
+
+        Such a pause is a round boundary for a scheduled restart (design #6829).
+        """
+        return (
+            self._state is State.PAUSED
+            and self._holder is None
+            and not self._tally.took_turn
+        )
+
+    def _try_scheduled_restart(self) -> bool:
+        """Fires a scheduled restart whose hour has come, unless a merge or a check stops it.
+
+        Call only at a round boundary. A running merge defers the restart to a later
+        boundary rather than cancelling it (entries 6836 and 6846); the tick waits
+        `MERGE_RETRY_S` before trying again.
+
+        Returns:
+            True when the restart fired.
+
+        Side effects:
+            Runs the hub's restart checks, which run git and a transcript replay. A failing
+            check cancels the restart on the record; success pauses the session, records
+            the agreement and sets `restart_agreed`.
+        """
+        if self.merge_running():
+            self._restart_retry_at = self._clock() + MERGE_RETRY_S
+            self._log("scheduled restart deferred: a merge is running")
+            return False
+        if not self._restart_still_ready():
+            return False
+        self._fire_restart()
+        return True
+
     def _fire_restart(self) -> None:
         """Pauses the session for an agreed restart and records what the restarted hub needs.
 
         The record names the seats that were taking turns and the heads-down leases to carry
         over; see `_restore_leases`. Sets `restart_agreed` for the server to act on.
         """
-        proposal = self._vote.proposal
-        assert proposal is not None
+        scheduled = self._vote.scheduled
+        assert scheduled is not None
         self._holder = None
         self._turn_started = None
         self._deadline = None
@@ -2970,7 +3110,7 @@ class Engine:
             messages.ev_restart_agreed(expect),
             {
                 "type": rv.EV_AGREED,
-                "proposal": proposal.seq,
+                "proposal": scheduled.proposal,
                 "expect": expect,
                 "leases": leases,
             },
@@ -3189,15 +3329,11 @@ class Engine:
         ended_turn = self._holder
         # 1. Human messages typed during the turn land after it, before the next speaker.
         self._flush_human_queue()
-        # An agreed restart happens here, between turns, so no seat is part way through one.
-        # The checks run again first; a failure cancels it on the record and the turn passes.
-        if (
-            self._vote.proposal is not None
-            and not self._restart_waiting()
-            and self._restart_still_ready()
-        ):
-            self._fire_restart()
-            return
+        # A proposal no seat is still needed for is agreed. It is scheduled for the next
+        # whole hour rather than fired, so restarts fall in a maintenance window (#6759,
+        # design #6829), and the turn passes as usual.
+        if self._vote.proposal is not None and not self._restart_waiting():
+            self._schedule_restart()
         # 2. Choose the next speaker in this round, passing over seats that are leaving.
         rotation = self._rotation()
         leaving = {s.name for s in self._seats if s.leaving}
@@ -3218,6 +3354,16 @@ class Engine:
         pause_reason: str | None = None
         idle = False
         if nxt is None:
+            # A scheduled restart whose hour has come fires here, at the round boundary,
+            # with no seat part way through a turn. The checks run again first; a failure
+            # cancels it on the record and the session carries on.
+            scheduled = self._vote.scheduled
+            if (
+                scheduled is not None
+                and self._clock() >= scheduled.at
+                and self._try_scheduled_restart()
+            ):
+                return
             finished = set(rotation) - away
             completed = self._round
             if self.limits.max_rounds and completed >= self.limits.max_rounds:

@@ -12,6 +12,7 @@ appended to tool results, `human_` replies to the human's commands, and `log_` c
 they are read in so a new warning is a field rather than another argument at every caller.
 """
 
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -869,7 +870,7 @@ def ev_merged_from_git(task_ids: list[str]) -> str:
 
 def ev_restart_proposed(name: str, voters: list[str]) -> str:
     """Returns the event text for an agent proposing that the hub restart."""
-    who = ", ".join(voters) if voters else "no one; it takes effect at once"
+    who = ", ".join(voters) if voters else "no one; it is scheduled at once"
     return (
         f"{name} proposes restarting the hub. Waiting for accept or object from: {who}. "
         "The human can cancel with /restart cancel."
@@ -973,12 +974,84 @@ def restart_cancelled_by_reopen() -> str:
     )
 
 
+def restart_schedule_overtaken() -> str:
+    """Returns the reason the hub gives for cancelling a scheduled restart a restart overtook."""
+    return (
+        "the hub restarted before the scheduled restart fired, so it already runs the code "
+        "on disk; propose again if another restart is needed"
+    )
+
+
+def refuse_restart_now_merging() -> str:
+    """Returns the refusal for firing the scheduled restart while land.sh is merging."""
+    return (
+        "A merge is running (land.sh holds its merge lock), so the scheduled restart was "
+        "not fired. Try /restart now again once the merge finishes."
+    )
+
+
 def ev_restart_agreed(waiting_for: list[str]) -> str:
     """Returns the event text for the hub restarting because the agents agreed."""
     back = ", ".join(waiting_for) if waiting_for else "no one"
     return (
         "Every seat taking turns agreed: the hub is restarting now. It resumes as soon as "
         f"one agent rejoins; these seats were taking turns: {back}."
+    )
+
+
+def utc_hour(at: int) -> str:
+    """Returns a whole-hour moment as the hour and minutes in UTC, such as `14:00`.
+
+    Args:
+        at: A moment in Unix-epoch seconds.
+    """
+    return time.strftime("%H:%M", time.gmtime(at))
+
+
+def ev_restart_scheduled(by: str, at: int) -> str:
+    """Returns the event text for an agreed restart being set for its maintenance window.
+
+    Args:
+        by: The agent that proposed the restart.
+        at: When it may fire, in Unix-epoch seconds.
+    """
+    return (
+        f"Every seat taking turns agreed to {by}'s restart. Restart scheduled for "
+        f"{utc_hour(at)} UTC: it fires at the first round boundary after then. The human "
+        "can fire it now with /restart now, or cancel it with /restart cancel."
+    )
+
+
+def restart_scheduled_note(at: int) -> str:
+    """Tells a seat, on any wait reply, when the agreed restart will fire.
+
+    Args:
+        at: When the restart may fire, in Unix-epoch seconds.
+    """
+    return (
+        f"Restart scheduled for {utc_hour(at)} UTC, at the first round boundary after "
+        "then.\n\n"
+    )
+
+
+def refuse_restart_scheduled(at: int) -> str:
+    """Returns the refusal for a restart vote while an agreed restart waits for its hour.
+
+    Args:
+        at: When the scheduled restart may fire, in Unix-epoch seconds.
+    """
+    return (
+        f"A restart is already scheduled for {utc_hour(at)} UTC, and it will load the newer "
+        "code anyway. Nothing was posted; post again without restart. Only the human can "
+        "fire it sooner, with /restart now, or cancel it, with /restart cancel."
+    )
+
+
+def refuse_no_restart_scheduled() -> str:
+    """Returns the refusal for firing a scheduled restart when none is scheduled."""
+    return (
+        "No restart is scheduled, so there is nothing to fire now. Use /restart alone to "
+        "restart on the code now on disk."
     )
 
 

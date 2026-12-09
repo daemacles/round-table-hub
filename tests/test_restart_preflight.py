@@ -10,8 +10,8 @@ and skipped it. The invariants covered here:
   fails. Git's status listing is parsed so no path loses a letter.
 - A proposal whose checks fail is refused with every outcome and records nothing; one that
   passes carries the outcomes in its record.
-- The checks run again when the last accept arrives; a failure then cancels the restart on
-  the record, with the outcomes, and the session carries on.
+- The checks run again when the restart the vote scheduled fires; a failure then cancels
+  the restart on the record, with the outcomes, and the session carries on.
 - A hub with no checks wired, as outside git, proposes and restarts as before.
 """
 
@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pytest
 from test_engine import events, seated
+from test_restart_window import fire_at_window
 
 from roundtable import restart_vote as rv
 from roundtable.engine import Engine, Refusal, State
@@ -205,6 +206,7 @@ def test_checks_failing_when_the_vote_carries_cancel_the_restart_on_the_record(
     # The tree changes after the proposal passed its checks.
     checks.answer = DIRTY
     engine.post(c, "fine", restart="accept")
+    fire_at_window(engine, clock, [a, b, c])
     assert not engine.restart_agreed
     assert events(stored, rv.EV_AGREED) == []
     (cancelled,) = events(stored, rv.EV_CANCELLED)
@@ -228,18 +230,20 @@ def test_checks_failing_when_the_vote_carries_cancel_the_restart_on_the_record(
 
 def test_checks_passing_when_the_vote_carries_let_the_restart_fire() -> None:
     checks = Checks(PASSED)
-    engine, stored, _clock, (a, b) = running(2, checks)
+    engine, stored, clock, (a, b) = running(2, checks)
     engine.post(a, "landed the fix", restart="propose")
     engine.post(b, "fine", restart="accept")
+    fire_at_window(engine, clock, [a, b])
     assert engine.restart_agreed
     assert checks.calls == 2
     assert len(events(stored, rv.EV_AGREED)) == 1
 
 
 def test_a_hub_without_checks_proposes_and_restarts_as_before() -> None:
-    engine, stored, _clock, (a, b) = running(2, None)
+    engine, stored, clock, (a, b) = running(2, None)
     engine.post(a, "landed the fix", restart="propose")
     (proposed,) = events(stored, rv.EV_PROPOSED)
     assert "preflight" not in proposed.event
     engine.post(b, "fine", restart="accept")
+    fire_at_window(engine, clock, [a, b])
     assert engine.restart_agreed

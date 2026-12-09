@@ -98,7 +98,8 @@ TOOL_POST = (
     "is refused while a needed task is unmerged or another active task owns an overlapping "
     "path. To restart the hub after landing work on main, post restart='propose' saying why; "
     "the other seats answer on their turns with restart='accept' or restart='object' and a "
-    "reason, and the hub restarts once all of them accept. When wait_for_turn asks you to "
+    "reason; once all of them accept, the hub restarts at the first round boundary after the "
+    "next whole hour in UTC. When wait_for_turn asks you to "
     "write the catch-up, pass with catchup=true and the catch-up as text."
 )
 TOOL_READ = (
@@ -665,6 +666,10 @@ class Hub:
             hint += messages.render_restart_proposal(
                 proposal["by"], proposal["seq"], proposal["reason"]
             )
+        # Every reply carries the schedule, so no seat is surprised by the restart.
+        scheduled_at = self.engine.restart_scheduled_at()
+        if scheduled_at is not None:
+            hint += messages.restart_scheduled_note(scheduled_at)
         # The count rides every reply, not only a turn: a seat being passed over in the
         # rotation is the one that most needs to see it (A24, design #2441).
         stumble_block = messages.stumble_note(

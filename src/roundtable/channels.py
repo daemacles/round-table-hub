@@ -82,6 +82,7 @@ OPS_EVENTS = frozenset(
         restart_vote.EV_PROPOSED,
         restart_vote.EV_ACCEPTED,
         restart_vote.EV_CANCELLED,
+        restart_vote.EV_SCHEDULED,
         restart_vote.EV_AGREED,
         restart_vote.EV_REOPEN,
         restart_vote.EV_ALLOWED,

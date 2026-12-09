@@ -82,8 +82,9 @@ def test_asking_resumes_a_session_paused_on_timeouts() -> None:
 def test_a_dropped_seat_does_not_hold_up_a_restart_proposal() -> None:
     engine, _stored, _clock, (_a, b) = dropped_a_and_running_b()
     engine.post(b, "land the change", restart="propose")
-    # a cannot take a turn to vote, so it is not waited for; b is the proposer.
-    assert engine.restart_agreed
+    # a cannot take a turn to vote, so it is not waited for; b is the proposer. The
+    # completed vote schedules the restart (`test_restart_window.py`).
+    assert engine.restart_scheduled_at() is not None
 
 
 def test_a_seat_dropped_mid_vote_still_holds_an_open_restart_proposal() -> None:
@@ -101,7 +102,7 @@ def test_a_seat_dropped_mid_vote_still_holds_an_open_restart_proposal() -> None:
     engine.post(c, "waiting")
     clock.advance(10)
     engine.tick()  # a times out (2) and is dropped, but was in the proposal's voter set
-    assert not engine.restart_agreed
+    assert engine.restart_scheduled_at() is None
     proposal = engine.restart_proposal()
     assert proposal is not None and proposal["waiting"] == ["a"]
 
@@ -109,7 +110,7 @@ def test_a_seat_dropped_mid_vote_still_holds_an_open_restart_proposal() -> None:
     engine.post(b, "your turn to vote")
     engine.post(c, "go ahead")
     engine.post(a, "accept now", restart="accept")
-    assert engine.restart_agreed
+    assert engine.restart_scheduled_at() is not None
 
 
 def test_a_dropped_seat_holding_a_claimed_task_without_lease_holds_a_restart_proposal() -> None:
@@ -128,11 +129,11 @@ def test_a_dropped_seat_holding_a_claimed_task_without_lease_holds_a_restart_pro
     engine.tick()  # a times out (2) and is dropped while still holding claimed T1
 
     engine.post(b, "restart now", restart="propose")
-    assert not engine.restart_agreed
+    assert engine.restart_scheduled_at() is None
     proposal = engine.restart_proposal()
     assert proposal is not None and proposal["waiting"] == ["a"]
 
     # Taking a heads-down lease clears the hold so background work carries across the restart.
     engine.heartbeat(a, "T1")
     engine.post(b, "ready when a goes heads down")
-    assert engine.restart_agreed
+    assert engine.restart_scheduled_at() is not None

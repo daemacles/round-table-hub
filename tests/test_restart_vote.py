@@ -5,7 +5,8 @@ stopping background work or losing messages (transcript of 2026-12-03, entries 3
 design in entries 365 and 366). The invariants: every other seat taking turns must accept,
 and a pass is not an answer; one objection or the human cancels; refused votes record
 nothing; no proposal while a merge holds the merge lock; the restart happens at a turn
-boundary with no token held; heads-down seats are not waited for and keep their leases
+boundary with no token held, once the maintenance window the vote scheduled it for has
+come (`test_restart_window.py`); heads-down seats are not waited for and keep their leases
 across the restart; and the restored session resumes as soon as one agent rejoins, with
 seats not yet back skipped until they return (entry 374).
 """
@@ -24,6 +25,7 @@ from conftest import start_hub, stop_hub
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from test_engine import events, seated
+from test_restart_window import fire_at_window
 
 from roundtable import messages
 from roundtable import restart_vote as rv
@@ -43,12 +45,15 @@ def three_running() -> tuple[Engine, list, object, list[str]]:
 
 
 def test_unanimous_accepts_restart_at_the_turn_boundary() -> None:
-    engine, stored, _clock, (a, b, c) = three_running()
+    engine, stored, clock, (a, b, c) = three_running()
     engine.post(a, "landed T11", restart="propose")
     assert engine.restart_proposal()["waiting"] == ["b", "c"]
     engine.post(b, "", kind="pass", restart="accept")
     assert not engine.restart_agreed
     engine.post(c, "fine", restart="accept")
+    # The last accept schedules the restart; its window's round boundary fires it.
+    assert engine.restart_scheduled_at() is not None
+    fire_at_window(engine, clock, [a, b, c])
     assert engine.restart_agreed
     # A rejoin now would be lost with the old process, so it is refused until the restart.
     with pytest.raises(Refusal, match="restarting"):
@@ -114,11 +119,13 @@ def test_no_proposal_while_a_merge_runs() -> None:
 
 
 def test_leaving_seat_stops_being_waited_for() -> None:
-    engine, _stored, _clock, (a, b, c) = three_running()
+    engine, _stored, clock, (a, b, c) = three_running()
     engine.post(a, "landed", restart="propose")
     engine.post(b, "ok", restart="accept")
     # c leaves while holding the token: its turn ends and nobody is left to answer.
     engine.leave(c)
+    assert engine.restart_scheduled_at() is not None
+    fire_at_window(engine, clock, [a, b])
     assert engine.restart_agreed
 
 
@@ -142,6 +149,7 @@ def heads_down_agreement() -> tuple[Engine, list, object]:
     engine.post(a, "landed", restart="propose")
     assert engine.restart_proposal()["waiting"] == ["b"]
     engine.post(b, "ok", restart="accept")
+    fire_at_window(engine, clock, [a, b])
     assert engine.restart_agreed
     return engine, stored, clock
 
@@ -171,6 +179,7 @@ def test_auto_heads_down_seat_still_votes_on_open_restart() -> None:
     engine.post(a, "", kind="pass")
     assert engine.status().holder == "b"
     engine.post(b, "ok", restart="accept")
+    fire_at_window(engine, clock, [a, b, c])
     assert engine.restart_agreed
     (agreed,) = events(stored, "restart_agreed")
     assert agreed.event["expect"] == ["a", "b", "c"]
@@ -273,8 +282,9 @@ def test_merge_lock_probe_reads_the_lock_not_the_file(tmp_path: Path) -> None:
 def test_agreed_restart_runs_end_to_end_on_a_real_hub(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Two agents agree over MCP; the hub restarts itself in the same process and resumes as
-    # soon as both rejoin, with no human command after the start.
+    # Two agents agree over MCP and the hub schedules the restart for its window; the
+    # human's /restart now fires it, since a test cannot wait for the hour. The hub restarts
+    # itself in the same process and resumes as soon as both rejoin.
 
     # This test runs inside land.sh's test step, which holds the real merge lock, so
     # the hub watches a scratch repository's lock instead.
@@ -309,25 +319,6 @@ def test_agreed_restart_runs_end_to_end_on_a_real_hub(
             time.sleep(0.2)
         raise AssertionError(f"hub never reached {state}")
 
-    def agree_through_the_restart(name: str, args: dict) -> None:
-        """Makes the call the hub answers by restarting itself, where no answer can be promised.
-
-        `notify` schedules the shutdown with `call_soon`, so the hub can go before this call's
-        response is written, and the client then raises whatever the broken connection gives
-        (transcript of 2026-12-04, entries 1022 and 1024). Whether the restart happened is
-        `wait_state`'s to decide, from the state the hub reports, so tolerating a lost answer
-        cannot agree a restart into passing.
-
-        Args:
-            name: Tool to call, as `call` takes it.
-            args: Arguments for it, as `call` takes them.
-        """
-        with contextlib.suppress(Exception):
-            # Every shape of a call into a hub that is dying counts: the stream ending
-            # mid-response, or the session's teardown failing to reconnect. `wait_state` is what
-            # decides whether the restart happened.
-            asyncio.run(call(name, args))
-
     try:
         keys = {
             n: key_of(asyncio.run(call("join", {"name": n, "description": n})))
@@ -341,11 +332,17 @@ def test_agreed_restart_runs_end_to_end_on_a_real_hub(
         )
         turn = asyncio.run(call("wait_for_turn", {"key": keys[other]}))
         assert "Restart proposed by" in turn
-        # The hub restarts in answer to this call, so the call itself may not come back: the state
-        # poll below is what proves the restart, as the rejoin loop after it already assumes.
-        agree_through_the_restart(
-            "post", {"key": keys[other], "text": "ok", "restart": "accept"}
+        asyncio.run(
+            call("post", {"key": keys[other], "text": "ok", "restart": "accept"})
         )
+        # Every seat's reply now shows when the restart will fire.
+        assert "Restart scheduled for" in asyncio.run(
+            call("wait_for_turn", {"key": keys[holder]})
+        )
+        # The hub restarts in answer to this line, so its reply may not come back: the state
+        # poll below is what proves the restart, as the rejoin loop after it already assumes.
+        with contextlib.suppress(Exception):
+            hub.human("/restart now")
         wait_state("paused")
         # The restarted hub answers again once it is back; both rejoin and it resumes alone.
         rejoined = set()
