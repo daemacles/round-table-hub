@@ -321,12 +321,15 @@ def restart(console: Console, argv: list[str]) -> None:
 
     Args:
         console: Where to report the restart.
-        argv: The options this hub was started with. `--resume-latest` is added unless a
-            transcript was named, so the new hub reopens the session that was running.
+        argv: The options this hub was started with. `--new` is dropped, since it would
+            start yet another session, and `--resume-latest` is added unless a transcript
+            was named, so the new hub reopens the session that was running.
 
     Side effects:
         Does not return: the process image is replaced, keeping its process id and terminal.
     """
+    # argparse also accepts an unambiguous prefix such as `--ne`, so those go too.
+    argv = [a for a in argv if not (len(a) >= 4 and "--new".startswith(a))]
     if "--transcript" not in argv and "--resume-latest" not in argv:
         argv = [*argv, "--resume-latest"]
     print(restart_banner(), flush=True)

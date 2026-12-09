@@ -12,6 +12,8 @@ import httpx
 import pytest
 from conftest import start_hub, stop_hub
 
+from roundtable import cli
+from roundtable.console import Console
 from roundtable.engine import Engine, Refusal
 from roundtable.entry import Entry
 from roundtable.limits import Limits
@@ -54,6 +56,19 @@ def test_new_starts_a_fresh_session_that_names_the_old_one(tmp_path: Path) -> No
         assert len(list(second.transcript_dir.glob("*.jsonl"))) == 2
     finally:
         stop_hub(second)
+
+
+@pytest.mark.parametrize("flag", ["--new", "--ne"])
+def test_a_restart_of_a_hub_started_with_new_reopens_its_session(
+    flag: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Gemini's review of T370: a restart that kept --new would fork a session per restart.
+    calls: list[list[str]] = []
+    monkeypatch.setattr(cli.os, "execv", lambda exe, args: calls.append(list(args)))
+    cli.restart(Console(lambda: False), ["--port", "1", flag])
+    assert calls
+    assert flag not in calls[0]
+    assert "--resume-latest" in calls[0]
 
 
 def test_new_with_a_named_transcript_is_refused(tmp_path: Path) -> None:
