@@ -1,10 +1,10 @@
 """Heads-down leases, rebuilt from the transcript the same way they change live.
 
 A lease is a seat's leave from the rotation while it works on a claimed task, while
-the hub has moved it aside on a slow turn, or while its merge run lands work. The
-engine records each start, end and lapse as a system entry, and the book changes
-only by applying those entries, both as they are written and when a restart
-replays the transcript. Before this module the engine changed leases directly
+it reviews a pushed task, while the hub moves it aside on a slow turn, or while its
+merge run lands work. The engine records each start, end and lapse as a system entry,
+and the book changes only by applying those entries, both as they are written and when
+a restart replays the transcript. Before this module the engine changed leases directly
 and restored them only from the snapshot an agreed restart records, so a hub
 that stopped without a vote came back with none (docs/changes/refactor-brief-1.md,
 "The one new finding"; `tests/test_replay_equivalence.py`).
@@ -39,6 +39,7 @@ class Lease:
         auto: True when the hub started this lease automatically on a slow turn.
         landing: True when a merge run started this lease for the length of the run;
             see `Engine.landing`.
+        review: True when a non-owner seat took this lease to review a pushed task.
         seq: Transcript sequence number of the entry that started this lease.
     """
 
@@ -48,6 +49,7 @@ class Lease:
     auto: bool = False
     seq: int = 0
     landing: bool = False
+    review: bool = False
 
 
 class LeaseBook:
@@ -88,6 +90,7 @@ class LeaseBook:
                 auto=bool(event.get("auto", False)),
                 seq=entry.seq,
                 landing=bool(event.get("landing", False)),
+                review=bool(event.get("review", False)),
             )
         elif kind in EV_ENDS:
             self._by_name.pop(event["name"], None)

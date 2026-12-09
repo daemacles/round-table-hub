@@ -69,18 +69,18 @@ def test_the_owner_can_take_a_lease_on_a_task_it_has_pushed() -> None:
     assert engine.heads_down_until("a") is not None
 
 
-def test_a_seat_that_does_not_own_a_pushed_task_is_refused_the_lease() -> None:
-    """The spell parks the seat that is working, so only the task's owner may start one."""
+def test_a_seat_that_does_not_own_a_claimed_task_is_refused_the_lease() -> None:
+    """Only the claimant may lease unpushed work; pushed tasks allow review leases too."""
     engine, _stored, _clock, (a, b) = started(2)
     engine.post(
         a,
         "x",
         tasks=[{"title": "x", "owns": ["x"], "claim": True}],
-        task_updates=[{"id": "T1", "status": "pushed"}],
     )
 
     # `heartbeat` is callable without the token, which is what lets a seat that is not the
-    # holder ask for a spell - so the ownership rule is the only thing that can refuse it.
+    # holder ask for a spell - so the ownership rule refuses a non-owner while `claimed`
+    # (pushed review leases are covered in `tests/test_review_lease.py`).
     with pytest.raises(Refusal, match="T1 is claimed by a, not you"):
         engine.heartbeat(b, "T1")
 

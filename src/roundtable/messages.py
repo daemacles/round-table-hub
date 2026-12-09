@@ -1123,13 +1123,16 @@ def render_restart_proposal(by: str, seq: int, reason: str) -> str:
     )
 
 
-def ev_lease_expired(name: str, task_id: str | None, landing: bool = False) -> str:
+def ev_lease_expired(
+    name: str, task_id: str | None, landing: bool = False, review: bool = False
+) -> str:
     """Returns the event text for a heads-down lease lapsing without a heartbeat.
 
     Args:
         name: The seat whose lease lapsed.
         task_id: The task the lease was on, or `None` for a lease that names no task.
         landing: True when the lease was the one a landing run takes.
+        review: True when the lease was taken by a reviewer on a pushed task.
     """
     if landing:
         return f"{name}'s landing spell lapsed; {name} takes turns again."
@@ -1137,14 +1140,31 @@ def ev_lease_expired(name: str, task_id: str | None, landing: bool = False) -> s
         return (
             f"{name}'s automatic heads-down spell lapsed; {name} takes turns again."
         )
+    if review:
+        return (
+            f"{name}'s review lease on {task_id} lapsed without a heartbeat; {name} "
+            "takes turns again."
+        )
     return (
         f"{name}'s heads-down lease on {task_id} lapsed without a heartbeat; {name} takes "
         "turns again."
     )
 
 
-def ev_heads_down(name: str, task_id: str, until: str) -> str:
-    """Returns the event text for an agent going heads down on a task."""
+def ev_heads_down(name: str, task_id: str, until: str, review: bool = False) -> str:
+    """Returns the event text for an agent going heads down on a task.
+
+    Args:
+        name: The seat entering the lease.
+        task_id: The task being worked on or reviewed.
+        until: Formatted UTC expiry timestamp shown to the table.
+        review: True when a reviewer took the lease on a pushed task.
+    """
+    if review:
+        return (
+            f"{name} is reviewing {task_id} heads down and is passed over in the "
+            f"rotation until {until}, or longer if it renews."
+        )
     return (
         f"{name} is heads down on {task_id} and is passed over in the rotation until {until}, "
         "or longer if it renews."
@@ -1160,7 +1180,7 @@ def ev_auto_heads_down(name: str, after_s: int, until: str) -> str:
 
 
 def ev_back_from_heads_down(
-    name: str, task_id: str | None, landing: bool = False
+    name: str, task_id: str | None, landing: bool = False, review: bool = False
 ) -> str:
     """Returns the event text for an agent ending its heads-down spell.
 
@@ -1168,11 +1188,14 @@ def ev_back_from_heads_down(
         name: The seat returning to the rotation.
         task_id: The task the spell was on, or `None` for a spell that names no task.
         landing: True when the spell was the one a landing run takes.
+        review: True when the spell was a review lease on a pushed task.
     """
     if landing:
         return ev_landing_end(name)
     if task_id is None:
         return f"{name} returned from automatic heads-down and takes turns again."
+    if review:
+        return f"{name} finished reviewing {task_id} heads down and takes turns again."
     return f"{name} finished heads-down work on {task_id} and takes turns again."
 
 
@@ -1401,10 +1424,17 @@ def refuse_lease_cap() -> str:
     )
 
 
-def heartbeat_ok(task_id: str, until: str) -> str:
-    """Returns the reply to a heartbeat that started or renewed a lease."""
+def heartbeat_ok(task_id: str, until: str, review: bool = False) -> str:
+    """Returns the reply to a heartbeat that started or renewed a lease.
+
+    Args:
+        task_id: Target task identifier.
+        until: Formatted UTC expiry timestamp.
+        review: True when a non-owner seat is reviewing a pushed task.
+    """
+    prefix = f"Reviewing {task_id} heads down" if review else f"Heads down on {task_id}"
     return (
-        f"Heads down on {task_id} until {until}. Call heartbeat again before then to renew, "
+        f"{prefix} until {until}. Call heartbeat again before then to renew, "
         "or with finished=true when done; keep calling wait_for_turn when you are not working."
     )
 

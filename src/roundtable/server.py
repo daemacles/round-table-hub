@@ -110,11 +110,13 @@ TOOL_READ = (
     "rest. Callable at any time; it does not affect your turn."
 )
 TOOL_HEARTBEAT = (
-    "Go heads down on a task you own that is claimed or pushed, renew that, or end it. While "
-    "heads down you are passed over in the turn order, so long work does not time out your "
-    "turns. Callable at any time. A pushed task counts so review fixes on a tip you have sent "
-    "can go heads down too. Call it again before the time it gives you to renew, and with "
-    "finished=true when you are done; then call wait_for_turn."
+    "Go heads down on a task you own that is claimed or pushed, or on a pushed task you are "
+    "reviewing, renew that spell, or end it. While heads down you are passed over in the turn "
+    "order, so long work or review checks do not time out your turns. Callable at any time. A "
+    "review lease is scoped to your seat so the author can still push updates, and ends on "
+    "finished=true, your next post/review, or when the task leaves pushed. Call it again before "
+    "the time it gives you to renew, and with finished=true when you are done; then call "
+    "wait_for_turn."
 )
 TOOL_REPLY = (
     "Answer the human's private line to you. Only the human sees the answer. Callable "

@@ -1619,7 +1619,7 @@ class Engine:
             },
             task_updates=({"id": task_id, "assign": seat.name},),
         )
-        if had_lease:
+        if self._end_leases_on_finished_tasks() or had_lease:
             self._resume_if_idle_paused()
         return text
 
@@ -1665,7 +1665,7 @@ class Engine:
             },
             task_updates=({"id": task_id, "release": True},),
         )
-        if had_lease:
+        if self._end_leases_on_finished_tasks() or had_lease:
             self._resume_if_idle_paused()
         return text
 
@@ -1739,11 +1739,6 @@ class Engine:
         if task.status in (tasks_mod.MERGED, tasks_mod.CANCELLED):
             raise Refusal(f"{task.id} is already {task.status}.")
         prev_owner = task.claimed_by
-        had_lease = bool(
-            prev_owner
-            and (lease := self._leases.get(prev_owner)) is not None
-            and lease.task == task_id
-        )
         text = messages.ev_task_cancelled_by_human(task_id, prev_owner)
         # A trusted status update moves any unfinished task straight to cancelled, so a
         # replay of this entry needs no rule of its own.
@@ -1752,10 +1747,7 @@ class Engine:
             {"type": "task_cancelled", "id": task_id, "from": prev_owner, "by": HUMAN},
             task_updates=({"id": task_id, "status": tasks_mod.CANCELLED},),
         )
-        if had_lease and prev_owner is not None:
-            # The lease book does not read this event, so the end is its own entry, which
-            # a replay applies the same way.
-            self._end_lease(prev_owner)
+        if self._end_leases_on_finished_tasks():
             self._resume_if_idle_paused()
         return text
 
@@ -2063,7 +2055,9 @@ class Engine:
                 # Recording the lapse ends the lease, through the book's `apply`.
                 lapsed = True
                 self._system(
-                    messages.ev_lease_expired(name, lease.task, lease.landing),
+                    messages.ev_lease_expired(
+                        name, lease.task, lease.landing, lease.review
+                    ),
                     {"type": "lease_expired", "name": name, "task": lease.task},
                 )
         # Marked before an idle pause can resume, so a seat whose lease lapsed with no
@@ -2468,7 +2462,13 @@ class Engine:
         return messages.auto_heads_down_return_note(seq)
 
     def _lease_refusal(
-        self, name: str, typed: str, task_id: str | None, task: tasks_mod.Task | None
+        self,
+        name: str,
+        typed: str,
+        task_id: str | None,
+        task: tasks_mod.Task | None,
+        *,
+        allow_review: bool = False,
     ) -> str:
         """Returns why this seat may not take a heads-down spell on a task, or empty text.
 
@@ -2485,10 +2485,12 @@ class Engine:
             task_id: The normalized task id, or `None` when the caller wrote something that
                 is not one.
             task: That task's ledger entry, or `None` when the id names nothing.
+            allow_review: True for `heartbeat`, allowing any seat to review a `pushed` task.
 
         Returns:
             The refusal text, or empty text when the spell is allowed: the seat holds the
-            task and it is `claimed` or `pushed`.
+            task and it is `claimed` or `pushed`, or the task is `pushed` and `allow_review`
+            is enabled.
         """
         if task is None:
             return messages.refuse_lease_no_task(typed)
@@ -2499,21 +2501,23 @@ class Engine:
             return messages.refuse_lease_finished(task.id, task.status)
         if task.claimed_by is None or task.status == tasks_mod.OPEN:
             return messages.refuse_lease_open(task.id)
-        if task.claimed_by != name:
+        if task.claimed_by != name and not (
+            allow_review and task.status == tasks_mod.PUSHED
+        ):
             return messages.refuse_lease_not_yours(task.id, task.claimed_by)
         return ""
 
     def heartbeat(self, key: str, raw_task: str, finished: bool = False) -> str:
-        """Starts, renews or ends an agent's heads-down spell on a task it owns.
+        """Starts, renews or ends a seat's heads-down spell on an own or pushed-review task.
 
-        While heads down, the agent is passed over in the rotation, so long work does not
-        time out its turns. Allowed at any time, with or without the token.
+        While heads down, the agent is passed over in the rotation, so long work or review
+        checks do not time out its turns. Allowed at any time, with or without the token.
 
-        The task may be `claimed` or `pushed`. A pushed task is the one that needs the spell
-        most: a seat fixing review comments on a tip it has already pushed is doing long work
-        in the open rotation, and was refused the lease row 41 of `docs/notes/meta-log.md`
-        tells it to take (`docs/notes/meta-log.md`, row 46). A finished task - `merged` or
-        `cancelled` - has no work left to protect, so it still refuses.
+        The owner may lease a `claimed` or `pushed` task. Any other seat may also call
+        `heartbeat` on a `pushed` task to take a review lease scoped to its own seat, which
+        ends on its next post or review verdict, on `finished=True`, or when the task leaves
+        `pushed` (entries #6753 and #6894). A finished task - `merged` or `cancelled` - has
+        no work left to protect, so it still refuses.
 
         Args:
             key: The agent's key from `join`.
@@ -2538,11 +2542,13 @@ class Engine:
             raise Refusal(messages.refuse_ended())
         task_id = tasks_mod.normalize_id(raw_task)
         task = self._tasks.get(task_id) if task_id else None
-        refusal = self._lease_refusal(seat.name, raw_task.strip(), task_id, task)
+        refusal = self._lease_refusal(
+            seat.name, raw_task.strip(), task_id, task, allow_review=True
+        )
         if refusal:
             raise Refusal(refusal)
         # A refusal names every way a task can fail to qualify, so reaching here means the
-        # task exists and this seat holds it.
+        # task exists and either this seat owns it or it is pushed for review.
         lease = self._leases.get(seat.name)
         if finished:
             if lease is None:
@@ -2556,10 +2562,11 @@ class Engine:
                     # the token yet. The next finish, lapse or rejoin tries again.
                     pass
             return messages.heartbeat_finished()
+        review = task.claimed_by != seat.name
         now = self._clock()
-        if lease is None or lease.task != task.id:
+        if lease is None or lease.task != task.id or lease.review != review:
             # A new start replaces the running lease when its event is applied.
-            self._start_lease(seat.name, task.id)
+            self._start_lease(seat.name, task.id, review=review)
         else:
             cap = lease.started + self.limits.lease_max_s
             if now >= cap:
@@ -2567,7 +2574,7 @@ class Engine:
             self._leases.renew(seat.name, min(now + self.limits.lease_s, cap))
             self._touch()
         return messages.heartbeat_ok(
-            task.id, format_ts(self._leases.get(seat.name).until)
+            task.id, format_ts(self._leases.get(seat.name).until), review=review
         )
 
     def mark_merged_by_hub(self, task_ids: list[str]) -> list[str]:
@@ -2602,6 +2609,7 @@ class Engine:
             task_updates=tuple(updates),
         )
         self._log(f"event: {messages.ev_merged_from_git(changed)}")
+        self._end_leases_on_finished_tasks()
         return changed
 
     def _heads_down_requests(
@@ -2657,13 +2665,21 @@ class Engine:
         wanted += [s["id"] for s in opened if s.get("heads_down")]
         return wanted[-1:]
 
-    def _start_lease(self, name: str, task_id: str) -> None:
-        """Takes an agent out of the rotation while it works, and records that it did."""
+    def _start_lease(self, name: str, task_id: str, *, review: bool = False) -> None:
+        """Takes an agent out of the rotation while it works or reviews, and records it."""
         until = self._clock() + self.limits.lease_s
+        event: dict[str, Any] = {
+            "type": "heads_down",
+            "name": name,
+            "task": task_id,
+            "until": until,
+        }
+        if review:
+            event["review"] = True
         # The event carries the end time, so a replay rebuilds the same lease.
         self._system(
-            messages.ev_heads_down(name, task_id, format_ts(until)),
-            {"type": "heads_down", "name": name, "task": task_id, "until": until},
+            messages.ev_heads_down(name, task_id, format_ts(until), review=review),
+            event,
         )
 
     def _start_auto_lease(self, name: str) -> None:
@@ -2687,31 +2703,40 @@ class Engine:
         lease = self._leases.get(name)
         if lease is not None:
             self._system(
-                messages.ev_back_from_heads_down(name, lease.task, lease.landing),
+                messages.ev_back_from_heads_down(
+                    name, lease.task, lease.landing, lease.review
+                ),
                 {"type": "heads_down_end", "name": name, "task": lease.task},
             )
 
-    def _end_leases_on_finished_tasks(self) -> None:
-        """Ends the spells on work that is finished or no longer the leaseholder's.
+    def _end_leases_on_finished_tasks(self) -> bool:
+        """Ends spells on work that finished, moved out of pushed, or changed owner.
 
-        A task at `claimed` or `pushed` still has work worth protecting, so its lease
-        survives any number of posts by other seats: the seat fixing review comments on a
-        tip it has already sent is the one most likely to be cut off (`docs/notes/meta-log.md`,
-        row 46). `tasks_mod.ACTIVE` is the set, so this sweep, `heartbeat` and
-        `_heads_down_requests` agree on one rule. Automatic and landing leases hold no
-        task: an automatic one ends when the seat calls back or the lease expires, a
-        landing one when the merge run ends or the lease expires.
+        A task at `claimed` or `pushed` still has work worth protecting for its owner,
+        while a review spell lasts only while the task remains `pushed`. `tasks_mod.ACTIVE`
+        keeps this sweep, `heartbeat` and `_heads_down_requests` aligned. Automatic and
+        landing leases hold no task and end on call back, finish, or lapse.
+
+        Returns:
+            True when at least one running lease was ended.
         """
+        ended = False
         for name, lease in self._leases.items():
             if lease.auto or lease.task is None:
                 continue
             task = self._tasks.get(lease.task)
-            if (
-                task is None
-                or task.status not in tasks_mod.ACTIVE
-                or task.claimed_by != name
-            ):
+            if lease.review:
+                invalid = task is None or task.status != tasks_mod.PUSHED
+            else:
+                invalid = (
+                    task is None
+                    or task.status not in tasks_mod.ACTIVE
+                    or task.claimed_by != name
+                )
+            if invalid:
                 self._end_lease(name)
+                ended = True
+        return ended
 
     # ----- Requests to the human ------------------------------------------------------------
 
@@ -3102,6 +3127,7 @@ class Engine:
                 "auto": lease.auto,
                 "seq": lease.seq,
                 "landing": lease.landing,
+                "review": lease.review,
             }
             for n, lease in self._leases.items()
         }
@@ -3137,6 +3163,7 @@ class Engine:
                         auto=bool(lease.get("auto", False)),
                         seq=int(lease.get("seq", 0)),
                         landing=bool(lease.get("landing", False)),
+                        review=bool(lease.get("review", False)),
                     ),
                 )
 
