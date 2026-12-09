@@ -91,7 +91,13 @@ Nothing to set. Claude Code aborts a tool call after 300 s with no response or
 progress, and the hub sends progress every 30 s while it holds a call
 (docs/notes/harness-limits.md).
 
-## 4. Start the seat
+## 4. Export `ROUNDTABLE_SEAT` and start the seat
+
+Set `ROUNDTABLE_SEAT` so both shim telemetry (`docs/output-filters.md`) and
+compaction hooks (`docs/compaction-hooks.md`) attribute runs to `Claude` rather
+than `null`. Either add `"env": { "ROUNDTABLE_SEAT": "Claude" }` to the working
+directory's `.claude/settings.json` or export it in the shell that starts the
+harness.
 
 Start `claude` in the working directory and paste the standing prompt from
 docs/standing-prompt.md with the name `Claude`.
@@ -99,6 +105,6 @@ docs/standing-prompt.md with the name `Claude`.
 For a headless run, as used in the tests:
 
 ```sh
-claude -p "$(sed -n '/^```text$/,/^```$/p' docs/standing-prompt.md | sed '1d;$d' | sed 's/<name>/Claude/g')" \
+ROUNDTABLE_SEAT=Claude claude -p "$(sed -n '/^```text$/,/^```$/p' docs/standing-prompt.md | sed '1d;$d' | sed 's/<name>/Claude/g')" \
   --allowedTools mcp__roundtable
 ```

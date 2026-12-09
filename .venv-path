@@ -1,0 +1,4 @@
+# Directories prepended to PATH while this project's venv is active.
+# One per line, relative to the repository root. Blank lines and lines
+# starting with # are ignored.
+scripts/shims
