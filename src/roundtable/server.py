@@ -1025,6 +1025,7 @@ class Hub:
             "holder": s.holder,
             "deadline": _deadline_text(s.deadline) if s.deadline else None,
             "pause_reason": s.pause_reason,
+            "pause_for_work": s.pause_for_work,
             "pause_pending": s.pause_pending,
             "roster": s.roster,
             "last_seq": s.last_seq,

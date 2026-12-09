@@ -234,6 +234,8 @@ class Status:
         restart: The open restart proposal, with who made it, in which entry, why, who has
             accepted and who has still to answer; `None` when there is none.
         focus: High-level focus note set by the human for injection into each agent turn.
+        pause_for_work: Whether the pause only waits on heads-down work, which resumes the
+            session by itself, so the human client raises no alert for it.
     """
 
     state: State
@@ -251,6 +253,7 @@ class Status:
     tasks: list[dict[str, Any]] = field(default_factory=list)
     restart: dict[str, Any] | None = None
     focus: str = ""
+    pause_for_work: bool = False
 
 
 @dataclass
@@ -357,6 +360,8 @@ class Engine:
         # Why a pending pause was requested, when the hub rather than the human requested it.
         self._pending_reason: str | None = None
         self._pause_reason = ""
+        # Whether the current pause only waits on heads-down work; see `Status`.
+        self._pause_for_work = False
         # The seat that will get the token when a pause ends; None means the first seat.
         self._resume_to: str | None = None
         self._tally = tally_mod.RoundTally(HUMAN)
@@ -1685,6 +1690,7 @@ class Engine:
         self._idle_pause = False
         self._state = State.RUNNING
         self._pause_reason = ""
+        self._pause_for_work = False
         for seat in self._seats:
             seat.timeouts = 0
         self._system(messages.ev_resumed(), {"type": "resume"})
@@ -2313,6 +2319,7 @@ class Engine:
             holder=self._holder,
             deadline=self._deadline,
             pause_reason=self._pause_reason,
+            pause_for_work=self._pause_for_work,
             pause_pending=self._pause_pending,
             goal=self._goal,
             roster=[
@@ -3639,6 +3646,13 @@ class Engine:
         self._pause_pending = False
         self._pending_reason = None
         self._pause_reason = reason
+        # Heads-down work brings the table back by itself, so the human is not called
+        # for a pause that only waits on it (Jim, transcript entry 7604).
+        self._pause_for_work = reason in (
+            messages.reason_waiting_for_auto_heads_down(),
+            messages.reason_waiting_for_heads_down(),
+            messages.reason_all_heads_down(),
+        )
         self._holder = None
         self._turn_started = None
         self._deadline = None

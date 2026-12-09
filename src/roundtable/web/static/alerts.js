@@ -127,6 +127,23 @@ export function phoneNotifyNoteText(settings, status = {}) {
 }
 
 /**
+ * Decides whether a status change calls the human back with a pause chime and notification.
+ *
+ * Only the edge into a pause counts, and not a pause that waits only on heads-down work,
+ * because that work resumes the session by itself (Jim, transcript entry 7604).
+ *
+ * @param {string|null} previous The state name the last status had, or `null` before the
+ *     first status after a load.
+ * @param {string} stateName The state name of the status just received.
+ * @param {object} status The status just received; `pause_for_work` is read from it.
+ * @returns {boolean} Whether to raise the pause alert.
+ */
+export function shouldAlertPause(previous, stateName, status) {
+  if (previous === null || previous === "paused" || stateName !== "paused") return false;
+  return !(status && status.pause_for_work);
+}
+
+/**
  * Creates the alerts controller managing audio chimes, desktop notifications, and phone pings.
  *
  * Tracks the previous session state and open ask set privately so initial catch-up statuses never
@@ -457,7 +474,7 @@ export function createAlertsController({ els, fetchImpl = null }) {
   function syncFromStatus(s, stateName) {
     const previous = lastStateName;
     lastStateName = stateName;
-    if (previous !== null && previous !== "paused" && stateName === "paused") {
+    if (shouldAlertPause(previous, stateName, s)) {
       raiseAlert("Round table paused", s.pause_reason || "The session is paused.", CHIME_PAUSE);
     }
     const openAsks = Array.isArray(s.asks) ? s.asks : [];
