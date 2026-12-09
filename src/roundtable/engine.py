@@ -433,7 +433,9 @@ class Engine:
 
         Joining under a name already seated reclaims that seat and issues a new key; the old
         key stops working. A new agent joining a running session takes the last seat and
-        starts taking turns in the next round.
+        starts taking turns in the next round. One joining while paused enters the current
+        round when no turn has been taken in it or no current-round seat remains, and
+        resumes a pause waiting for a seat to return.
 
         Args:
             name: Unique participant name, such as `claude`. Not the human's or the hub's name.
@@ -522,7 +524,14 @@ class Engine:
         else:
             if len(self._seats) >= self.limits.max_seats:
                 raise Refusal(messages.refuse_full(self.limits.max_seats))
-            enters = 1 if self._state is State.LOBBY else self._round + 1
+            if self._state is State.LOBBY:
+                enters = 1
+            elif self._state is State.PAUSED and (
+                not self._tally.took_turn or not self._rotation()
+            ):
+                enters = max(self._round, 1)
+            else:
+                enters = self._round + 1
             seat = Seat(name, description, key, enters, last_seen=self._clock())
             self._seats.append(seat)
             report, place = self._place_head(name, head)
@@ -542,6 +551,7 @@ class Engine:
                     **self._head_fields(head, report),
                 },
             )
+            self._resume_if_idle_paused()
         skipped = None
         if start_seq is None:
             start_seq = seat.cursor + 1 if rejoined else 1
@@ -1495,14 +1505,14 @@ class Engine:
             raise Refusal(messages.refuse_not_paused(self._state))
         self._remove_leavers()
         rotation = self._rotation()
+        next_round: int | None = None
+        if not rotation and self._seats:
+            # Every remaining seat joined for a later round; step directly to the first
+            # round that has a seat so resuming cannot deadlock on an empty round.
+            next_round = min(s.enters_round for s in self._seats)
+            rotation = [s.name for s in self._seats if s.enters_round <= next_round]
         if not rotation:
             raise Refusal(messages.refuse_no_seats())
-        self._reshuffle = True
-        if not self._tally.took_turn:
-            # No one has spoken this round, so it can start afresh from a random seat.
-            self._pick_first()
-            rotation = self._rotation()
-            self._resume_to = rotation[0]
         absent = self._absent()
         dropped = self._timed_out()
         present = [
@@ -1512,6 +1522,21 @@ class Engine:
         ]
         if not present:
             raise Refusal(messages.refuse_all_heads_down())
+        if next_round is not None:
+            self._round = next_round
+            self._tally.begin(self._round)
+            self._resume_to = None
+        self._reshuffle = True
+        if not self._tally.took_turn:
+            # No one has spoken this round, so it can start afresh from a random seat.
+            self._pick_first()
+            rotation = self._rotation()
+            self._resume_to = rotation[0]
+            present = [
+                n
+                for n in rotation
+                if n not in self._leases and n not in absent and n not in dropped
+            ]
         target = self._resume_to if self._resume_to in present else present[0]
         self._idle_pause = False
         self._state = State.RUNNING
@@ -2334,6 +2359,12 @@ class Engine:
         if not waiting and took_turn:
             # Every seat has had its turn: the round ended just before the restart.
             engine._round += 1
+            engine._tally.begin(engine._round)
+            waiting = engine._rotation()
+        elif not rotation and engine._seats:
+            # Every remaining seat joined for a later round; step directly to the first
+            # round that has a seat so the restored session is not stuck in an empty round.
+            engine._round = min(s.enters_round for s in engine._seats)
             engine._tally.begin(engine._round)
             waiting = engine._rotation()
         engine._resume_to = waiting[0] if waiting else None
