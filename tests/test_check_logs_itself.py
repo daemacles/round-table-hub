@@ -110,5 +110,6 @@ def test_a_gate_run_through_uv_is_logged_and_filtered_as_the_gate() -> None:
     # Machine-readable output is never filtered, and a file merely named alike is no gate.
     assert filters.gate_tool("uv", ["run", "scripts/ui_check.py", "--json"]) == "uv"
     assert filters.gate_tool("uv", ["run", "other/check.py"]) == "uv"
-    assert filters.gate_tool("uv", ["run", "pytest"]) == "uv"
+    # A test run is no gate script, but has a filter of its own since entry 7441.
+    assert filters.gate_tool("uv", ["run", "pytest"]) == "pytest"
     assert filters.gate_tool("git", ["scripts/check.py"]) == "git"

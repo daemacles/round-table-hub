@@ -642,3 +642,143 @@ def test_quiet_and_repeated_and_missing_runs_carry_their_tags(
     assert [r["retry"] for r in records[:3]] == [False, True, False]
     assert records[0]["empty"] is True
     assert records[3]["refused"] is True
+
+
+# A failing pytest run as `-q` prints it: progress, a traceback with source lines,
+# captured output, and the short summary. Only the lines that name or locate a failure
+# are actionable (Jim, transcript entry 7441).
+_FAILING_RUN = (
+    "..F.                                                       [100%]\n"
+    "=================================== FAILURES ===================================\n"
+    "_________________________________ test_adds __________________________________\n"
+    "\n"
+    "    def test_adds() -> None:\n"
+    "        total = add(1, 2)\n"
+    ">       assert total == 4\n"
+    "E       assert 3 == 4\n"
+    "\n"
+    "tests/test_math.py:12: AssertionError\n"
+    "----------------------------- Captured stdout call -----------------------------\n"
+    "debugging chatter that nobody needs\n"
+    "=========================== short test summary info ============================\n"
+    "FAILED tests/test_math.py::test_adds - assert 3 == 4\n"
+    "1 failed, 3 passed in 0.12s\n"
+)
+
+
+def test_a_passing_test_run_shows_only_its_tally() -> None:
+    summary, details = tool_filters.filter_pytest("....  [100%]\n4 passed in 0.10s\n", 0)
+    assert (summary, details) == ("4 passed in 0.10s", ())
+
+
+def test_a_failing_test_run_keeps_what_names_and_locates_each_failure() -> None:
+    summary, details = tool_filters.filter_pytest(_FAILING_RUN, 1)
+    assert summary == "1 failed, 3 passed in 0.12s"
+    assert details == (
+        "E       assert 3 == 4",
+        "tests/test_math.py:12: AssertionError",
+        "FAILED tests/test_math.py::test_adds - assert 3 == 4",
+    )
+
+
+def test_an_async_failure_keeps_the_error_inside_its_exception_group() -> None:
+    # An async test's task group wraps the assertion in exception groups; pytest prints it
+    # behind `|` gutters, with no `E` line, so only this rule keeps the cause.
+    grouped = (
+        "  + Exception Group Traceback (most recent call last):\n"
+        '  |   File "/repo/tests/test_hub.py", line 70, in test_live\n'
+        "  | ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)\n"
+        "  +-+---------------- 1 ----------------\n"
+        "    | Traceback (most recent call last):\n"
+        '    |   File "/repo/tests/test_hub.py", line 72, in test_live\n'
+        "    |     assert 'x' in reply\n"
+        '    |   File "/repo/.venv/lib/python3.14/site-packages/anyio/x.py", line 9, in f\n'
+        "    | AssertionError: assert 'x' in 'y'\n"
+        "    +------------------------------------\n"
+        "FAILED tests/test_hub.py::test_live\n"
+        "1 failed, 9 passed in 1.00s\n"
+    )
+    summary, details = tool_filters.filter_pytest(grouped, 1)
+    assert summary == "1 failed, 9 passed in 1.00s"
+    assert details == (
+        'File "/repo/tests/test_hub.py", line 72, in test_live',
+        "AssertionError: assert 'x' in 'y'",
+        "FAILED tests/test_hub.py::test_live",
+    )
+
+
+def test_a_failed_run_with_nothing_recognisable_is_shown_whole() -> None:
+    # A crash before any test ran has no FAILED line; hiding it would hide the cause.
+    crash = "ImportError while loading conftest 'tests/conftest.py'.\nNo module named x\n"
+    summary, details = tool_filters.filter_pytest(crash, 4)
+    assert summary == "failed (exit 4)"
+    assert details == (
+        "ImportError while loading conftest 'tests/conftest.py'.",
+        "No module named x",
+    )
+
+
+@pytest.mark.parametrize(
+    ("tool", "args", "logged"),
+    [
+        ("uv", ["run", "pytest", "-q", "-n", "12"], "pytest"),
+        ("uv", ["run", "--frozen", "pytest", "-q"], "pytest"),
+        ("uv", ["run", "python", "-m", "pytest", "tests/x.py"], "pytest"),
+        ("uv", ["run", "python3.12", "-m", "pytest"], "pytest"),
+        ("pytest", ["-q"], "pytest"),
+        # Runs whose whole output is the point, or that need a live terminal.
+        ("uv", ["run", "pytest", "--collect-only", "-q"], "uv"),
+        ("uv", ["run", "pytest", "-v"], "uv"),
+        ("pytest", ["--pdb"], tool_filters.PYTEST_WHOLE),
+        # Not a test run at all.
+        ("uv", ["run", "ruff", "check", "src"], "uv"),
+        ("uv", ["run", "python", "-c", "print(1)"], "uv"),
+        ("uv", ["sync"], "uv"),
+    ],
+)
+def test_test_runs_are_routed_to_the_pytest_filter(
+    tool: str, args: list[str], logged: str
+) -> None:
+    routed = tool_filters.gate_tool(tool, args)
+    assert routed == logged
+    assert (routed in tool_filters.KNOWN_FILTERS) == (logged == "pytest")
+
+
+def test_a_shimmed_failing_test_run_prints_only_actionable_lines(tmp_path: Path) -> None:
+    """Through the real shim, the traceback source and captured output are dropped."""
+    real_bin = tmp_path / "real_bin"
+    real_bin.mkdir()
+    (tmp_path / "out.txt").write_text(_FAILING_RUN, encoding="utf-8")
+    fake = real_bin / "pytest"
+    fake.write_text(
+        f"#!/usr/bin/env bash\ncat {tmp_path / 'out.txt'}\nexit 1\n", encoding="utf-8"
+    )
+    fake.chmod(0o755)
+    log_path = tmp_path / "noise.jsonl"
+    env = _isolated_env()
+    env["PATH"] = (
+        f"{SCRIPTS_DIR / 'shims'}{os.pathsep}{real_bin}{os.pathsep}{env.get('PATH', '')}"
+    )
+    env["ROUNDTABLE_NOISE_LOG"] = str(log_path)
+
+    done = subprocess.run(
+        ["pytest", "-q"], env=env, capture_output=True, text=True, check=False
+    )
+    lines = done.stdout.splitlines()
+    assert done.returncode == 1
+    assert lines[:4] == [
+        "1 failed, 3 passed in 0.12s",
+        "E       assert 3 == 4",
+        "tests/test_math.py:12: AssertionError",
+        "FAILED tests/test_math.py::test_adds - assert 3 == 4",
+    ]
+    assert "debugging chatter" not in done.stdout
+    assert "def test_adds" not in done.stdout
+    # The last line still names the failure and where the whole output went.
+    saved = tmp_path / ".tool-last-pytest.log"
+    assert "tests/test_math.py::test_adds" in lines[-1]
+    assert str(saved) in lines[-1]
+    assert saved.read_text(encoding="utf-8") == _FAILING_RUN
+    record = _read_noise(log_path)[-1]
+    assert record["tool"] == "pytest"
+    assert record["filtered"] is True

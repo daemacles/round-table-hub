@@ -76,6 +76,26 @@ likewise `restore_check` and `check` (`GATE_SCRIPTS` in
 `scripts/tool_filters.py`). A gate run with `--json` stays `uv`, so its
 machine-readable output is never filtered.
 
+A test run is recorded and filtered as `pytest`, whether it is started as
+`uv run pytest`, as `uv run python -m pytest` or as a bare `pytest`. Context
+is the cost the shims exist to cut, so a passing run shows only its tally line
+and a failing run only what names and locates each failure (Jim, transcript
+entry 7441). On a failure the filter keeps:
+
+- each `FAILED` and `ERROR` line;
+- each `E` line, which says what went wrong;
+- each traceback location, such as `tests/test_x.py:12: AssertionError`;
+- for an async test that failed inside an exception group, the innermost
+  error and the last frame in this repository's code.
+
+It drops progress dots, source lines, captured output and frames in
+third-party code. A failed run with none of those lines, such as a crash at
+collection, is shown whole, and the last line still names every failed test
+with the file that holds the whole output. A run that lists tests, asks for
+verbose or uncaptured output, asks for help or starts the debugger is shown
+whole, because its output is the point or it needs a live terminal
+(`_PYTEST_UNFILTERED` in `scripts/tool_filters.py`).
+
 ## Daily and weekly noise report
 
 Inspect `.tool-noise.jsonl` with:

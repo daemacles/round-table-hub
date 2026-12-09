@@ -155,6 +155,64 @@ def filter_land(output: str, code: int) -> tuple[str, tuple[str, ...]]:
     return summary, details
 
 
+# A traceback's location line, such as `tests/test_x.py:12: AssertionError`, which says
+# where a failure happened when the `E` lines only say what.
+_PYTEST_LOCATION_RE = re.compile(r"^\S+\.py:\d+: \S")
+# Inside an exception group, which an async test's task group raises, pytest prints the
+# real error on a line behind `|` gutters rather than as an `E` line. The pattern matches
+# the exception there, `| AssertionError: ...`, and leaves out the groups that wrap it.
+_GROUP_LEAF_RE = re.compile(r"^[\s|]*\|\s+((?![\w.]*ExceptionGroup:)[A-Za-z_][\w.]*: .*)$")
+# A frame inside an exception group, `| File "path", line N, in name`, with the path.
+_GROUP_FRAME_RE = re.compile(r'^[\s|]*\|\s+(File "([^"]+)", line \d+, in .*)$')
+# Where third-party and standard-library frames live; the frame worth showing is the
+# last one outside them, in this repository's own code.
+_FOREIGN_FRAME = re.compile(r"site-packages|/usr/lib/|/lib/python\d")
+
+
+def filter_pytest(output: str, code: int) -> tuple[str, tuple[str, ...]]:
+    """Reduces a test run to its tally, and on failure to what names and locates each one.
+
+    Context is what a seat spends reading output, so a passing run shows one line and a
+    failing run shows only the lines a fix starts from (Jim, transcript entry 7441).
+
+    Args:
+        output: Combined stdout and stderr of a pytest run.
+        code: The run's exit status.
+
+    Returns:
+        The tally line, and on failure each `FAILED` or `ERROR` line, each `E` line, each
+        traceback location, and for an exception group its innermost error with the last
+        frame in this repository's code, in the order pytest printed them. A failed run with none of
+        those, such as a crash at collection, keeps every line but the progress dots, so
+        the filter never hides why a run failed.
+    """
+    summary, _ = check_mod.filter_pytest_output(output, code)
+    if code == 0:
+        return summary, ()
+    kept: list[str] = []
+    rest: list[str] = []
+    own_frame = ""
+    for line in check_mod._clean_lines(output):
+        if check_mod._PYTEST_PROGRESS_RE.match(line):
+            continue
+        rest.append(line)
+        if check_mod._PYTEST_SUMMARY_RE.match(line):
+            continue
+        if line.startswith(("FAILED ", "ERROR ", "E   ")) or _PYTEST_LOCATION_RE.match(line):
+            kept.append(line)
+            continue
+        frame = _GROUP_FRAME_RE.match(line)
+        if frame is not None:
+            if not _FOREIGN_FRAME.search(frame.group(2)):
+                own_frame = frame.group(1)
+            continue
+        leaf = _GROUP_LEAF_RE.match(line)
+        if leaf is not None:
+            kept.extend([own_frame, leaf.group(1)] if own_frame else [leaf.group(1)])
+            own_frame = ""
+    return summary, tuple(kept if kept else rest)
+
+
 def filter_passthrough(
     tool: str, output: str, code: int
 ) -> tuple[str, tuple[str, ...]]:
@@ -176,6 +234,7 @@ KNOWN_FILTERS: dict[str, Callable[[str, int], tuple[str, tuple[str, ...]]]] = {
     "ui_check": filter_ui_check,
     "restore_check": filter_restore_check,
     "land": filter_land,
+    "pytest": filter_pytest,
 }
 
 
@@ -190,6 +249,63 @@ GATE_SCRIPTS: dict[str, str] = {
 }
 
 
+# Test-run options whose output is the point of the run, or that need a live terminal, so
+# a run using any of them is shown whole: listings, verbose and uncaptured runs, help, and
+# the interactive debugger, which would wait for input the filter never shows.
+_PYTEST_UNFILTERED = frozenset(
+    {
+        "--collect-only",
+        "--co",
+        "-v",
+        "-vv",
+        "-vvv",
+        "--verbose",
+        "-s",
+        "--capture=no",
+        "-h",
+        "--help",
+        "--version",
+        "-V",
+        "--fixtures",
+        "--markers",
+        "--setup-plan",
+        "--pdb",
+        "--trace",
+    }
+)
+# The name a bare test run that must be shown whole is logged as: not in `KNOWN_FILTERS`.
+PYTEST_WHOLE = "pytest-whole"
+# A Python interpreter's name, such as `python`, `python3` or `python3.12`.
+_PYTHON_NAME = re.compile(r"^python(?:3(?:\.\d+)?)?$")
+
+
+def _pytest_args(tool: str, args: Sequence[str]) -> list[str] | None:
+    """Returns the arguments a command passes to pytest, or `None` when it runs no pytest.
+
+    Args:
+        tool: The command the shim caught.
+        args: Its arguments.
+
+    Returns:
+        What follows `pytest` for a bare `pytest`, for `uv run pytest`, and for `uv run`
+        with an interpreter and `-m pytest`; `None` for anything else. Options before the
+        command that `uv run` takes are skipped, so one that takes a separate value can
+        hide the command, which leaves the run unfiltered rather than wrongly filtered.
+    """
+    if tool == "pytest":
+        return list(args)
+    if tool != "uv" or not args or args[0] != "run":
+        return None
+    rest = list(args[1:])
+    while rest and rest[0].startswith("-"):
+        rest.pop(0)
+    if rest and rest[0] in ("pytest", "py.test"):
+        return rest[1:]
+    if len(rest) >= 3 and _PYTHON_NAME.match(rest[0]) and rest[1:3] == ["-m", "pytest"]:
+        return rest[3:]
+    return None
+
+
 def gate_tool(tool: str, args: Sequence[str]) -> str:
     """Returns the name a shimmed command is logged and filtered as.
 
@@ -198,10 +314,18 @@ def gate_tool(tool: str, args: Sequence[str]) -> str:
         args: Its arguments.
 
     Returns:
-        The gate's own name when `uv` runs one of `GATE_SCRIPTS` from `scripts/`, else
-        `tool`. A gate asked for `--json` keeps `uv`, so its machine-readable output is
-        never filtered.
+        `pytest` for a test run, so its output is filtered. A test run with an option in
+        `_PYTEST_UNFILTERED` is shown whole: it keeps `uv`, and a bare one becomes
+        `PYTEST_WHOLE`. When `uv` runs one of `GATE_SCRIPTS` from `scripts/`, the gate's
+        own name; else `tool`. A gate asked for `--json` keeps `uv`, so its
+        machine-readable output is never filtered.
     """
+    test_args = _pytest_args(tool, args)
+    if test_args is not None:
+        if _PYTEST_UNFILTERED.isdisjoint(test_args):
+            return "pytest"
+        # A bare `pytest` caught by its shim would otherwise keep the filter's own name.
+        return PYTEST_WHOLE if tool == "pytest" else tool
     if tool != "uv" or "--json" in args:
         return tool
     for arg in args:
@@ -533,6 +657,46 @@ def _run_passthrough_streaming(
     return out_text, err_text, code
 
 
+def _run_filtered(
+    tool: str,
+    argv: Sequence[str],
+    log_path: Path,
+    *,
+    cwd: Path | None,
+    now: datetime | None,
+    env: Mapping[str, str],
+) -> tuple[ToolReport, str]:
+    """Runs a command under its registered filter and keeps its raw output for the footer.
+
+    Args:
+        tool: A name in `KNOWN_FILTERS`.
+        argv: Exact executable and arguments to run.
+        log_path: Telemetry log appended to.
+        cwd: Working directory for the child, or `None` for the current one.
+        now: Timestamp for the log entry, or `None` for the current time.
+        env: The child's environment.
+
+    Returns:
+        The recorded report and the run's whole combined output.
+    """
+    try:
+        done = subprocess.run(
+            list(argv),
+            cwd=str(cwd) if cwd is not None else None,
+            env=dict(env),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            check=False,
+        )
+        output, code = done.stdout or "", done.returncode
+    except OSError as exc:
+        output, code = f"{argv[0]}: {exc}\n", 127
+    report = build_report(tool, output, code, argv=" ".join(argv))
+    append_noise_log(log_path, report, now=now)
+    return report, output
+
+
 def run_wrapped(
     tool: str,
     argv: Sequence[str],
@@ -639,8 +803,15 @@ def run_shim(
         return report, "", "" if stream_err is not None else err_text
     cmd = [real_bin, *args]
     if logged in KNOWN_FILTERS:
-        report = run_wrapped(logged, cmd, log_path, cwd=cwd, now=now, env=clean_env)
-        return report, format_text(report), ""
+        report, output = _run_filtered(logged, cmd, log_path, cwd=cwd, now=now, env=clean_env)
+        text = format_text(report)
+        # A filtered test run keeps the closing line naming every failure and the file
+        # holding the whole output, so nothing the filter dropped is out of reach.
+        if report.code != 0 and _PYTEST_FAILURE.search(output):
+            text += failure_footer(
+                tool, output, report.code, save_last_output(log_path, tool, output)
+            )
+        return report, text, ""
     out_text, err_text, code = _run_passthrough_streaming(
         cmd, cwd=cwd, env=clean_env, stream_out=stream_out, stream_err=stream_err
     )
