@@ -86,14 +86,12 @@ def _checked(proc: subprocess.CompletedProcess[str], what: str) -> str:
     return proc.stdout.strip()
 
 
-def _tree_from_index(repo: Path, fill: Sequence[Sequence[str]], seed: Path | None) -> str:
+def _tree_from_index(repo: Path, fill: Sequence[Sequence[str]]) -> str:
     """Builds a tree in a throwaway index, drops `jim/`, and returns its hash.
 
     Args:
         repo: Any worktree of the repository.
         fill: Git argument lists run in order against the throwaway index to load it.
-        seed: An index file copied in first so unchanged files reuse their cached
-            stat data, or `None` to start empty.
 
     Returns:
         The full hash of the written tree; its objects are stored in the repository.
@@ -106,9 +104,12 @@ def _tree_from_index(repo: Path, fill: Sequence[Sequence[str]], seed: Path | Non
     """
     tmp = Path(tempfile.mkdtemp(prefix="rt-receipt-"))
     try:
+        # The index starts empty, never as a copy of the real one: a copied index carries
+        # cached file stats, and a same-size edit inside the same second matches them, so
+        # git would reuse the old content's hash and the key would name a tree nobody
+        # tested (the failed landing at transcript entry 7569). Hashing every file costs
+        # tens of milliseconds.
         index = tmp / "index"
-        if seed is not None and seed.is_file():
-            shutil.copyfile(seed, index)
         env = {**os.environ, "GIT_INDEX_FILE": str(index)}
         for args in fill:
             _checked(_git(repo, *args, env=env), f"git {args[0]}")
@@ -142,7 +143,7 @@ def tree_without_jim(repo: Path, rev: str) -> str:
     commit = _checked(
         _git(repo, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"), f"resolve {rev}"
     )
-    return _tree_from_index(repo, [["read-tree", commit]], seed=None)
+    return _tree_from_index(repo, [["read-tree", commit]])
 
 
 def worktree_tree_without_jim(repo: Path) -> str:
@@ -164,8 +165,7 @@ def worktree_tree_without_jim(repo: Path) -> str:
     Raises:
         ValueError: A git step failed.
     """
-    seed = Path(_checked(_git(repo, "rev-parse", "--path-format=absolute", "--git-path", "index"), "git rev-parse"))
-    return _tree_from_index(repo, [["add", "-A", "--", "."]], seed=seed)
+    return _tree_from_index(repo, [["add", "-A", "--", "."]])
 
 
 def write(repo: Path, tree: str, receipt: Mapping[str, Any]) -> str:

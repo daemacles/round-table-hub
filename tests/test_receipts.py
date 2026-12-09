@@ -9,6 +9,7 @@ run writes one. `land.sh`'s use of receipts is tested with the rest of that scri
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -103,6 +104,22 @@ def test_the_working_tree_key_matches_the_commit_of_the_same_content(repo: Path)
     git(repo, "commit", "-q", "-m", "commit what was tested")
     assert before == receipts.tree_without_jim(repo, "HEAD")
     (repo / "app.py").write_text("x = 4\n")
+    assert receipts.worktree_tree_without_jim(repo) != before
+
+
+def test_the_working_tree_key_sees_an_edit_that_file_stats_cannot(repo: Path) -> None:
+    # A same-size edit inside the same second leaves a file's size and times as git cached
+    # them, so a key built from cached stats names the old content; that raced a landing at
+    # transcript entry 7569. Pinning the time and ignoring ctime makes the race certain.
+    git(repo, "config", "core.trustctime", "false")
+    app = repo / "app.py"
+    app.write_text("x = 3\n")
+    os.utime(app, (1_700_000_000, 1_700_000_000))
+    git(repo, "add", "app.py")
+    git(repo, "commit", "-q", "-m", "pin the stats")
+    before = receipts.worktree_tree_without_jim(repo)
+    app.write_text("x = 4\n")
+    os.utime(app, (1_700_000_000, 1_700_000_000))
     assert receipts.worktree_tree_without_jim(repo) != before
 
 
