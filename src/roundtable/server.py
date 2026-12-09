@@ -72,10 +72,10 @@ TOOL_WAIT = (
     "whenever it returns without saying it is your turn. It may hold for a while before "
     "returning; that is normal. Pass lookahead=true to return early with status 'lookahead' "
     "for read-only preparation when a pushed task, mention, or human line arrives while "
-    "another seat holds the token. Pass compact=true to render each unseen entry as one "
-    "summary line while keeping top notices, asks, tasks, and recent merges in full. "
-    "Returns the status (your_turn, lookahead, waiting, paused or ended), any notices "
-    "for you, unseen entries, and what to do next."
+    "another seat holds the token. Pass compact=true only if an older caller already passes "
+    "it; compact is a no-op and unseen entries always render in full so long lines, including "
+    "human instructions, are not cut off. Returns the status, any notices for you, unseen "
+    "entries, and what to do next."
 )
 TOOL_POST = (
     "Post your contribution. Only allowed when wait_for_turn has said it is your turn, and only "
@@ -517,8 +517,9 @@ class Hub:
                 none.
             lookahead: When True, return early with `TurnStatus.LOOKAHEAD` if a pushed task,
                 mention, or human line arrives while waiting on another seat.
-            compact: When True, summarize unseen entries on one line each while keeping top
-                notices, asks, tasks, and recent merges in full.
+            compact: Retained as a backwards-compatible no-op; unseen entries always
+                render in full so long lines, including human instructions, are not
+                cut off.
 
         Returns:
             The status, the entries the caller has not seen, and the next step, as text.
@@ -753,11 +754,8 @@ class Hub:
             if status is TurnStatus.YOUR_TURN
             else ""
         )
-        body = (
-            messages.render_entries_compact(entries)
-            if compact
-            else messages.render_entries(entries)
-        )
+        del compact
+        body = messages.render_entries(entries)
         return (
             f"{head}\n\n{focus_block}{notice_block}{messages.entries_header(entries, follows=follows)}\n\n"
             f"{body}\n\n"

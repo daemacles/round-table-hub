@@ -23,7 +23,7 @@ from roundtable.limits import Limits
 def test_for_you_banner_appears_before_entries_and_compact_wait_summarizes(
     tmp_path: Path,
 ) -> None:
-    """Actionable notices lead wait_for_turn before New entries, and compact shrinks entries."""
+    """Actionable notices lead wait_for_turn before New entries, and compact=True is a no-op."""
     anyio.run(_live_banner_and_compact, tmp_path)
 
 
@@ -47,8 +47,12 @@ async def _live_banner_and_compact(tmp_path: Path) -> None:
             assert ok, open_reply
             assert "Opened: T1, T2." in open_reply
 
-            # Consume b's first wait, then send a long post that mentions and reviews a.
+            # Consume b's first wait, then send a long human line plus a long post that mentions and reviews a.
             assert "status: your_turn" in await b.wait()
+            long_human = (
+                "Human instruction prefix that exceeds 140 chars " + ("extra context " * 12)
+            ).strip()
+            assert hub.human(long_human)["ok"]
             long_body = "Header line of a long post, see #1\n" + ("detail line " * 40)
             ok, plain_reply = await b.call(
                 "post",
@@ -69,9 +73,8 @@ async def _live_banner_and_compact(tmp_path: Path) -> None:
                 compact_wait.index("For you:") : compact_wait.index("New entries:")
             ]
             assert "b requested changes on your T1." in banner
-            assert "Header line of a long post" in compact_wait
-            assert f"({len(long_body)} chars):" in compact_wait
-            assert "detail line detail line" not in compact_wait
+            assert long_human in compact_wait
+            assert long_body in compact_wait
             assert "Tasks not yet merged:" in compact_wait
             assert "Next:" in compact_wait
     finally:
