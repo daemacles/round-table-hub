@@ -27,7 +27,10 @@ from roundtable.engine import HUMAN
 from roundtable.entry import Entry
 from roundtable.web import STATIC_DIR
 
-_IMPORT_LINE_RE = re.compile(r"^import\s+[^;\n]+;\s*$", re.MULTILINE)
+_IMPORT_LINE_RE = re.compile(
+    r"^import\s+(?:(?:\{[\s\S]*?\}|[^;\n]+?)\s+from\s+)?['\"][^'\n]+['\"];?\s*$",
+    re.MULTILINE,
+)
 _EXPORT_PREFIX_RE = re.compile(
     r"^export\s+(?=(?:async\s+)?function\b|const\b|let\b|var\b|class\b)",
     re.MULTILINE,

@@ -227,10 +227,36 @@ def test_render_conditionally_inlines_katex_and_mermaid() -> None:
     assert len(rich) > 2_000_000
 
 
-def test_inlined_javascript_passes_node_check(tmp_path: Path) -> None:
-    """Every executable inline script block parses cleanly under node --check."""
+def test_flatten_es_module_strips_multiline_imports_and_exports() -> None:
+    """Multi-line ES imports and exports are stripped so classic-script parsing succeeds."""
+    sample = (
+        'import {\n  el,\n  storageGet,\n} from "./dom.js";\n'
+        'import { formatTime } from "./time.js";\n'
+        "export const X = 1;\n"
+        "export function greet() { return X; }\n"
+    )
+    flattened = replay_html.flatten_es_module(sample)
+    assert "import " not in flattened
+    assert "export " not in flattened
+
+    if shutil.which("node") is not None:
+        wrapped_ok = f'(() => {{\n"use strict";\n{flattened}\n}})();'
+        wrapped_bad = f'(() => {{\n"use strict";\n{sample}\n}})();'
+        vm_cmd = [
+            "node",
+            "-e",
+            'const fs = require("fs"), vm = require("vm"); new vm.Script(fs.readFileSync(0, "utf8"));',
+        ]
+        assert subprocess.run(vm_cmd, input=wrapped_ok, check=False, capture_output=True, text=True).returncode == 0
+        bad_proc = subprocess.run(vm_cmd, input=wrapped_bad, check=False, capture_output=True, text=True)
+        assert bad_proc.returncode != 0
+        assert "import" in bad_proc.stderr
+
+
+def test_inlined_javascript_parses_as_classic_script(tmp_path: Path) -> None:
+    """Every executable inline script block parses as classic non-module JS under vm.Script."""
     if shutil.which("node") is None:
-        pytest.skip("node is required to syntax-check generated inline JavaScript")
+        pytest.skip("node is required to parse generated inline JavaScript")
 
     entries = [
         _make_entry(1, speaker="jim", text="Check $x^2$ and diagram."),
@@ -251,12 +277,17 @@ def test_inlined_javascript_passes_node_check(tmp_path: Path) -> None:
         js_file = tmp_path / f"inline_{idx}.js"
         js_file.write_text(body, encoding="utf-8")
         proc = subprocess.run(
-            ["node", "--check", str(js_file)],
+            [
+                "node",
+                "-e",
+                'const fs = require("fs"), vm = require("vm"); new vm.Script(fs.readFileSync(process.argv[1], "utf8"));',
+                str(js_file),
+            ],
             check=False,
             capture_output=True,
             text=True,
         )
-        assert proc.returncode == 0, f"inline_{idx}.js failed node --check: {proc.stderr}"
+        assert proc.returncode == 0, f"inline_{idx}.js failed classic vm.Script parse: {proc.stderr}"
 
 
 def test_cli_stdout_and_output_file_and_error_codes(
