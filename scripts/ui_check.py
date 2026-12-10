@@ -1,8 +1,9 @@
 """End-to-end headless Chrome verification script for the Round Table web UI.
 
-Starts a temporary `roundtable-hub` process on an ephemeral port, opens `/ui/` in headless
-Chrome over the Chrome DevTools Protocol, waits deterministically for hydration and lazy
-Mermaid rendering to finish, verifies Markdown, KaTeX, Mermaid node labels, XSS sanitization,
+Starts a temporary `roundtable-hub` process on a port from this script's own band, opens
+`/ui/` in headless Chrome over the Chrome DevTools Protocol, waits deterministically for
+hydration and lazy Mermaid rendering to finish, verifies Markdown, KaTeX, Mermaid node
+labels, XSS sanitization,
 lazy Mermaid loading, the roster badge for every seat state and the order those badges win
 in, the chime and desktop notification for a pause and a new ask, and 1-20 line composer
 resizing, and optionally saves a PNG screenshot.
