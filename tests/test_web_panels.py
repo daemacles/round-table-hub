@@ -12,15 +12,17 @@ _ROOT = Path(__file__).resolve().parent.parent
 _SIDEBAR_JS = _ROOT / "src" / "roundtable" / "web" / "static" / "sidebar.js"
 _ROSTER_JS = _ROOT / "src" / "roundtable" / "web" / "static" / "roster.js"
 _LIMITS_JS = _ROOT / "src" / "roundtable" / "web" / "static" / "limits.js"
+_TRANSCRIPT_JS = _ROOT / "src" / "roundtable" / "web" / "static" / "transcript.js"
 
 
 def _call_panel_helpers(expr: str) -> object:
-    """Evaluates an expression against `sidebar.js`, `roster.js`, and `limits.js` under Node ESM."""
+    """Evaluates an expression against `sidebar.js`, `roster.js`, `limits.js`, and `transcript.js` under Node ESM."""
     script = (
         'import { pathToFileURL } from "node:url";'
         f"const sidebar = await import(pathToFileURL({json.dumps(str(_SIDEBAR_JS))}).href);"
         f"const roster = await import(pathToFileURL({json.dumps(str(_ROSTER_JS))}).href);"
         f"const limits = await import(pathToFileURL({json.dumps(str(_LIMITS_JS))}).href);"
+        f"const transcript = await import(pathToFileURL({json.dumps(str(_TRANSCRIPT_JS))}).href);"
         f"process.stdout.write(JSON.stringify({expr}));"
     )
     out = subprocess.run(
@@ -152,3 +154,120 @@ def test_resolve_limit_metadata_handles_meta_and_fallbacks() -> None:
             "minimum": 0,
         },
     ]
+
+
+def test_seat_badge_surfaces_heads_down_reason_and_transcript_flags_lapses() -> None:
+    now_iso = "2026-12-10T02:00:00Z"
+    future_iso = "2026-12-10T02:10:00Z"
+    res = _call_panel_helpers(
+        f"((now) => ({{"
+        f"reasonTitle: roster.seatBadge({{ name: 'Claude', claimed: true, heads_down_until: {json.dumps(future_iso)}, heads_down_reason: 'answer #7769' }}, {{}}, now, 300000).title,"
+        f"defaultTitle: roster.seatBadge({{ name: 'Claude', claimed: true, heads_down_until: {json.dumps(future_iso)} }}, {{}}, now, 300000).title,"
+        f"reasonLapse: transcript.isLeaseLapseEntry({{ event: {{ type: 'lease_expired', name: 'Claude', task: null, reason: 'answer #7769' }} }}),"
+        f"taskLapse: transcript.isLeaseLapseEntry({{ event: {{ type: 'lease_expired', name: 'Gemini', task: 'T382', reason: null }} }}),"
+        f"autoLapse: transcript.isLeaseLapseEntry({{ event: {{ type: 'lease_expired', name: 'Gemini', task: null, reason: null }} }}),"
+        f"otherSys: transcript.isLeaseLapseEntry({{ event: {{ type: 'catchup' }} }})"
+        f"}}))(Date.parse({json.dumps(now_iso)}))"
+    )
+    assert 'Heads down on "answer #7769"' in res["reasonTitle"]
+    assert res["defaultTitle"].startswith("Working elsewhere")
+    assert res["reasonLapse"] is True
+    assert res["taskLapse"] is True
+    assert res["autoLapse"] is False
+    assert res["otherSys"] is False
+
+
+def test_roster_panel_renders_reason_chip_when_no_task_lease_matches() -> None:
+    future_iso = "2099-12-10T02:10:00Z"
+    script = (
+        'import { pathToFileURL } from "node:url";'
+        f"const roster = await import(pathToFileURL({json.dumps(str(_ROSTER_JS))}).href);"
+        f"""
+        function makeNode(tag) {{
+          return {{
+            tag,
+            className: "",
+            textContent: "",
+            title: "",
+            dataset: {{}},
+            children: [],
+            appendChild(child) {{ this.children.push(child); return child; }},
+            replaceChildren(...nodes) {{ this.children = [...nodes]; }},
+          }};
+        }}
+        globalThis.document = {{ createElement: makeNode }};
+        const els = {{
+          rosterCount: makeNode("span"),
+          rosterList: makeNode("ul"),
+        }};
+        const panel = roster.createRosterPanel({{
+          els,
+          findActiveLease(name) {{
+            if (name === "Codex") {{
+              return {{ id: "T382", heads_down_until: {json.dumps(future_iso)} }};
+            }}
+            return undefined;
+          }},
+        }});
+        panel.render({{
+          holder: null,
+          limits: {{ wait_hold_s: 150 }},
+          roster: [
+            {{
+              name: "Claude",
+              claimed: true,
+              in_rotation: false,
+              heads_down_until: {json.dumps(future_iso)},
+              heads_down_reason: "answer #7769",
+              heads_down_auto: false,
+            }},
+            {{
+              name: "Gemini",
+              claimed: true,
+              in_rotation: false,
+              heads_down_until: {json.dumps(future_iso)},
+              heads_down_reason: "auto yield",
+              heads_down_auto: true,
+            }},
+            {{
+              name: "Codex",
+              claimed: true,
+              in_rotation: false,
+              heads_down_until: {json.dumps(future_iso)},
+              heads_down_reason: "T382",
+              heads_down_auto: false,
+            }},
+          ],
+        }});
+        function collectSpans(node) {{
+          const out = [];
+          if (node.tag === "span") {{
+            out.push({{ text: node.textContent, reason: node.dataset.headsDownReason || null }});
+          }}
+          for (const child of node.children) {{
+            out.push(...collectSpans(child));
+          }}
+          return out;
+        }}
+        const bySeat = els.rosterList.children.map((li) => ({{
+          spans: collectSpans(li),
+        }}));
+        process.stdout.write(JSON.stringify({{ count: els.rosterCount.textContent, bySeat }}));
+        """
+    )
+    out = subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    res = json.loads(out.stdout)
+    assert res["count"] == "3"
+    claude_spans, gemini_spans, codex_spans = [s["spans"] for s in res["bySeat"]]
+    reason_chips = [s for s in claude_spans if s["reason"] is not None]
+    assert len(reason_chips) == 1
+    assert reason_chips[0]["reason"] == "answer #7769"
+    assert reason_chips[0]["text"].startswith("heads-down: answer #7769 · ")
+    assert [s for s in gemini_spans if s["reason"] is not None] == []
+    assert [s for s in codex_spans if s["reason"] is not None] == []
+    assert any(s["text"].startswith("heads-down T382 · ") for s in codex_spans)

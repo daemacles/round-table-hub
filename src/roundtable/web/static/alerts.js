@@ -6,6 +6,7 @@
  */
 
 import { storageGet, storageSet } from "./dom.js";
+import { isLeaseLapseEntry } from "./transcript.js";
 
 export const ALERT_PREF_KEY = "rt:alerts";
 
@@ -17,6 +18,11 @@ const CHIME_PAUSE = [
 const CHIME_ASK = [
   { hz: 659, dur: 0.14 },
   { hz: 988, dur: 0.24 },
+];
+const CHIME_LAPSE = [
+  { hz: 622, dur: 0.14 },
+  { hz: 466, dur: 0.14 },
+  { hz: 370, dur: 0.28 },
 ];
 
 /**
@@ -69,6 +75,53 @@ export function notificationNoteText(permission, notifyEnabled) {
 export function formatNewAskAlert(fresh) {
   const title = fresh.length === 1 ? `New ask ${fresh[0].id}` : `${fresh.length} new asks`;
   const body = fresh.map((a) => `${a.id}: ${a.text}`).join("\n");
+  return { title, body };
+}
+
+/**
+ * Checks whether a transcript entry represents a heads-down lease that lapsed without renewal.
+ *
+ * Ignores automatic timeout yields and landing runs where both the task identifier and the
+ * stated reason are absent.
+ *
+ * @param {object | null | undefined} entry Transcript entry decoded from hub events.
+ * @returns {boolean} True when the entry records a lapsed task, review, or question lease.
+ */
+export function isLeaseLapseAlert(entry) {
+  return isLeaseLapseEntry(entry);
+}
+
+/**
+ * Filters a transcript entry batch for lapsed leases that should fire live alerts.
+ *
+ * Returns nothing during initial transcript replay so old expirations never ring chimes.
+ *
+ * @param {Array<object> | null | undefined} batch Transcript entries received from a poll.
+ * @param {boolean} catchupDone True once initial history replay has completed.
+ * @returns {Array<object>} Subset of `batch` representing live work or reason lapses.
+ */
+export function lapsesToAlert(batch, catchupDone) {
+  if (!catchupDone || !Array.isArray(batch)) {
+    return [];
+  }
+  return batch.filter(isLeaseLapseAlert);
+}
+
+/**
+ * Formats the desktop notification title and body for a lapsed heads-down lease.
+ *
+ * @param {object | null | undefined} entry Transcript entry for the expired lease event.
+ * @returns {{ title: string, body: string }} Notification title and operator summary text.
+ */
+export function formatLeaseLapseAlert(entry) {
+  const ev = (entry && entry.event) || {};
+  const name = typeof ev.name === "string" && ev.name ? ev.name : "Agent";
+  const subject = ev.reason ? `"${ev.reason}"` : ev.task || "work";
+  const title = `${name} heads-down lease lapsed`;
+  const body =
+    entry && typeof entry.text === "string" && entry.text.trim()
+      ? entry.text.trim()
+      : `${name}'s lease on ${subject} lapsed without a heartbeat.`;
   return { title, body };
 }
 
@@ -490,6 +543,18 @@ export function createAlertsController({ els, fetchImpl = null }) {
     seenAskIds = openIds;
   }
 
+  function notifyLeaseLapse(entry) {
+    if (!isLeaseLapseAlert(entry)) return;
+    const { title, body } = formatLeaseLapseAlert(entry);
+    raiseAlert(title, body, CHIME_LAPSE);
+  }
+
+  function notifyBatchLapses(batch, catchupDone) {
+    for (const entry of lapsesToAlert(batch, catchupDone)) {
+      notifyLeaseLapse(entry);
+    }
+  }
+
   function bindEvents() {
     els.alertsChime.addEventListener("change", () => {
       prefs.chime = els.alertsChime.checked;
@@ -561,6 +626,8 @@ export function createAlertsController({ els, fetchImpl = null }) {
     testPhoneNotify,
     resetBaselines,
     syncFromStatus,
+    notifyLeaseLapse,
+    notifyBatchLapses,
     bindEvents,
   };
 }

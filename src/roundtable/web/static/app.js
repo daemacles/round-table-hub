@@ -416,6 +416,7 @@ import { createTranscriptView } from "./transcript.js";
         }
         let sawAskEvent = false;
         let sawTaskEvent = false;
+        const wasCatchupDone = transcript.isCatchupDone();
         const batch = data.entries || [];
         for (const entry of batch) {
           transcript.appendEntry(entry);
@@ -433,6 +434,7 @@ import { createTranscriptView } from "./transcript.js";
             sawTaskEvent = true;
           }
         }
+        alerts.notifyBatchLapses(batch, wasCatchupDone);
         if (!transcript.isCatchupDone()) {
           const serverLast =
             data.status && typeof data.status.last_seq === "number"

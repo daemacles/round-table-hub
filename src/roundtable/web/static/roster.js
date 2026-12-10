@@ -67,10 +67,14 @@ export function seatBadge(seat, s, nowMs, quietAfterMs) {
         dim: true,
       };
     }
+    const reason =
+      typeof seat.heads_down_reason === "string" ? seat.heads_down_reason.trim() : "";
     return {
       label: "heads down",
       cls: "bg-cyan-950/70 border-cyan-700/70 text-cyan-200",
-      title: `Working elsewhere; back in rotation after ${formatTime(seat.heads_down_until)}`,
+      title: reason
+        ? `Heads down on "${reason}"; back in rotation after ${formatTime(seat.heads_down_until)}`
+        : `Working elsewhere; back in rotation after ${formatTime(seat.heads_down_until)}`,
       dim: true,
     };
   }
@@ -178,6 +182,8 @@ export function createRosterPanel({ els, findActiveLease }) {
       }
 
       const activeLease = findActiveLease(seat.name);
+      const reason =
+        typeof seat.heads_down_reason === "string" ? seat.heads_down_reason.trim() : "";
       if (activeLease) {
         const rem = formatLeaseRemaining(activeLease.heads_down_until);
         if (rem) {
@@ -188,6 +194,17 @@ export function createRosterPanel({ els, findActiveLease }) {
               `heads-down ${activeLease.id} · ${rem}`
             )
           );
+        }
+      } else if (seat.heads_down_auto !== true && reason && seat.heads_down_until) {
+        const rem = formatLeaseRemaining(seat.heads_down_until);
+        if (rem) {
+          const reasonChip = el(
+            "span",
+            "px-1.5 py-0.5 rounded bg-cyan-950/80 border border-cyan-700/70 text-cyan-200 text-[10px] font-mono",
+            `heads-down: ${reason} · ${rem}`
+          );
+          reasonChip.dataset.headsDownReason = reason;
+          top.appendChild(reasonChip);
         }
       }
       // A seat outside the rotation for a reason the badge already names needs no second chip;

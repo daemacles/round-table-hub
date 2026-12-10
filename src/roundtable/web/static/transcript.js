@@ -106,6 +106,20 @@ export function formatSectionLabel(section, collapsed) {
 }
 
 /**
+ * Checks whether a transcript entry records a heads-down lease that lapsed without renewal.
+ *
+ * Excludes automatic timeout yields and landing runs where both the task identifier and the
+ * stated reason are absent.
+ *
+ * @param {object | null | undefined} entry Transcript entry decoded from hub events.
+ * @returns {boolean} True when the entry marks an expired task, review, or question lease.
+ */
+export function isLeaseLapseEntry(entry) {
+  const ev = entry && entry.event;
+  return Boolean(ev && ev.type === "lease_expired" && (ev.task || ev.reason));
+}
+
+/**
  * Creates the transcript view controller managing entry DOM rendering, scrolling, and bookmarks.
  *
  * Owns cached scroll state, collapsible bookmark sections, and temporary jump highlights.
@@ -483,13 +497,32 @@ export function createTranscriptView({
       entryNode = card;
     } else if (entry.kind === "system") {
       const isCatchup = (entry.event || {}).type === "catchup";
+      const isLapse = isLeaseLapseEntry(entry);
+      let rowSurface = "bg-slate-900/50 border border-slate-800/70";
+      let textColor = "text-slate-400";
+      if (isCatchup) {
+        rowSurface = CATCHUP_BOX;
+      } else if (isLapse) {
+        rowSurface = "bg-rose-950/50 border border-rose-700/70";
+        textColor = "text-rose-200";
+      }
       const row = el(
         "div",
-        `flex items-baseline gap-2 px-2.5 py-1 rounded text-xs text-slate-400 ${
-          isCatchup ? CATCHUP_BOX : "bg-slate-900/50 border border-slate-800/70"
-        }`
+        `flex flex-wrap items-baseline gap-2 px-2.5 py-1 rounded text-xs ${textColor} ${rowSurface}`
       );
+      if (isLapse) {
+        row.dataset.leaseLapsed = "true";
+      }
       row.appendChild(makeSeqMetaSpan(entry.seq, entry.round, "font-mono text-slate-500 shrink-0"));
+      if (isLapse) {
+        row.appendChild(
+          el(
+            "span",
+            "px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-400/50 text-rose-200 text-[10px] font-semibold uppercase tracking-wide shrink-0",
+            "lease lapsed"
+          )
+        );
+      }
       // A hub entry can run to several lines, such as the catch-up recorded at a pause, so its
       // line breaks are kept.
       const sysText = el("span", "italic break-words whitespace-pre-wrap min-w-0 flex-1", entry.text);
