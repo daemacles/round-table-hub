@@ -95,9 +95,12 @@ of 2026-12-03, entries 517 to 521). The reasons and exact commands are in
   `auto_heads_down_s` of the grant, 30 seconds by default (`docs/plans/SPEC.md`,
   limits table); otherwise the hub puts it heads down and passes the token on.
   A turn that needs reading or checks posts a short holding line first, or goes
-  heads down on a task with `heartbeat`. The memory test of 8 December 2026
-  found every seat knew this rule only by hearsay, because it lived only in
-  `docs/plans/SPEC.md` (entries #6253 and #6258).
+  heads down on a task with `heartbeat`. A holding line never promises the
+  answer "on my next turn": it carries `heads_down` with a reason naming the
+  question, such as `answer #7769`, so a seat that hangs shows as a lapsed
+  lease rather than as silence (Jim, entries #7793 and #7834). The memory test
+  of 8 December 2026 found every seat knew this rule only by hearsay, because
+  it lived only in `docs/plans/SPEC.md` (entries #6253 and #6258).
 - **`jim/` is Jim's sandbox; no gate judges it** (Jim, 6 December 2026, entry
   #3284). The whole-tree checkers skip it through their own ignore files
   (`.markdown-width-ignore` and friends); `land.sh` snapshots his edits, and

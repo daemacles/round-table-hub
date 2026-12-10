@@ -1,8 +1,8 @@
 """Heads-down leases, rebuilt from the transcript the same way they change live.
 
 A lease is a seat's leave from the rotation while it works on a claimed task, while
-it reviews a pushed task, while the hub moves it aside on a slow turn, or while its
-merge run lands work. The engine records each start, end and lapse as a system entry,
+it reviews a pushed task, while it reads up to answer a question, while the hub moves
+it aside on a slow turn, or while its merge run lands work. The engine records each start, end and lapse as a system entry,
 and the book changes only by applying those entries, both as they are written and when
 a restart replays the transcript. Before this module the engine changed leases directly
 and restored them only from the snapshot an agreed restart records, so a hub
@@ -32,7 +32,8 @@ class Lease:
     """A heads-down seat's leave from the rotation.
 
     Attributes:
-        task: The task being worked on, or `None` for an automatic or a landing lease.
+        task: The task being worked on, or `None` for a question, an automatic or a
+            landing lease.
         started: When the lease began, in Unix-epoch seconds; renewals cannot extend it past
             this plus the `lease_max_s` limit.
         until: When the lease lapses unless ended earlier, in Unix-epoch seconds.
@@ -41,6 +42,8 @@ class Lease:
             see `Engine.landing`.
         review: True when a non-owner seat took this lease to review a pushed task.
         seq: Transcript sequence number of the entry that started this lease.
+        reason: What a lease that names no task is for, such as answering a question,
+            as the seat wrote it; `None` for every other lease.
     """
 
     task: str | None
@@ -50,6 +53,7 @@ class Lease:
     seq: int = 0
     landing: bool = False
     review: bool = False
+    reason: str | None = None
 
 
 class LeaseBook:
@@ -91,6 +95,7 @@ class LeaseBook:
                 seq=entry.seq,
                 landing=bool(event.get("landing", False)),
                 review=bool(event.get("review", False)),
+                reason=event.get("reason"),
             )
         elif kind in EV_ENDS:
             self._by_name.pop(event["name"], None)

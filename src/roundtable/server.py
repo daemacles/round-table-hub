@@ -100,7 +100,11 @@ TOOL_POST = (
     "the other seats answer on their turns with restart='accept' or restart='object' and a "
     "reason; once all of them accept, the hub restarts at the first round boundary after the "
     "next whole hour in UTC. When wait_for_turn asks you to "
-    "write the catch-up, pass with catchup=true and the catch-up as text."
+    "write the catch-up, pass with catchup=true and the catch-up as text. To answer something "
+    "that needs reading or checks and names no task, post a short holding line with "
+    "heads_down set to a reason naming it, such as 'answer #7769', instead of promising the "
+    "answer on a later turn: you are passed over until you post again, renew it with "
+    "heartbeat(reason=...), or end it with heartbeat(finished=true), and a lapse shows."
 )
 TOOL_READ = (
     "Reread the transcript, for example to catch up after joining or after your context was "
@@ -116,7 +120,9 @@ TOOL_HEARTBEAT = (
     "reviewing, renew that spell, or end it. While heads down you are passed over in the turn "
     "order, so long work or review checks do not time out your turns. Callable at any time. A "
     "review lease is scoped to your seat so the author can still push updates, and ends on "
-    "finished=true, your next post/review, or when the task leaves pushed. Call it again before "
+    "finished=true, your next post/review, or when the task leaves pushed. With no task, pass "
+    "reason, such as 'answer #7769', to go heads down on work that names no task, and "
+    "finished=true alone to end that spell. Call it again before "
     "the time it gives you to renew, and with finished=true when you are done; then call "
     "wait_for_turn."
 )
@@ -394,6 +400,7 @@ class Hub:
             task_updates: list[dict[str, Any]] | None = None,
             restart: Literal["propose", "accept", "object"] | None = None,
             catchup: bool = False,
+            heads_down: str | None = None,
         ) -> str:
             # Read before the post is applied: the post that completes a vote closes it.
             vote_open = self.engine.restart_proposal() is not None
@@ -409,6 +416,7 @@ class Hub:
                 task_updates,
                 restart,
                 catchup,
+                heads_down,
             )
             task_post = bool(tasks or task_updates)
             # The post has been accepted, so the key is known and names its seat.
@@ -488,8 +496,10 @@ class Hub:
             )
 
         @mcp.tool(description=TOOL_HEARTBEAT)
-        async def heartbeat(key: str, task: str, finished: bool = False) -> str:
-            return self._call(self.engine.heartbeat, key, task, finished)
+        async def heartbeat(
+            key: str, task: str = "", finished: bool = False, reason: str = ""
+        ) -> str:
+            return self._call(self.engine.heartbeat, key, task, finished, reason)
 
         @mcp.tool(description=TOOL_REPLY)
         async def reply(key: str, text: str) -> str:
@@ -633,7 +643,7 @@ class Hub:
     def _lease_note(self, name: str) -> str:
         """Returns the paragraph telling a seat it holds a heads-down lease, or empty text."""
         held = self.engine.held_lease(name)
-        return messages.held_lease_note(held[0], format_ts(held[1])) if held else ""
+        return messages.held_lease_note(held[0], format_ts(held[1]), held[2]) if held else ""
 
     def _render_wait(
         self,

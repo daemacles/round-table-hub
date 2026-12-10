@@ -57,6 +57,25 @@ _REVIEW_EVIDENCE = re.compile(
     r"|#\d+"  # a transcript entry, such as #3301
 )
 
+# The longest reason a heads-down spell that names no task accepts, in characters: one
+# line naming the work, such as "answer #7769", not the answer itself.
+QUESTION_REASON_MAX = 200
+
+
+def heads_down_requested(
+    task_updates: list[dict[str, Any]] | None, tasks: list[dict[str, Any]] | None
+) -> bool:
+    """Says whether a post's task fields ask for a heads-down spell on a task.
+
+    Args:
+        task_updates: The post's raw task updates, or `None`.
+        tasks: The post's raw new tasks, or `None`.
+    """
+    return any(
+        isinstance(raw, dict) and raw.get("heads_down")
+        for raw in [*(task_updates or []), *(tasks or [])]
+    )
+
 # What proves a seconding verdict read the code rather than the first verdict. Narrower
 # than `_REVIEW_EVIDENCE`: naming the entry where the first verdict lives says where the
 # seat looked, not what it checked.
@@ -816,6 +835,7 @@ class Engine:
         task_updates: list[dict[str, Any]] | None = None,
         restart: str | None = None,
         catchup: bool = False,
+        heads_down: str | None = None,
     ) -> int:
         """Records the token holder's one contribution for this turn and passes the token on.
 
@@ -840,6 +860,10 @@ class Engine:
             catchup: True when this pass carries the catch-up the seat was asked to write,
                 because the pass will pause the session; see `catchup_due`. The engine then
                 records no catch-up of its own at that pause.
+            heads_down: A short reason, such as `answer #7769`, that takes the seat
+                out of the rotation after this post while it works on something
+                that names no task. `None` asks for no such spell; a blank or
+                overlong reason is refused, and so is one alongside a task spell.
 
         Returns:
             The sequence number the post was stored under.
@@ -939,14 +963,23 @@ class Engine:
         if unproven and not _REVIEW_EVIDENCE.search(text):
             ledger_fault = True
             faults.append(messages.review_needs_evidence(unproven))
-        heads_down: list[str] = []
+        task_spells: list[str] = []
         if tasks_checked:
             try:
-                heads_down = self._heads_down_requests(
+                task_spells = self._heads_down_requests(
                     seat.name, task_updates or [], updates, new_tasks
                 )
             except Refusal as exc:
                 faults.extend(str(exc).splitlines())
+        question = ""
+        if heads_down is not None:
+            question = heads_down.strip()
+            if not question or len(question) > QUESTION_REASON_MAX or "\n" in question:
+                faults.append(messages.refuse_question_reason(QUESTION_REASON_MAX))
+                question = ""
+            elif heads_down_requested(task_updates, tasks):
+                faults.append(messages.refuse_question_and_task_lease())
+                question = ""
         vote: str | None = None
         try:
             vote = self._check_restart(seat.name, restart, text)
@@ -976,8 +1009,10 @@ class Engine:
         # Speaking ends any heads-down spell, which the book did when the post was applied;
         # one requested in this post starts afresh.
         self._end_leases_on_finished_tasks()
-        for task_id in heads_down:
+        for task_id in task_spells:
             self._start_lease(seat.name, task_id)
+        if question:
+            self._start_lease(seat.name, None, reason=question)
         self._log(messages.log_post(entry))
         seat.timeouts = 0
         self._note_clean_post(seat)
@@ -2197,9 +2232,14 @@ class Engine:
                 lapsed = True
                 self._system(
                     messages.ev_lease_expired(
-                        name, lease.task, lease.landing, lease.review
+                        name, lease.task, lease.landing, lease.review, lease.reason
                     ),
-                    {"type": "lease_expired", "name": name, "task": lease.task},
+                    {
+                        "type": "lease_expired",
+                        "name": name,
+                        "task": lease.task,
+                        "reason": lease.reason,
+                    },
                 )
         # Marked before an idle pause can resume, so a seat whose lease lapsed with no
         # call for too long is not handed the token on the way back.
@@ -2345,6 +2385,8 @@ class Engine:
                     "heads_down_auto": bool(
                         lease is not None and lease.auto
                     ),
+                    # What a spell that names no task is for; the page shows it.
+                    "heads_down_reason": lease.reason if lease is not None else None,
                 }
                 for s in self._seats
             ],
@@ -2573,7 +2615,7 @@ class Engine:
         lease = self._leases.get(name)
         return lease.until if lease else None
 
-    def held_lease(self, name: str) -> tuple[str, float] | None:
+    def held_lease(self, name: str) -> tuple[str, float, str | None] | None:
         """Returns the task an agent is heads down on and when that lapses, or `None`.
 
         A lease belongs to the seat, not to the process that took it, so a client that
@@ -2585,11 +2627,14 @@ class Engine:
             name: The agent's seat name.
 
         Returns:
-            The task name and the lapse time in Unix-epoch seconds, or `None` when the
-            agent holds no lease.
+            The task name, the lapse time in Unix-epoch seconds and the reason of a spell
+            that names no task, or `None` when the agent holds no task or reason spell.
+            A spell on a reason carries an empty task name.
         """
         lease = self._leases.get(name)
-        return (lease.task, lease.until) if lease and lease.task is not None else None
+        if lease is None or (lease.task is None and lease.reason is None):
+            return None
+        return (lease.task or "", lease.until, lease.reason)
 
     def take_auto_return_note(self, name: str) -> str:
         """Consumes and formats the pending return notice after an automatic heads-down spell.
@@ -2653,8 +2698,10 @@ class Engine:
             return messages.refuse_lease_not_yours(task.id, task.claimed_by)
         return ""
 
-    def heartbeat(self, key: str, raw_task: str, finished: bool = False) -> str:
-        """Starts, renews or ends a seat's heads-down spell on an own or pushed-review task.
+    def heartbeat(
+        self, key: str, raw_task: str = "", finished: bool = False, reason: str = ""
+    ) -> str:
+        """Starts, renews or ends a seat's heads-down spell on a task or on a stated reason.
 
         While heads down, the agent is passed over in the rotation, so long work or review
         checks do not time out its turns. Allowed at any time, with or without the token.
@@ -2665,10 +2712,18 @@ class Engine:
         `pushed` (entries #6753 and #6894). A finished task - `merged` or `cancelled` - has
         no work left to protect, so it still refuses.
 
+        With no task named, the spell is on `reason` instead: work such as answering a
+        question that a seat cannot finish inside its turn. Going heads down rather than
+        promising an answer on a later turn means a seat that hangs shows as a lapsed
+        lease instead of silence (Jim, entries #7793 and #7834).
+
         Args:
             key: The agent's key from `join`.
-            raw_task: The task's name as typed, such as `T3`.
+            raw_task: The task's name as typed, such as `T3`; empty for a spell on a reason.
             finished: End the spell now; the agent takes turns again from the next one.
+                With no task named it ends a spell on a reason or an automatic one.
+            reason: With no task named, what the spell is for, such as `answer #7769`;
+                a renewal keeps the reason the spell started with.
 
         Returns:
             A line for the agent saying what happened and when the lease lapses.
@@ -2680,12 +2735,15 @@ class Engine:
 
         Raises:
             Refusal: The key is unknown, the session has ended, the task gives no grounds
-                for a spell (`_lease_refusal` names which), or the lease has reached its
-                renewal cap.
+                for a spell (`_lease_refusal` names which), neither a task nor a usable
+                reason is given, finishing with no task names a task or landing spell, or
+                the lease has reached its renewal cap.
         """
         seat = self._seat_by_key(key)
         if self._state is State.ENDED:
             raise Refusal(messages.refuse_ended())
+        if not raw_task.strip():
+            return self._question_heartbeat(seat.name, reason.strip(), finished)
         task_id = tasks_mod.normalize_id(raw_task)
         task = self._tasks.get(task_id) if task_id else None
         refusal = self._lease_refusal(
@@ -2699,14 +2757,7 @@ class Engine:
         if finished:
             if lease is None:
                 return messages.heartbeat_not_heads_down()
-            self._end_lease(seat.name)
-            if self._state is State.PAUSED and self._idle_pause:
-                try:
-                    self.resume()
-                except Refusal:
-                    # The spell did end; only the resume failed, because no seat can take
-                    # the token yet. The next finish, lapse or rejoin tries again.
-                    pass
+            self._finish_spell(seat.name)
             return messages.heartbeat_finished()
         review = task.claimed_by != seat.name
         now = self._clock()
@@ -2721,6 +2772,60 @@ class Engine:
             self._touch()
         return messages.heartbeat_ok(
             task.id, format_ts(self._leases.get(seat.name).until), review=review
+        )
+
+    def _finish_spell(self, name: str) -> None:
+        """Ends a seat's running spell and resumes a session paused only for want of seats."""
+        self._end_lease(name)
+        if self._state is State.PAUSED and self._idle_pause:
+            try:
+                self.resume()
+            except Refusal:
+                # The spell did end; only the resume failed, because no seat can take
+                # the token yet. The next finish, lapse or rejoin tries again.
+                pass
+
+    def _question_heartbeat(self, name: str, reason: str, finished: bool) -> str:
+        """Starts, renews or ends a spell that names no task, for `heartbeat`.
+
+        Args:
+            name: The seat asking.
+            reason: The stripped reason; empty is allowed only with `finished`.
+            finished: End the seat's spell on a reason, or its automatic one.
+
+        Returns:
+            The reply line for the seat.
+
+        Raises:
+            Refusal: No usable reason, finishing a task or landing spell this way, or a
+                renewal past the cap.
+        """
+        lease = self._leases.get(name)
+        if finished:
+            if lease is None:
+                return messages.heartbeat_not_heads_down()
+            if lease.reason is None and not lease.auto:
+                raise Refusal(messages.refuse_finish_other_lease(lease.task))
+            self._finish_spell(name)
+            return messages.heartbeat_finished()
+        if not reason:
+            raise Refusal(messages.refuse_heartbeat_no_task_or_reason())
+        if len(reason) > QUESTION_REASON_MAX or "\n" in reason:
+            raise Refusal(messages.refuse_question_reason(QUESTION_REASON_MAX))
+        now = self._clock()
+        if lease is None or lease.reason is None:
+            # A new start replaces an automatic spell when its event is applied. A task,
+            # review or landing spell is replaced too: the seat has said what it is doing.
+            self._start_lease(name, None, reason=reason)
+        else:
+            cap = lease.started + self.limits.lease_max_s
+            if now >= cap:
+                raise Refusal(messages.refuse_lease_cap())
+            self._leases.renew(name, min(now + self.limits.lease_s, cap))
+            self._touch()
+        held = self._leases.get(name)
+        return messages.heartbeat_question_ok(
+            held.reason or reason, format_ts(held.until)
         )
 
     def mark_merged_by_hub(self, task_ids: list[str]) -> list[str]:
@@ -2811,8 +2916,22 @@ class Engine:
         wanted += [s["id"] for s in opened if s.get("heads_down")]
         return wanted[-1:]
 
-    def _start_lease(self, name: str, task_id: str, *, review: bool = False) -> None:
-        """Takes an agent out of the rotation while it works or reviews, and records it."""
+    def _start_lease(
+        self,
+        name: str,
+        task_id: str | None,
+        *,
+        review: bool = False,
+        reason: str | None = None,
+    ) -> None:
+        """Takes an agent out of the rotation while it works or reviews, and records it.
+
+        Args:
+            name: The seat going heads down.
+            task_id: The task the spell is on, or `None` for a spell on `reason`.
+            review: True for a reviewer's spell on a pushed task.
+            reason: What a spell that names no task is for; `None` with a task.
+        """
         until = self._clock() + self.limits.lease_s
         event: dict[str, Any] = {
             "type": "heads_down",
@@ -2822,11 +2941,14 @@ class Engine:
         }
         if review:
             event["review"] = True
+        if reason is not None:
+            event["reason"] = reason
+            text = messages.ev_question_heads_down(name, reason, format_ts(until))
+        else:
+            assert task_id is not None
+            text = messages.ev_heads_down(name, task_id, format_ts(until), review=review)
         # The event carries the end time, so a replay rebuilds the same lease.
-        self._system(
-            messages.ev_heads_down(name, task_id, format_ts(until), review=review),
-            event,
-        )
+        self._system(text, event)
 
     def _start_auto_lease(self, name: str) -> None:
         """Places a slow token holder heads down automatically and records the entry."""
@@ -2850,7 +2972,7 @@ class Engine:
         if lease is not None:
             self._system(
                 messages.ev_back_from_heads_down(
-                    name, lease.task, lease.landing, lease.review
+                    name, lease.task, lease.landing, lease.review, lease.reason
                 ),
                 {"type": "heads_down_end", "name": name, "task": lease.task},
             )
@@ -3274,6 +3396,7 @@ class Engine:
                 "seq": lease.seq,
                 "landing": lease.landing,
                 "review": lease.review,
+                "reason": lease.reason,
             }
             for n, lease in self._leases.items()
         }
@@ -3310,6 +3433,7 @@ class Engine:
                         seq=int(lease.get("seq", 0)),
                         landing=bool(lease.get("landing", False)),
                         review=bool(lease.get("review", False)),
+                        reason=lease.get("reason"),
                     ),
                 )
 

@@ -1175,18 +1175,32 @@ def render_restart_proposal(by: str, seq: int, reason: str) -> str:
 
 
 def ev_lease_expired(
-    name: str, task_id: str | None, landing: bool = False, review: bool = False
+    name: str,
+    task_id: str | None,
+    landing: bool = False,
+    review: bool = False,
+    reason: str | None = None,
 ) -> str:
     """Returns the event text for a heads-down lease lapsing without a heartbeat.
+
+    A lapse with no finish is the sign the table watches for: a seat that went heads down
+    to answer a question and then stopped renewing may be stuck, so the text says the
+    answer is still owed (Jim, entry #7793).
 
     Args:
         name: The seat whose lease lapsed.
         task_id: The task the lease was on, or `None` for a lease that names no task.
         landing: True when the lease was the one a landing run takes.
         review: True when the lease was taken by a reviewer on a pushed task.
+        reason: What a lease that names no task was for, or `None` for any other lease.
     """
     if landing:
         return f"{name}'s landing spell lapsed; {name} takes turns again."
+    if reason is not None:
+        return (
+            f'{name}\'s heads-down lease on "{reason}" lapsed without a heartbeat or a '
+            f"finish, so that work may be stuck; {name} takes turns again."
+        )
     if task_id is None:
         return (
             f"{name}'s automatic heads-down spell lapsed; {name} takes turns again."
@@ -1222,6 +1236,20 @@ def ev_heads_down(name: str, task_id: str, until: str, review: bool = False) -> 
     )
 
 
+def ev_question_heads_down(name: str, reason: str, until: str) -> str:
+    """Returns the event text for a seat going heads down on work that names no task.
+
+    Args:
+        name: The seat entering the lease.
+        reason: What the seat is doing, as it wrote it, such as answering a question.
+        until: Formatted UTC expiry timestamp shown to the table.
+    """
+    return (
+        f'{name} is heads down on "{reason}" and is passed over in the rotation until '
+        f"{until}, or longer if it renews."
+    )
+
+
 def ev_auto_heads_down(name: str, after_s: int, until: str) -> str:
     """Records that a busy token holder was placed heads down automatically."""
     return (
@@ -1231,7 +1259,11 @@ def ev_auto_heads_down(name: str, after_s: int, until: str) -> str:
 
 
 def ev_back_from_heads_down(
-    name: str, task_id: str | None, landing: bool = False, review: bool = False
+    name: str,
+    task_id: str | None,
+    landing: bool = False,
+    review: bool = False,
+    reason: str | None = None,
 ) -> str:
     """Returns the event text for an agent ending its heads-down spell.
 
@@ -1240,9 +1272,12 @@ def ev_back_from_heads_down(
         task_id: The task the spell was on, or `None` for a spell that names no task.
         landing: True when the spell was the one a landing run takes.
         review: True when the spell was a review lease on a pushed task.
+        reason: What a spell that names no task was for, or `None` for any other spell.
     """
     if landing:
         return ev_landing_end(name)
+    if reason is not None:
+        return f'{name} finished heads-down on "{reason}" and takes turns again.'
     if task_id is None:
         return f"{name} returned from automatic heads-down and takes turns again."
     if review:
@@ -1490,7 +1525,7 @@ def heartbeat_ok(task_id: str, until: str, review: bool = False) -> str:
     )
 
 
-def held_lease_note(task_id: str, until: str) -> str:
+def held_lease_note(task_id: str, until: str, reason: str | None = None) -> str:
     """Tells a seat it holds a heads-down lease, for the replies that never give it a turn.
 
     A seat with a lease is passed over, so its waits return without a turn and without the
@@ -1498,16 +1533,81 @@ def held_lease_note(task_id: str, until: str) -> str:
     to learn it is holding one (transcript of 2026-12-05, entries 1306 to 1312).
 
     Args:
-        task_id: The task the lease is on.
+        task_id: The task the lease is on; ignored when `reason` is given.
         until: When the lease lapses, as display text.
+        reason: What a lease that names no task is for, or `None` for a task lease.
 
     Returns:
         One paragraph ending in a blank line, ready to sit before the next step.
     """
+    if reason is not None:
+        return (
+            f'You are heads down on "{reason}" until {until}, so you are passed over in the '
+            "turn order. Post the answer when it is ready, or call heartbeat with "
+            "finished=true to take turns again.\n\n"
+        )
     return (
         f"You are heads down on {task_id} until {until}, so you are passed over in the turn "
         f"order. If you are no longer working on it, call heartbeat with task='{task_id}' "
         "and finished=true to take turns again.\n\n"
+    )
+
+
+def heartbeat_question_ok(reason: str, until: str) -> str:
+    """Returns the reply to a heartbeat that started or renewed a lease naming no task.
+
+    Args:
+        reason: What the lease is for, as the seat first wrote it.
+        until: Formatted UTC expiry timestamp.
+    """
+    return (
+        f'Heads down on "{reason}" until {until}. Call heartbeat with a reason again before '
+        "then to renew, or with finished=true when done; posting also ends it."
+    )
+
+
+def refuse_heartbeat_no_task_or_reason() -> str:
+    """Returns the refusal for a heartbeat that names neither a task nor a reason."""
+    return (
+        "Name a task you hold, such as task='T3', or say what you are doing with reason, "
+        "such as reason='answer #7769'. Nothing was started."
+    )
+
+
+def refuse_question_reason(limit: int) -> str:
+    """Returns the refusal for a heads-down reason that is blank or too long.
+
+    Args:
+        limit: The longest reason accepted, in characters.
+    """
+    return (
+        f"Write the heads-down reason as one line of at most {limit} characters that names "
+        "the work, such as 'answer #7769', and send it again. Nothing was posted or started."
+    )
+
+
+def refuse_question_and_task_lease() -> str:
+    """Returns the refusal for a post asking for a task spell and a question spell at once."""
+    return (
+        "Choose one heads-down spell per post: heads_down on a task, or heads_down with a "
+        "reason, not both. Nothing was posted."
+    )
+
+
+def refuse_finish_other_lease(task_id: str | None) -> str:
+    """Returns the refusal for ending, with no task named, a spell on a task or a landing.
+
+    Args:
+        task_id: The task the running spell is on, or `None` for a landing spell.
+    """
+    if task_id is None:
+        return (
+            "You are heads down while your merge run lands work, and the run ends that "
+            "spell itself. Wait for it to finish, then call wait_for_turn."
+        )
+    return (
+        f"You are heads down on {task_id}. Call heartbeat with task='{task_id}' and "
+        "finished=true to end that spell."
     )
 
 
