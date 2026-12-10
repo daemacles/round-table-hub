@@ -179,10 +179,10 @@ class Seat:
             check counts its silence from the hub's start.
         auto_return_seq: Sequence number of an unacknowledged automatic heads-down event,
             cleared once delivered or once `post` refuses with that entry number.
-        refused_once: The rule `post` last refused this seat under once, with the number
-            of the grant of the token it was refused in, so the same post sent again in
-            that turn is accepted; `None` before any such refusal. In memory only, like
-            the refusal.
+        refused_once: What `post` refused this seat in its current turn under the rules
+            it refuses only once: each the rule, the number of the grant of the token, and
+            the text or newest human line refused, so the same post sent again in that turn
+            is accepted. Empty before any such refusal. In memory only, like the refusal.
     """
 
     name: str
@@ -199,7 +199,7 @@ class Seat:
     timed_out: bool = False
     last_seen: float | None = None
     auto_return_seq: int | None = None
-    refused_once: tuple[str, int] | None = None
+    refused_once: set[tuple[str, int, str]] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -744,13 +744,11 @@ class Engine:
     ) -> str | None:
         """Returns a refusal for a post that is likely a mistake, the first time it is sent.
 
-        Two posts are held back once per turn: a message that asks the human to decide in
-        prose while carrying no asks, and a pass made over a human line that arrived during
-        the seat's turn and that it has not been sent. A warning after the post was recorded did not stop either: seats asked
-        in prose three times in one day after being warned (docs/notes/meta-log.md, row
-        79), and a seat passed over a human question that arrived after its wait returned
-        (transcript entries #7918 to #7921). The same post sent again in the same turn is
-        accepted, because the seat has then read the reason and may know better.
+        Two posts are held back: a message that asks the human to decide in prose while
+        carrying no asks, and a pass over a human line that arrived during the seat's turn
+        and that the seat has not been sent. The same post sent again in the same turn is
+        accepted, because the seat has then read the reason and may know better. A pass
+        sent again after a newer human line arrived is refused again, quoting that line.
 
         Args:
             seat: The token holder, whose post passed every other check.
@@ -762,9 +760,13 @@ class Engine:
             The refusal text, or `None` to accept the post.
 
         Side effects:
-            Records on the seat which rule refused it in this turn.
+            Records on the seat what was refused in this turn, so the resend is known.
         """
-        rule: str | None = None
+        # A warning after the post was recorded stopped neither mistake: seats asked in
+        # prose three times in one day after being warned, as docs/notes/meta-log.md row
+        # 79 records, and a seat passed over a human question that arrived after its wait
+        # returned, at transcript entries #7918 to #7921.
+        marker: tuple[str, int, str] | None = None
         refusal = ""
         if kind == Kind.PASS:
             # Lines from before the grant came with the wait that handed over the token.
@@ -777,20 +779,23 @@ class Engine:
                 and e.visible_to(seat.name)
             ]
             if unseen:
-                rule = "pass_over_human"
+                # Keyed on the newest line, so a line arriving after the refusal is quoted.
+                marker = ("pass_over_human", self._grants, str(unseen[-1].seq))
                 refusal = messages.refuse_pass_over_human(
                     [messages.quote_human_line(e.seq, HUMAN, e.text) for e in unseen],
                     text,
                 )
         elif not has_asks and pc.prose_ask_is_decision(text, HUMAN):
-            rule = "prose_ask"
+            # Keyed on the text, so only the same request sent again is accepted.
+            marker = ("prose_ask", self._grants, text)
             refusal = messages.refuse_prose_ask(HUMAN, text)
-        if rule is None:
+        if marker is None:
             return None
-        marker = (rule, self._grants)
-        if seat.refused_once == marker:
+        if marker in seat.refused_once:
             return None
-        seat.refused_once = marker
+        # Markers from earlier turns can never match again, so only this turn's are kept.
+        seat.refused_once = {m for m in seat.refused_once if m[1] == self._grants}
+        seat.refused_once.add(marker)
         return refusal
 
     def take_new(self, key: str) -> list[Entry]:

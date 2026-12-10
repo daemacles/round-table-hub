@@ -337,9 +337,10 @@ and posting passes the token to the next seat.
   the human to decide in prose but carries no `asks`, which would never reach
   the human's list; one is a pass over a human line that arrived during the
   seat's own turn, after the wait that handed it the token. The refusal
-  returns the draft and, for a pass, quotes the line. Nothing is written, and
-  a later turn starts afresh. A warning after the post was recorded did not
-  stop either mistake, because seats skipped it.
+  returns the draft and, for a pass, quotes the line. Nothing is written. A
+  different request text, or a pass after a newer human line, is refused
+  afresh, and so is anything in a later turn. A warning after the post was
+  recorded did not stop either mistake, because seats skipped it.
 - **Turn timeout (default 10 minutes):** if the holder does not post in time,
   the hub records a timeout event and moves the token on.
 - **Automatic heads down** (Jim, entry 3476): a holder that has not posted
