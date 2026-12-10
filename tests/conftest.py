@@ -67,11 +67,70 @@ def empty_repo(path: Path) -> Path:
     return path
 
 
+# Test hubs take ports from a fixed band below the kernel's ephemeral range. A port the
+# kernel picks for `bind(0)` or for an outbound connection comes from that range, so a hub
+# port taken from it could be handed to another socket in the second a restarting hub has
+# it closed, and the restarted hub then exits with "already in use" (transcript entry
+# #7884, `tests/test_test_ports.py`). Each xdist worker gets its own slice of the band, so
+# two workers never hand out the same port either.
+_PORT_BAND_START = 20000
+_PORT_SLICE = 400
+# Where each worker's search resumes, so a port is handed out again only after the
+# worker has gone round its whole slice.
+_port_cursor = 0
+
+
+def ephemeral_range() -> tuple[int, int]:
+    """Returns the first and last port the kernel picks from for sockets that name none.
+
+    Linux publishes its range; elsewhere this assumes the IANA dynamic range, 49152 to
+    65535, which macOS and Windows use.
+    """
+    try:
+        low, high = Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split()
+        return int(low), int(high)
+    except (OSError, ValueError):
+        return 49152, 65535
+
+
+def port_slice(worker: str) -> range:
+    """Returns the ports one pytest process may hand to the hubs it starts.
+
+    Args:
+        worker: The xdist worker id, such as `gw3`, or empty text for a run without
+            xdist.
+
+    Returns:
+        A slice of the test band that no other worker's slice overlaps and that ends
+        below the kernel's ephemeral range.
+    """
+    slices = (ephemeral_range()[0] - _PORT_BAND_START) // _PORT_SLICE
+    index = int(worker[2:]) + 1 if worker[:2] == "gw" and worker[2:].isdigit() else 0
+    start = _PORT_BAND_START + (index % slices) * _PORT_SLICE
+    return range(start, start + _PORT_SLICE)
+
+
 def free_port() -> int:
-    """Returns a TCP port on 127.0.0.1 that nothing is listening on right now."""
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+    """Returns a TCP port on 127.0.0.1 that nothing is listening on right now.
+
+    The port comes from this worker's slice of the test band, so neither the kernel nor
+    another worker will hand it to a different socket while a test's hub restarts.
+
+    Raises:
+        RuntimeError: Every port in the slice is in use.
+    """
+    global _port_cursor
+    ports = port_slice(os.environ.get("PYTEST_XDIST_WORKER", ""))
+    for step in range(len(ports)):
+        port = ports[(_port_cursor + step) % len(ports)]
+        with socket.socket() as sock:
+            try:
+                sock.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+        _port_cursor = (_port_cursor + step + 1) % len(ports)
+        return port
+    raise RuntimeError(f"every port from {ports.start} to {ports.stop - 1} is in use")
 
 
 @dataclass
@@ -289,13 +348,19 @@ def wait_until_restarted(
         timeout_s: Seconds to wait, in total, before giving up.
 
     Raises:
-        RuntimeError: The hub was not up again within the timeout.
+        RuntimeError: The hub exited, or was not up again within the timeout; the
+            message carries the end of its error output and console.
     """
     deadline = time.monotonic() + timeout_s
     while hub.console().count("listening:") < starts:
-        if time.monotonic() > deadline:
+        # A restarted hub that could not start exits at once and says why only on its
+        # error stream, so that goes in the failure rather than waiting out the clock.
+        exited = hub.proc.poll()
+        if exited is not None or time.monotonic() > deadline:
             raise RuntimeError(
-                f"hub did not come back after a restart: {hub.console()}"
+                "hub did not come back after a restart"
+                f" (exit status {exited}): {hub.err_path.read_text()[-2000:]}\n"
+                f"console: {hub.console()[-2000:]}"
             )
         time.sleep(0.05)
     # The listening line is printed just before the server binds, so wait for an answer too.
