@@ -392,6 +392,9 @@ class Engine:
         self._turn_seq = 0
         # Counts every grant of the token, so a refusal can be tied to the turn it was in.
         self._grants = 0
+        # Grant number on which the holder was asked for a catch-up, or zero; lets a late
+        # catch-up pass stand if another seat joined or returned before post arrived.
+        self._catchup_asked_grant = 0
         self._deadline: float | None = None
         self._pause_pending = False
         # Why a pending pause was requested, when the hub rather than the human requested it.
@@ -1056,7 +1059,11 @@ class Engine:
             )
         if catchup and (kind != Kind.PASS or not text.strip()):
             raise Refusal(messages.refuse_catchup_shape())
-        if catchup and not self.catchup_due(seat.name):
+        if (
+            catchup
+            and not self.catchup_due(seat.name)
+            and self._catchup_asked_grant != self._grants
+        ):
             raise Refusal(messages.refuse_catchup_not_due())
         # Every check runs before refusing so one refusal names every fault at once; checks
         # needing validated task updates run only when task validation succeeded.
@@ -3674,6 +3681,38 @@ class Engine:
         )
         return None if text is None else self._blind_catchup(text, reader)
 
+    def note_catchup_prompted(self, name: str) -> None:
+        """Marks the current turn as having prompted this seat to write a catch-up.
+
+        Args:
+            name: Seat name shown a catch-up prompt during its active turn.
+
+        Side effects:
+            Stores the current grant number in `_catchup_asked_grant` when the session is
+            running and the named seat still holds the token.
+        """
+        if self._state is State.RUNNING and self._holder == name:
+            self._catchup_asked_grant = self._grants
+
+    def earlier_catchup(self, reader: str = HUMAN) -> tuple[int, str, str] | None:
+        """Returns the newest catch-up written earlier in the open stretch, if any.
+
+        Args:
+            reader: Participant reading the catch-up, used for blind-review redaction.
+
+        Returns:
+            Entry sequence number, author name, and redacted text, or `None` when none
+            was posted in the open stretch.
+        """
+        for entry in reversed(self._public_span()):
+            if entry.kind is Kind.PASS and entry.catchup and entry.text.strip():
+                return (
+                    entry.seq,
+                    entry.speaker,
+                    self._blind_catchup(entry.text, reader),
+                )
+        return None
+
     def _public_span(self) -> list[Entry]:
         """Returns the entries since the last pause that the whole table can see."""
         # Private lines are for one reader; the catch-up is posted to the whole table.
@@ -3924,11 +3963,20 @@ class Engine:
             if pause_reason == messages.reason_all_passed():
                 # Under a seat's catch-up the hub still lists the posts that called on the
                 # human, so a request made in prose cannot be left out (entry 2657).
-                summary = (
-                    catchup_mod.addressed(self._public_span(), HUMAN)
-                    if self._wrote_catchup()
-                    else self.catchup()
-                )
+                if self._wrote_catchup():
+                    summary = catchup_mod.addressed(self._public_span(), HUMAN)
+                else:
+                    record = self.catchup()
+                    earlier = self.earlier_catchup()
+                    if earlier is not None:
+                        prefix = messages.late_catchup_prefix(*earlier)
+                        summary = (
+                            f"{prefix}{record}"
+                            if record is not None
+                            else prefix.rstrip()
+                        )
+                    else:
+                        summary = record
                 if summary is not None:
                     self._system(summary, {"type": "catchup"})
                 # Heads-down work still running will bring the table back by itself, so
@@ -3957,6 +4005,7 @@ class Engine:
         self._turn_started = self._clock()
         self._turn_seq = self._last_seq()
         self._grants += 1
+        self._catchup_asked_grant = self._grants if self.catchup_due(name) else 0
         self._deadline = self._turn_started + self.limits.turn_timeout_s
         self._log(messages.log_grant(name, self._round))
         self._touch()

@@ -438,3 +438,154 @@ def test_task_heads_down_pause_does_not_truncate_later_catchup() -> None:
     engine.post(by_name[writer], "", kind="pass")
     [entry] = catchups(stored)
     assert "Opened: T1 fix it" in entry.text
+
+
+def test_a_late_catch_up_after_a_seat_joins_is_kept_and_shown_at_next_pause() -> None:
+    engine, stored, clock, raw_keys = seated(4)
+    engine.start("goal")
+    keys = dict(zip(("a", "b", "c", "d"), raw_keys, strict=True))
+
+    # Mark d disconnected while a, b, and c stay active so d's rejoin drops catchup_due mid-turn.
+    clock.advance(engine.liveness_threshold() + 1)
+    for name in ("a", "b", "c"):
+        engine.status_for(keys[name])
+    engine.tick()
+    assert engine.catchup_due("a") is False
+
+    say(engine, keys, "built the widget")
+    writer = to_writer(engine, keys)
+    assert engine.catchup_due(writer)
+
+    # Seat d rejoins mid-turn, so the writer's pass will no longer pause the table.
+    keys["d"] = engine.join("d", "late rejoiner").key
+    assert not engine.catchup_due(writer)
+
+    seq_late = engine.post(
+        keys[writer], "* widget built [] [#4]", kind="pass", catchup=True
+    )
+    assert stored[seq_late - 1].catchup is True
+    assert engine.status().state == "running"
+
+    # Next round settles with plain passes; the hub prepends the earlier catch-up to its record.
+    all_pass(engine, keys)
+    assert engine.status().state == "paused"
+    [summary] = catchups(stored)
+    assert summary.text.startswith(f"Earlier catch-up (written at #{seq_late} by {writer}):")
+    assert "* widget built [] [#4]" in summary.text
+    assert "Since the last pause" in summary.text
+
+    # After the settled pause, a new stretch does not carry the previous stretch's catch-up.
+    engine.human_say("next stretch")
+    assert engine.earlier_catchup() is None
+    say(engine, keys, "new stretch work")
+    writer2 = to_writer(engine, keys)
+    engine.post(keys[writer2], "", kind="pass")
+    assert len(catchups(stored)) == 2
+    assert "* widget built [] [#4]" not in catchups(stored)[-1].text
+
+
+def test_earlier_catch_up_withholds_blinded_titles_from_pending_reviewer() -> None:
+    engine, _stored, _clock, keys = started()
+    engine.branch_check = lambda _name: None
+    engine.scope_check = lambda _name, _owns: []
+    # Let c claim and push T1, b approve it and open T2, while a still owes a verdict on T1.
+    while engine.status().holder != "c":
+        say(engine, keys)
+    say(engine, keys, "open", tasks=[{"title": "task one", "owns": ["one.py"], "claim": True}])
+    while engine.status().holder != "c":
+        say(engine, keys)
+    say(
+        engine,
+        keys,
+        "push",
+        task_updates=[{"id": "T1", "status": "pushed", "branch": "agents/one"}],
+    )
+    while engine.status().holder != "b":
+        say(engine, keys)
+    say(
+        engine,
+        keys,
+        "b approves",
+        task_updates=[{"id": "T1", "review": "approve", "tip": "abc1234"}],
+    )
+    while engine.status().holder != "b":
+        say(engine, keys)
+    say(engine, keys, "b opens secret", tasks=[{"title": "secret followup", "owns": ["two.py"]}])
+    say(engine, keys)  # c passes
+    say(engine, keys)  # a passes in next round
+    say(engine, keys)  # b passes -> c holds token and is due to write catch-up
+    assert engine.status().holder == "c"
+    assert engine.catchup_due("c")
+
+    engine.heartbeat(keys["b"], reason="quick check")
+    assert not engine.catchup_due("c")
+    engine.post(keys["c"], "* Opened: T2 secret followup (b) [] [#5]", kind="pass", catchup=True)
+    human_view = engine.earlier_catchup(HUMAN)
+    a_view = engine.earlier_catchup("a")
+    assert human_view is not None and "secret followup" in human_view[2]
+    assert a_view is not None and "secret followup" not in a_view[2]
+
+
+@pytest.mark.anyio
+async def test_next_writer_sees_late_catch_up_and_can_replace_it(tmp_path: Path) -> None:
+    hub = start_hub(tmp_path, "--wait-hold-s", "2")
+    try:
+        async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
+            await a.join()
+            await b.join()
+            assert hub.human("/start late catchup")["ok"]
+
+            await a.wait_until("your_turn")
+            assert (await a.post("shipped work"))[0]
+            await b.wait_until("your_turn")
+            assert (await b.post("", kind="pass"))[0]
+            await a.wait_until("your_turn")
+            assert (await a.post("", kind="pass"))[0]
+
+            prompt1 = await b.wait_until("your_turn")
+            assert "catchup=true" in prompt1
+
+            # Seat a goes heads down after b was already prompted, then b sends a late catch-up.
+            ok, _ = await a.call("heartbeat", key=a.key, reason="quick check")
+            assert ok
+            ok, reply = await b.call(
+                "post",
+                key=b.key,
+                text="* shipped work [] [#4]",
+                kind="pass",
+                catchup=True,
+            )
+            assert ok, reply
+            seq_late = int(reply.split("Posted as entry ")[1].split()[0])
+
+            ok, _ = await a.call("heartbeat", key=a.key, finished=True)
+            assert ok
+
+            replaced = False
+            for _ in range(2):
+                for seat in (a, b):
+                    st = await seat.wait_until("your_turn")
+                    if "catchup=true" in st:
+                        assert f"already written at #{seq_late} by b" in st
+                        assert "* shipped work [] [#4]" in st
+                        ok, reply = await seat.call(
+                            "post",
+                            key=seat.key,
+                            text=f"* replaced catch-up from #{seq_late} [] [#4]",
+                            kind="pass",
+                            catchup=True,
+                        )
+                        assert ok, reply
+                        replaced = True
+                        break
+                    assert (await seat.post("", kind="pass"))[0]
+                if replaced:
+                    break
+            assert replaced
+
+            lines = hub.lines()
+            assert not any(
+                (line.get("event") or {}).get("type") == "catchup" for line in lines
+            )
+    finally:
+        stop_hub(hub)

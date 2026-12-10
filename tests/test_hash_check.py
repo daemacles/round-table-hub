@@ -196,9 +196,20 @@ def test_a_citation_qualified_by_repository_is_never_read_as_a_hash() -> None:
     already worked before anyone wrote it down; the warning now points at it, because both
     seats who hit the warning instead proposed changing this module (#1848, #1851).
     """
-    assert quoted_hashes("the store is at `dexiotites@abc1234def`, not `abc1234def`") == [
+    assert quoted_hashes("the store is at `dexiotites@abc1234def`, plain `abc1234def`") == [
         "abc1234def"
     ]
+
+
+def test_negated_hashes_while_correcting_citations_are_ignored() -> None:
+    text = (
+        "No, that was not `badc0de`, Not `deadbeef`, and not commit `cafe1234`.\n"
+        "You cannot `ab12cd3` or knot `ab12cd4` into a commit."
+    )
+    assert quoted_hashes(text) == ["ab12cd3", "ab12cd4"]
+
+    mixed = "Ignore not `badc0de`, see `badc0de` instead."
+    assert quoted_hashes(mixed) == ["badc0de"]
 
 
 @pytest.mark.anyio

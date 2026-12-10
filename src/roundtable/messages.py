@@ -2259,18 +2259,39 @@ def peer_review(name: str, since: int, source: str = "hook") -> str:
     )
 
 
-def catchup_writer(record: str) -> str:
-    """Asks the seat whose pass would pause the session to write the human's catch-up.
-
-    The human reads content, not ticket lifetimes, and gave the line format (transcript of
-    2026-12-06, entry 2549).
+def late_catchup_prefix(seq: int, speaker: str, text: str) -> str:
+    """Formats an earlier catch-up from the same stretch to lead a pause summary.
 
     Args:
-        record: The hub's list of what the stretch held, from `Engine.catchup`.
+        seq: Sequence number of the entry where that catch-up was posted.
+        speaker: Seat name that wrote that catch-up.
+        text: Catch-up summary text, already redacted for the reader.
+    """
+    return f"Earlier catch-up (written at #{seq} by {speaker}):\n{text}\n\n"
+
+
+def catchup_writer(
+    record: str, earlier: tuple[int, str, str] | None = None
+) -> str:
+    """Asks the seat whose pass would pause the session to write the human's catch-up.
+
+    Args:
+        record: Stretch record returned by `Engine.catchup`.
+        earlier: Entry number, author, and body of a catch-up already posted earlier in
+            the same stretch, or `None` when none was posted.
 
     Returns:
-        One paragraph and the record, ending in a blank line.
+        Instructions, any earlier catch-up, and the stretch record ending in a blank line.
     """
+    # The human reads content, not ticket lifetimes, and set the bullet line format
+    # (transcript of 2026-12-06, entry 2549).
+    prior = ""
+    if earlier is not None:
+        seq, speaker, text = earlier
+        prior = (
+            f"\n\nAn earlier catch-up for this stretch was already written at #{seq} by "
+            f"{speaker}; extend or replace it:\n{text}"
+        )
     return (
         "Every other seat has passed, so your pass pauses the session and the human reads "
         "a catch-up. Write it: pass with catchup=true, the text one line per thread of work "
@@ -2278,8 +2299,8 @@ def catchup_writer(record: str) -> str:
         "* <what changed or was decided, in one sentence> [T12, T13] [#2540, #2551]\n"
         "Say what happened, not each ticket's lifetime, and leave out threads that were only "
         "bookkeeping. Anything the human must do belongs in asks, not here. If you pass "
-        "without it, the hub posts its own list; if you post a message, no pause comes yet. "
-        "The record of the stretch, to work from:\n"
+        "without it, the hub posts its own list; if you post a message, no pause comes yet."
+        f"{prior}\n\nThe record of the stretch, to work from:\n"
         f"{record}\n\n"
     )
 

@@ -353,6 +353,16 @@ and posting passes the token to the next seat.
   messages or passes arrived from other participants after a seat last read the
   transcript, the post reply warns with the unread entry numbers before length
   advice and tells the seat to read them.
+- **Late catch-up** (meta-log row 71, entry #3425): once a seat has been
+  prompted to write a catch-up on its turn, its `catchup: true` pass is still
+  accepted if another seat joins or returns before the post arrives, keeping
+  that summary at its entry number. The next seat asked to catch up in the
+  same stretch sees that earlier entry labelled with its entry number and may
+  extend or replace it; if it passes without one, the hub prepends the earlier
+  catch-up to the stretch record.
+- **Corrected commit hashes** (meta-log row 68, entry #3241): quoting a hash
+  immediately after `not` or `not commit` is ignored by the hash check, so
+  naming a mistaken hash while correcting it does not warn a second time.
 - **Turn timeout (default 10 minutes):** if the holder does not post in time,
   the hub records a timeout event and moves the token on.
 - **Automatic heads down** (Jim, entry 3476): a holder that has not posted

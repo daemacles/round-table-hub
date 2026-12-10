@@ -687,7 +687,11 @@ class Hub:
             )
         hint = messages.private_hint(entries, ctx["name"])
         if status is TurnStatus.YOUR_TURN and self.engine.catchup_due(ctx["name"]):
-            hint += messages.catchup_writer(self.engine.catchup(ctx["name"]) or "")
+            self.engine.note_catchup_prompted(ctx["name"])
+            hint += messages.catchup_writer(
+                self.engine.catchup(ctx["name"]) or "",
+                earlier=self.engine.earlier_catchup(ctx["name"]),
+            )
         hint += messages.mentioned_hint(entries, ctx["name"])
         hint += self.engine.verdict_note(ctx["name"], entries)
         if status is TurnStatus.YOUR_TURN:

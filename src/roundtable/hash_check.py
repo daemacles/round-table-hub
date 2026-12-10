@@ -21,6 +21,9 @@ A hash that names a tree is not a false claim either. A test receipt is keyed by
 a tree, not a commit (`scripts/receipts.py`), and seats quote it when they report
 what a landing skipped (entries 6928 and 6945). Nobody fetches or checks out a
 tree by itself, so the reachability rule for commits does not apply to it.
+
+Negating a hash immediately after `not` or `not commit` is ignored when scanning
+claims, so correcting a mistaken hash does not draw a second warning.
 """
 
 import re
@@ -40,27 +43,34 @@ GIT_TIMEOUT_S = 10
 _FENCE = re.compile(r"^ {0,3}(```|~~~).*?(?:^ {0,3}\1[ \t]*$|\Z)", re.MULTILINE | re.DOTALL)
 # An inline code span that holds nothing but 7 to 40 lowercase hex digits.
 _HEX_SPAN = re.compile(r"`([0-9a-f]{7,40})`")
+# Immediate negation phrasing before a quoted hash, used when correcting a wrong citation.
+_CORRECTION_PREFIX = re.compile(r"\bnot(?:\s+commit)?\s+$", re.IGNORECASE)
 
 # Reports whether a ref reaches a token as a commit; injected so the scan is free of git.
 CommitExists = Callable[[str], bool]
 
 
 def quoted_hashes(text: str) -> list[str]:
-    """Returns the hex tokens a post quotes as inline code, outside fenced blocks.
+    """Returns the hex tokens quoted affirmatively as inline code outside fenced blocks.
 
     Only spans with at least one letter count, so a quoted number such as a date
     or a count is not taken for a hash; that skips the few short hashes that are
-    all digits, which the warning can afford to miss.
+    all digits, which the warning can afford to miss. A span immediately preceded
+    by `not` or `not commit` is ignored so correcting a wrong hash does not trigger a
+    repeat warning.
 
     Args:
         text: The post's Markdown.
 
     Returns:
-        Each distinct token once, in the order it first appears.
+        Each distinct affirmatively quoted token once, in first-seen order.
     """
     outside = _FENCE.sub("", text)
     seen: dict[str, None] = {}
-    for token in _HEX_SPAN.findall(outside):
+    for match in _HEX_SPAN.finditer(outside):
+        token = match.group(1)
+        if _CORRECTION_PREFIX.search(outside[: match.start()]):
+            continue
         if any(c in "abcdef" for c in token):
             seen.setdefault(token)
     return list(seen)
