@@ -15,6 +15,7 @@ import argparse
 import asyncio
 import base64
 import json
+import random
 import socket
 import subprocess
 import sys
@@ -400,11 +401,60 @@ graph LR
 ```"""
 
 
+# The hubs and browsers this script starts take ports from a fixed band below the
+# kernel's ephemeral range. A port the kernel picks for `bind(0)` comes from that range,
+# so it could be handed to another socket in the second between this script closing its
+# probe and the hub binding it, the race T383 removed for test hubs (transcript entry
+# #7884). The band also sits below the test hubs' band in `tests/conftest.py`, so a UI
+# check run beside the test suite never takes a test hub's port.
+_PORT_BAND = range(19000, 20000)
+# Where the next search starts. It begins at a random point so that two UI checks run at
+# once do not walk the band in step, and moves on past each port handed out.
+_port_cursor = random.randrange(len(_PORT_BAND))
+
+
+def ephemeral_range() -> tuple[int, int]:
+    """Returns the first and last port the kernel picks from for sockets that name none.
+
+    Linux publishes its range; elsewhere this assumes the IANA dynamic range, 49152 to
+    65535, which macOS and Windows use.
+    """
+    try:
+        low, high = Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split()
+        return int(low), int(high)
+    except (OSError, ValueError):
+        return 49152, 65535
+
+
 def free_port() -> int:
-    """Return an unused localhost TCP port."""
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
+    """Returns a TCP port on 127.0.0.1 that nothing is listening on right now.
+
+    The port comes from this script's band, so the kernel will not hand it to another
+    socket before the hub or browser it is meant for binds it, and a port is handed out
+    again only after the search has gone round the whole band.
+
+    Raises:
+        RuntimeError: Every port in the band is in use, or the kernel's ephemeral range
+            reaches down into the band, where the race this band avoids would return.
+    """
+    global _port_cursor
+    if ephemeral_range()[0] < _PORT_BAND.stop:
+        raise RuntimeError(
+            f"the kernel's ephemeral range starts at {ephemeral_range()[0]}, inside the "
+            f"UI check's port band {_PORT_BAND.start} to {_PORT_BAND.stop - 1}"
+        )
+    for step in range(len(_PORT_BAND)):
+        port = _PORT_BAND[(_port_cursor + step) % len(_PORT_BAND)]
+        with socket.socket() as sock:
+            try:
+                sock.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+        _port_cursor = (_port_cursor + step + 1) % len(_PORT_BAND)
+        return port
+    raise RuntimeError(
+        f"every port from {_PORT_BAND.start} to {_PORT_BAND.stop - 1} is in use"
+    )
 
 
 class CdpClient:
