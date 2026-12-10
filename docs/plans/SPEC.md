@@ -341,6 +341,10 @@ and posting passes the token to the next seat.
   different request text, or a pass after a newer human line, is refused
   afresh, and so is anything in a later turn. A warning after the post was
   recorded did not stop either mistake, because seats skipped it.
+- **Stale-context warning** (meta-log row 38, entry #1001): when readable
+  messages or passes arrived from other participants after a seat last read the
+  transcript, the post reply warns with the unread entry numbers before length
+  advice and tells the seat to read them.
 - **Turn timeout (default 10 minutes):** if the holder does not post in time,
   the hub records a timeout event and moves the token on.
 - **Automatic heads down** (Jim, entry 3476): a holder that has not posted

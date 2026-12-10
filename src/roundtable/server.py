@@ -404,6 +404,7 @@ class Hub:
         ) -> str:
             # Read before the post is applied: the post that completes a vote closes it.
             vote_open = self.engine.restart_proposal() is not None
+            unseen_entries = self.engine.unseen_before_post(key)
             seq = self._call(
                 self.engine.post,
                 key,
@@ -450,6 +451,7 @@ class Hub:
                     if self.engine.previous
                     else None
                 ),
+                unseen_entries=unseen_entries,
             )
             notes = messages.ReplyNotes(
                 warnings=pc.collect(self.post_checks, facts),

@@ -103,7 +103,7 @@ def test_a_hub_runs_the_checks_it_was_given_and_the_defaults_otherwise(
 
     assert [check(one) for check in hub.post_checks] == ["noted"]
     assert seen == ["a post"]
-    assert len(Hub(engine, Console(tmp_path / "other.log"), port=0, web=False).post_checks) == 13
+    assert len(Hub(engine, Console(tmp_path / "other.log"), port=0, web=False).post_checks) == 14
 
 
 # ----- A restart vote written in prose ----------------------------------------------------------
@@ -776,3 +776,129 @@ def test_default_checks_orders_current_future_before_invalid_previous() -> None:
     assert len(warnings) == 2
     assert "#99" in warnings[0]
     assert "prev#99" in warnings[1]
+
+
+# ----- Posts written from old context -------------------------------------------------------------
+
+
+def test_stale_context_warnings_formats_counts_and_stays_silent_when_current() -> None:
+    check = pc.stale_context_warnings()
+    assert check(pc.PostFacts(seq=10, text="current", task_post=False)) is None
+
+    one = check(pc.PostFacts(seq=10, text="stale", task_post=False, unseen_entries=(4,)))
+    assert one is not None
+    assert "Entry #4 arrived" in one and "wait_for_turn" in one
+
+    few = check(pc.PostFacts(seq=10, text="stale", task_post=False, unseen_entries=(4, 6, 8)))
+    assert few is not None
+    assert "Entries #4, #6, #8 arrived" in few
+
+    many = check(
+        pc.PostFacts(
+            seq=10, text="stale", task_post=False, unseen_entries=(4, 5, 6, 7, 8, 9)
+        )
+    )
+    assert many is not None
+    assert "6 entries (#4-#9) arrived" in many
+
+
+def test_default_checks_places_stale_context_before_length_advice() -> None:
+    long_text = "word " * 600
+    facts_obj = pc.PostFacts(
+        seq=10,
+        text=long_text,
+        task_post=True,
+        unseen_entries=(4,),
+    )
+    warnings = pc.collect(pc.default_checks(lambda: None), facts_obj)
+    assert len(warnings) == 2
+    assert "Entry #4 arrived" in warnings[0]
+    assert "characters" in warnings[1]
+
+
+def test_engine_unseen_before_post_tracks_readable_unread_entries() -> None:
+    engine, _stored, _clock, keys = started(2)
+    a, b = keys
+    assert engine.unseen_before_post("not-a-seat-key") == ()
+
+    # a posts with heads_down, creating both a message and a lease_start system event.
+    engine.take_new(a)
+    engine.take_new(b)
+    seq_a = engine.post(a, "a's turn", heads_down="drafting")
+    assert engine.unseen_before_post(b) == (seq_a,)
+
+    # Reading clears the message; subsequent lease_end and private human_msg are ignored.
+    engine.take_new(b)
+    assert engine.unseen_before_post(b) == ()
+    engine.heartbeat(a, finished=True)
+    priv_seq = engine.human_msg("a", "private for a only").seq
+    assert engine.unseen_before_post(b) == ()
+
+    # Public human lines count until read via lookahead or take_new.
+    engine.human_say("public update for everyone")
+    public_seq = engine.read_transcript(None, since_seq=priv_seq)[0][-1].seq
+    assert engine.unseen_before_post(b) == (public_seq,)
+    engine.take_lookahead(b)
+    assert engine.unseen_before_post(b) == ()
+
+    # Other participants' visible messages are unseen until read; a's own post never counts.
+    seq_b = engine.post(b, "b replies")
+    assert engine.unseen_before_post(a) == (priv_seq, public_seq, seq_b)
+    engine.take_new(a)
+    assert engine.unseen_before_post(a) == ()
+    seq_a2 = engine.post(a, "a replies after reading")
+    assert seq_a2 > seq_b
+    assert engine.unseen_before_post(a) == ()
+
+
+def test_engine_read_transcript_updates_read_cursor_only_when_contiguous_and_unfiltered() -> None:
+    engine, _stored, _clock, keys = started(2)
+    a, b = keys
+    engine.take_new(a)
+    engine.take_new(b)
+    seq_a = engine.post(a, "first note")
+    seq_b = engine.post(b, "second note")
+    assert engine.unseen_before_post(a) == (seq_b,)
+
+    engine.human_say("public third note")
+    third_seq = engine.read_transcript(None, since_seq=seq_b)[0][-1].seq
+    assert engine.unseen_before_post(a) == (seq_b, third_seq)
+
+    # Filtered channel read or gapped read skipping seq_b must not clear unread entries.
+    engine.read_transcript(a, since_seq=seq_a - 1, channels=["ops"])
+    assert engine.unseen_before_post(a) == (seq_b, third_seq)
+    engine.read_transcript(a, since_seq=seq_b)
+    assert engine.unseen_before_post(a) == (seq_b, third_seq)
+
+    # Contiguous unfiltered read clears stale context while preserving take_new delivery.
+    entries, _more = engine.read_transcript(a, since_seq=seq_a - 1)
+    assert [e.seq for e in entries] == [seq_a, seq_b, third_seq]
+    assert engine.unseen_before_post(a) == ()
+    delivered = engine.take_new(a)
+    assert [e.seq for e in delivered] == [seq_a, seq_b, third_seq]
+
+
+@pytest.mark.anyio
+async def test_a_live_hub_warns_a_seat_whose_context_is_stale(tmp_path: Path) -> None:
+    """The wiring half through a real hub: unread mid-turn posts warn, clean waits do not."""
+    hub = start_hub(tmp_path, "--wait-hold-s", "2")
+    try:
+        async with Agent(hub.url, "a") as a, Agent(hub.url, "b") as b:
+            await a.join()
+            await b.join()
+            assert hub.human("/start stale context")["ok"]
+            await a.wait_until("your_turn")
+
+            # Human posts while a already holds the token, so a has not read it yet.
+            assert hub.human("new constraint while you drafted")["ok"]
+            ok, reply = await a.post("proceeding with old plan")
+            assert ok, reply
+            assert "Entry #" in reply and "wait_for_turn" in reply
+
+            # After waiting for the turn normally, b has read all entries up to its grant.
+            await b.wait_until("your_turn")
+            ok, reply = await b.post("saw everything before posting")
+            assert ok, reply
+            assert "after you last read the transcript" not in reply
+    finally:
+        stop_hub(hub)

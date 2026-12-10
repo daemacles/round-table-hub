@@ -63,6 +63,8 @@ class PostFacts:
         participants: Seat names and human moderator name recognized in credit clauses.
         previous_last_seq: Highest entry number in the linked earlier session, or
             `None` when this session follows no earlier one.
+        unseen_entries: Unread message and pass sequence numbers visible to the speaker
+            right before the post was applied, in transcript order.
     """
 
     seq: int
@@ -83,6 +85,7 @@ class PostFacts:
     active_owns: tuple[str, ...] = ()
     participants: tuple[str, ...] = ()
     previous_last_seq: int | None = None
+    unseen_entries: tuple[int, ...] = ()
 
 
 # One check: the line it would add to the reply, or `None` for nothing to say.
@@ -442,6 +445,19 @@ def credit_warnings(read_commit_credits: Callable[[], rc.CommitCredits | None]) 
     return check
 
 
+def stale_context_warnings() -> PostCheck:
+    """Returns a check flagging posts sent before reading newer transcript entries."""
+
+    def check(facts: PostFacts) -> str | None:
+        return (
+            messages.warn_stale_context(facts.unseen_entries)
+            if facts.unseen_entries
+            else None
+        )
+
+    return check
+
+
 def default_checks(
     read_commit_exists: Callable[[], hc.CommitExists | None],
     read_path_exists: Callable[[], rc.PathExists | None] | None = None,
@@ -455,8 +471,9 @@ def default_checks(
     then a restart vote the hub did not record, which costs a round when missed; then a
     human decision request missing from `asks`; then deterministic factual checks on
     pause-window merges, return keys, task state, repository paths, and commit credits;
-    then the length advice, which moved to last after occupying the first position and
-    being skimmed.
+    then stale-context notices for posts sent before reading newer entries; then the
+    length advice, which moved to last after occupying the first position and being
+    skimmed.
     """
     return (
         hash_warnings(read_commit_exists),
@@ -471,6 +488,7 @@ def default_checks(
         task_state_warnings(),
         path_warnings(read_path_exists or (lambda: None)),
         credit_warnings(read_commit_credits or (lambda: None)),
+        stale_context_warnings(),
         length_warnings(),
     )
 

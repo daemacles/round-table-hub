@@ -158,6 +158,9 @@ class Seat:
         lookahead_cursor: Highest sequence number previewed during lookahead while another
             seat held the token. Reset to `cursor` on rejoin so a reconnecting agent does
             not miss entries it only previewed.
+        read_cursor: Highest sequence number reached by contiguous unfiltered transcript
+            reads, so stale-context checks treat that span as seen without suppressing
+            turn delivery. Reset to `cursor` on rejoin.
         timeouts: Consecutive turn timeouts; reset when the agent posts.
         stumbles: Stumbles counted against this seat since its last reset - turn timeouts,
             ledger refusals, and task posts over the length mark. These are the only stumbles
@@ -192,6 +195,7 @@ class Seat:
     leaving: bool = False
     cursor: int = 0
     lookahead_cursor: int = 0
+    read_cursor: int = 0
     timeouts: int = 0
     stumbles: int = 0
     clean_posts: int = 0
@@ -634,6 +638,7 @@ class Engine:
         # deliver only what happens after this join.
         seat.cursor = self._last_seq()
         seat.lookahead_cursor = seat.cursor
+        seat.read_cursor = seat.cursor
         self._store_keys()
         return JoinResult(
             key=key,
@@ -739,6 +744,54 @@ class Engine:
             return TurnStatus.PAUSED
         return TurnStatus.WAITING
 
+    def _unseen_entries(
+        self,
+        seat: Seat,
+        *,
+        since_grant: bool = False,
+        human_only: bool = False,
+    ) -> list[Entry]:
+        """Returns transcript entries published after the seat last read.
+
+        Args:
+            seat: Participant whose read and lookahead cursors bound the scan.
+            since_grant: When true, ignore entries recorded before the current turn grant.
+            human_only: When true, keep only human messages instead of all unread
+                participant messages and passes.
+
+        Returns:
+            Visible unread entries in transcript order, excluding the seat itself.
+        """
+        start = max(seat.cursor, seat.lookahead_cursor, seat.read_cursor)
+        if since_grant:
+            start = max(start, self._turn_seq)
+        kinds = (Kind.MESSAGE,) if human_only else (Kind.MESSAGE, Kind.PASS)
+        return [
+            e
+            for e in self._entries[start:]
+            if e.kind in kinds
+            and (e.speaker == HUMAN if human_only else e.speaker != seat.name)
+            and e.visible_to(seat.name)
+        ]
+
+    def unseen_before_post(self, key: str) -> tuple[int, ...]:
+        """Returns sequence numbers of entries a seat has not read yet.
+
+        Args:
+            key: Seat session key, inspected without updating seat timestamps.
+
+        Returns:
+            Visible unread message and pass sequence numbers in transcript order, or empty
+            when no seat holds the key.
+        """
+        seat = next(
+            (s for s in self._seats if s.key and secrets.compare_digest(s.key, key)),
+            None,
+        )
+        if seat is None:
+            return ()
+        return tuple(e.seq for e in self._unseen_entries(seat))
+
     def _refuse_once(
         self, seat: Seat, kind: str, text: str, has_asks: bool
     ) -> str | None:
@@ -770,14 +823,7 @@ class Engine:
         refusal = ""
         if kind == Kind.PASS:
             # Lines from before the grant came with the wait that handed over the token.
-            start = max(seat.cursor, seat.lookahead_cursor, self._turn_seq)
-            unseen = [
-                e
-                for e in self._entries[start:]
-                if e.speaker == HUMAN
-                and e.kind == Kind.MESSAGE
-                and e.visible_to(seat.name)
-            ]
+            unseen = self._unseen_entries(seat, since_grant=True, human_only=True)
             if unseen:
                 # Keyed on the newest line, so a line arriving after the refusal is quoted.
                 marker = ("pass_over_human", self._grants, str(unseen[-1].seq))
@@ -818,6 +864,7 @@ class Engine:
         last = self._last_seq()
         seat.cursor = last
         seat.lookahead_cursor = last
+        seat.read_cursor = last
         return new
 
     def has_lookahead_waiting(self, key: str) -> bool:
@@ -1119,7 +1166,8 @@ class Engine:
         Raises:
             Refusal: The key is unknown.
         """
-        reader = self._seat_by_key(key).name if key is not None else HUMAN
+        seat = self._seat_by_key(key) if key is not None else None
+        reader = seat.name if seat is not None else HUMAN
         cap = (
             self.limits.history_page
             if limit is None
@@ -1129,6 +1177,14 @@ class Engine:
             page, more_from = self._page(max(0, since_seq) + 1, cap)
         else:
             page, more_from = self._channel_page(max(0, since_seq) + 1, cap, channels)
+        if (
+            seat is not None
+            and channels is None
+            and page
+            and max(0, since_seq)
+            <= max(seat.cursor, seat.lookahead_cursor, seat.read_cursor)
+        ):
+            seat.read_cursor = max(seat.read_cursor, page[-1].seq)
         # A page can come back shorter than the cap when it held private lines for others.
         return self._blind_page([e for e in page if e.visible_to(reader)], reader), more_from
 

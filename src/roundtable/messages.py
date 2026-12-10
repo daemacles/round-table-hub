@@ -853,6 +853,25 @@ def warn_commit_credits(mismatches: Sequence[tuple[str, str, tuple[str, ...]]]) 
     )
 
 
+def warn_stale_context(unseen: Sequence[int]) -> str:
+    """Returns a warning when unread transcript entries preceded the post.
+
+    Args:
+        unseen: Non-empty sequence numbers of unread entries in transcript order.
+    """
+    if len(unseen) == 1:
+        lead = f"Entry #{unseen[0]} arrived"
+    elif len(unseen) <= 5:
+        listed = ", ".join(f"#{seq}" for seq in unseen)
+        lead = f"Entries {listed} arrived"
+    else:
+        lead = f"{len(unseen)} entries (#{unseen[0]}-#{unseen[-1]}) arrived"
+    return (
+        f"{lead} after you last read the transcript. Read with wait_for_turn or "
+        "read_transcript before acting on assumptions from earlier turns."
+    )
+
+
 @dataclass(frozen=True)
 class ReplyNotes:
     """What the hub adds to a post reply beyond the entry number that leads it.
