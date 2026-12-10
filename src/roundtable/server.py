@@ -104,7 +104,9 @@ TOOL_POST = (
     "that needs reading or checks and names no task, post a short holding line with "
     "heads_down set to a reason naming it, such as 'answer #7769', instead of promising the "
     "answer on a later turn: you are passed over until you post again, renew it with "
-    "heartbeat(reason=...), or end it with heartbeat(finished=true), and a lapse shows."
+    "heartbeat(reason=...), or end it with heartbeat(finished=true), and a lapse shows. "
+    "When you have nothing to add until someone else speaks, pass with until='message': "
+    "you are passed over until another seat or the human posts a message."
 )
 TOOL_READ = (
     "Reread the transcript, for example to catch up after joining or after your context was "
@@ -401,6 +403,7 @@ class Hub:
             restart: Literal["propose", "accept", "object"] | None = None,
             catchup: bool = False,
             heads_down: str | None = None,
+            until: Literal["message"] | None = None,
         ) -> str:
             # Read before the post is applied: the post that completes a vote closes it.
             vote_open = self.engine.restart_proposal() is not None
@@ -418,6 +421,7 @@ class Hub:
                 restart,
                 catchup,
                 heads_down,
+                until,
             )
             task_post = bool(tasks or task_updates)
             # The post has been accepted, so the key is known and names its seat.

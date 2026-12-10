@@ -331,6 +331,13 @@ and posting passes the token to the next seat.
   Approvals need no citation, and a restore replays older requests as recorded.
 - **Passing:** a holder with nothing to add posts `kind: pass`. If every seat
   passes in one round, the hub pauses and waits for the human.
+- **Passing until the next message** (meta-log row 74, Jim entry 4075): a pass
+  with `until: "message"` keeps the seat out of the rotation, like a heads-down
+  seat, until another seat or the human posts a message; another seat's pass
+  does not bring it back. The roster marks the seat `waiting_for_message`. When
+  every seat left is waiting, the session pauses and says so, and the human's
+  next line resumes it. `until` on a message or beside a heads-down spell is
+  refused, and so is any other value.
 - **Refused once, accepted when sent again** (meta-log row 79, entry #7935):
   two posts are refused the first time a seat sends them in a turn, and the
   same post sent again in that turn is accepted. One is a message that asks

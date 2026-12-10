@@ -1342,6 +1342,44 @@ def reason_all_heads_down() -> str:
     return "every agent is heads down; the session resumes when one finishes"
 
 
+def reason_all_waiting() -> str:
+    """Returns the pause reason when every seat left passed until the next message."""
+    return "every agent is waiting for a message; a line from the human resumes the session"
+
+
+def ev_waiting_for_message(name: str) -> str:
+    """Records that a seat passed until the next message and is passed over until then.
+
+    Args:
+        name: The seat that passed.
+    """
+    return (
+        f"{name} passed until the next message and is passed over in the rotation until "
+        "another seat or the human posts one."
+    )
+
+
+def refuse_bad_until(until: str) -> str:
+    """Refuses a post whose `until` names something the hub cannot wait for.
+
+    Args:
+        until: The value the post sent.
+    """
+    return (
+        f"until={until!r} is not something the hub can wait for. Use until=\"message\" "
+        "on a pass, or leave it out."
+    )
+
+
+def refuse_until_needs_plain_pass() -> str:
+    """Refuses `until="message"` on a message or alongside a heads-down spell."""
+    return (
+        'until="message" goes only on a pass with no heads-down spell: a message is '
+        "already something to answer, and a spell already takes you out of the rotation. "
+        "Post it again without one of them."
+    )
+
+
 def ev_disconnected(name: str, silent_s: int) -> str:
     """Records that a seat stopped calling the hub and is passed over until it calls again.
 
