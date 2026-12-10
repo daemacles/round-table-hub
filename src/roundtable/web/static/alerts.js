@@ -6,6 +6,7 @@
  */
 
 import { storageGet, storageSet } from "./dom.js";
+import { isLeaseLapseEntry } from "./transcript.js";
 
 export const ALERT_PREF_KEY = "rt:alerts";
 
@@ -87,8 +88,23 @@ export function formatNewAskAlert(fresh) {
  * @returns {boolean} True when the entry records a lapsed task, review, or question lease.
  */
 export function isLeaseLapseAlert(entry) {
-  const ev = entry && entry.event;
-  return Boolean(ev && ev.type === "lease_expired" && (ev.task || ev.reason));
+  return isLeaseLapseEntry(entry);
+}
+
+/**
+ * Filters a transcript entry batch for lapsed leases that should fire live alerts.
+ *
+ * Returns nothing during initial transcript replay so old expirations never ring chimes.
+ *
+ * @param {Array<object> | null | undefined} batch Transcript entries received from a poll.
+ * @param {boolean} catchupDone True once initial history replay has completed.
+ * @returns {Array<object>} Subset of `batch` representing live work or reason lapses.
+ */
+export function lapsesToAlert(batch, catchupDone) {
+  if (!catchupDone || !Array.isArray(batch)) {
+    return [];
+  }
+  return batch.filter(isLeaseLapseAlert);
 }
 
 /**
@@ -533,6 +549,12 @@ export function createAlertsController({ els, fetchImpl = null }) {
     raiseAlert(title, body, CHIME_LAPSE);
   }
 
+  function notifyBatchLapses(batch, catchupDone) {
+    for (const entry of lapsesToAlert(batch, catchupDone)) {
+      notifyLeaseLapse(entry);
+    }
+  }
+
   function bindEvents() {
     els.alertsChime.addEventListener("change", () => {
       prefs.chime = els.alertsChime.checked;
@@ -605,6 +627,7 @@ export function createAlertsController({ els, fetchImpl = null }) {
     resetBaselines,
     syncFromStatus,
     notifyLeaseLapse,
+    notifyBatchLapses,
     bindEvents,
   };
 }

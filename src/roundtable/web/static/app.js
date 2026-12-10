@@ -421,13 +421,6 @@ import { createTranscriptView } from "./transcript.js";
         for (const entry of batch) {
           transcript.appendEntry(entry);
           if (
-            wasCatchupDone &&
-            entry.event &&
-            entry.event.type === "lease_expired"
-          ) {
-            alerts.notifyLeaseLapse(entry);
-          }
-          if (
             entry.event &&
             (entry.event.type === "ask_closed" || entry.event.type === "ask_reopened")
           ) {
@@ -441,6 +434,7 @@ import { createTranscriptView } from "./transcript.js";
             sawTaskEvent = true;
           }
         }
+        alerts.notifyBatchLapses(batch, wasCatchupDone);
         if (!transcript.isCatchupDone()) {
           const serverLast =
             data.status && typeof data.status.last_seq === "number"
