@@ -67,6 +67,10 @@ class LeaseBook:
     def __init__(self) -> None:
         """Starts an empty book; a restore fills it by replaying the transcript."""
         self._by_name: dict[str, Lease] = {}
+        # Seats that just returned cleanly from a non-automatic heads-down spell or landing
+        # and qualify for return grace on their next turn until they post, time out, or
+        # start another spell.
+        self._return_grace: set[str] = set()
 
     def apply(self, entry: Entry, lease_s: float) -> None:
         """Updates the book from one transcript entry, written live or replayed.
@@ -78,16 +82,19 @@ class LeaseBook:
                 before events carried their end time.
         """
         if entry.kind in (Kind.MESSAGE, Kind.PASS):
-            # Speaking ends a seat's heads-down spell; a spell the same post asks for
-            # starts in a later entry.
+            # Speaking ends a seat's heads-down spell and consumes any return grace; a spell
+            # the same post asks for starts in a later entry.
             self._by_name.pop(entry.speaker, None)
+            self._return_grace.discard(entry.speaker)
             return
         event = entry.event or {}
         kind = event.get("type")
         if kind == EV_START:
+            name = event["name"]
+            self._return_grace.discard(name)
             started = datetime.fromisoformat(entry.ts).timestamp()
             until = event.get("until", started + lease_s)
-            self._by_name[event["name"]] = Lease(
+            self._by_name[name] = Lease(
                 event.get("task"),
                 started,
                 until,
@@ -98,7 +105,14 @@ class LeaseBook:
                 reason=event.get("reason"),
             )
         elif kind in EV_ENDS:
-            self._by_name.pop(event["name"], None)
+            name = event["name"]
+            prev = self._by_name.pop(name, None)
+            if kind == "heads_down_end" and prev is not None and not prev.auto:
+                self._return_grace.add(name)
+            else:
+                self._return_grace.discard(name)
+        elif kind == "timeout":
+            self._return_grace.discard(event["name"])
         elif kind in ("task_released", "task_assigned"):
             prev = event.get("from")
             task_id = event.get("id")
@@ -121,7 +135,16 @@ class LeaseBook:
 
     def load(self, name: str, lease: Lease) -> None:
         """Sets a lease from an agreed restart's snapshot, which carries renewals exactly."""
+        self._return_grace.discard(name)
         self._by_name[name] = lease
+
+    def has_return_grace(self, name: str) -> bool:
+        """Reports whether the named seat holds return grace for its next turn.
+
+        Args:
+            name: Seat name to check.
+        """
+        return name in self._return_grace
 
     def get(self, name: str) -> Lease | None:
         """Returns a seat's running lease, or `None`."""

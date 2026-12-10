@@ -178,3 +178,26 @@ async def _route(tmp_path: Path) -> None:
             assert "No landing spell" in again.json()["text"]
     finally:
         stop_hub(hub)
+
+
+def test_ending_a_landing_spell_grants_return_grace() -> None:
+    """First turn back after landing ends gets the configured grace before yielding."""
+    engine, stored, clock, (a, _b, c) = started(auto_heads_down_grace_s=60)
+    engine.landing("b", True)
+    engine.post(a, "a speaks")
+    assert engine.status().holder == "c"
+    assert "ended" in engine.landing("b", False)
+    engine.post(c, "c speaks")
+    engine.post(a, "a speaks again")
+    assert engine.status().holder == "b"
+
+    clock.advance(AUTO_S)
+    engine.tick()
+    assert engine.status().holder == "b"
+
+    clock.advance(60)
+    engine.tick()
+    assert engine.status().holder == "c"
+    auto_events = [e for e in events(stored, "heads_down") if e.event.get("auto")]
+    assert len(auto_events) == 1 and auto_events[0].event["name"] == "b"
+    assert f"{AUTO_S + 60}s" in auto_events[0].text

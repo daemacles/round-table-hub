@@ -2078,11 +2078,14 @@ class Engine:
         lim = self.limits
         # The longest a working seat goes without calling is its own turn: it may work
         # until the turn timeout, or, when the hub yields for it, until the yield plus
-        # one whole automatic heads-down spell, which lasts one lease. While the spell
-        # runs the seat is exempt, but a lapse sends it back still silent.
+        # return grace and one whole automatic heads-down spell, which lasts one lease.
+        # While the spell runs the seat is exempt, but a lapse sends it back still silent.
         turn = lim.turn_timeout_s
         if lim.auto_heads_down_s > 0:
-            turn = max(turn, lim.auto_heads_down_s + lim.lease_s)
+            turn = max(
+                turn,
+                lim.auto_heads_down_s + lim.auto_heads_down_grace_s + lim.lease_s,
+            )
         # Plus one hold for the time between the hub's answer and the seat's next call,
         # which the hub does not bound.
         # RATIONALE-UNKNOWN: whether one hold is the right slack; it is a judgement
@@ -2165,6 +2168,19 @@ class Engine:
         away = leaving | set(self._leases) | self._absent() | self._timed_out()
         return [n for n in rotation if n != name and n not in away]
 
+    def _auto_heads_down_window(self, name: str) -> int:
+        """Returns the automatic heads-down threshold in seconds for a seat's current turn.
+
+        Args:
+            name: Seat name holding the token.
+        """
+        base = self.limits.auto_heads_down_s
+        if base <= 0:
+            return 0
+        if self._leases.has_return_grace(name):
+            return base + self.limits.auto_heads_down_grace_s
+        return base
+
     def _auto_heads_down_at(self) -> float | None:
         """Returns when the token holder yields automatically, or `None` when it will not.
 
@@ -2177,7 +2193,6 @@ class Engine:
             self._state is not State.RUNNING
             or self._holder is None
             or self._turn_started is None
-            or self.limits.auto_heads_down_s <= 0
             or self._holder in self._leases
         ):
             return None
@@ -2185,7 +2200,10 @@ class Engine:
             return None
         if not self._active_other_seats(self._holder):
             return None
-        return self._turn_started + self.limits.auto_heads_down_s
+        window = self._auto_heads_down_window(self._holder)
+        if window <= 0:
+            return None
+        return self._turn_started + window
 
     def _resume_if_idle_paused(self) -> None:
         """Resumes a session paused only because returning or absent seats left no speaker."""
@@ -2278,7 +2296,8 @@ class Engine:
             return
         auto_at = self._auto_heads_down_at()
         if auto_at is not None and now >= auto_at and self._holder is not None:
-            self._start_auto_lease(self._holder)
+            window = self._auto_heads_down_window(self._holder)
+            self._start_auto_lease(self._holder, window)
             self._boundary()
 
     # ----- Read-only views -------------------------------------------------------------------
@@ -2950,13 +2969,18 @@ class Engine:
         # The event carries the end time, so a replay rebuilds the same lease.
         self._system(text, event)
 
-    def _start_auto_lease(self, name: str) -> None:
-        """Places a slow token holder heads down automatically and records the entry."""
+    def _start_auto_lease(self, name: str, after_s: int | None = None) -> None:
+        """Places a slow token holder heads down automatically and records the entry.
+
+        Args:
+            name: Seat going heads down automatically.
+            after_s: Effective threshold in seconds shown in the transcript entry, or
+                `None` to fall back to `auto_heads_down_s`.
+        """
+        threshold = self.limits.auto_heads_down_s if after_s is None else after_s
         until = self._clock() + self.limits.lease_s
         self._system(
-            messages.ev_auto_heads_down(
-                name, self.limits.auto_heads_down_s, format_ts(until)
-            ),
+            messages.ev_auto_heads_down(name, threshold, format_ts(until)),
             {
                 "type": "heads_down",
                 "name": name,
@@ -2976,6 +3000,12 @@ class Engine:
                 ),
                 {"type": "heads_down_end", "name": name, "task": lease.task},
             )
+            # A holder who took a non-automatic lease during its own turn (such as a
+            # review or landing lease) starts its return grace from when the lease ends.
+            if self._holder == name and not lease.auto and self._state is State.RUNNING:
+                now = self._clock()
+                self._turn_started = now
+                self._deadline = now + self.limits.turn_timeout_s
 
     def _end_leases_on_finished_tasks(self) -> bool:
         """Ends spells on work that finished, moved out of pushed, or changed owner.

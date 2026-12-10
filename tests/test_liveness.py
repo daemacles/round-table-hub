@@ -34,13 +34,15 @@ from roundtable.entry import Entry
 from roundtable.limits import Limits
 from roundtable.server import Hub
 
-# Small timings: a holder yields after AUTO_S, an automatic spell lasts LEASE_S, and the
-# liveness floor is then the turn timeout plus one hold, the larger of the two turn bounds.
+# Small timings: a holder yields after AUTO_S (plus GRACE_S on a return turn), an
+# automatic spell lasts LEASE_S, and the liveness floor is the larger of the turn timeout
+# or the full graced automatic-yield cycle, plus one hold.
 AUTO_S = 30
+GRACE_S = 60
 LEASE_S = 60
 TURN_S = 100
 HOLD_S = 50
-FLOOR_S = max(TURN_S, AUTO_S + LEASE_S) + HOLD_S
+FLOOR_S = max(TURN_S, AUTO_S + GRACE_S + LEASE_S) + HOLD_S
 
 _ROSTER_JS = Path(__file__).resolve().parents[1] / "src/roundtable/web/static/roster.js"
 
@@ -50,6 +52,7 @@ def running(
 ) -> tuple[Engine, list[Entry], FakeClock, list[str]]:
     """Starts a session of n seats a, b, c... with the small timings, a holding the token."""
     limits.setdefault("auto_heads_down_s", AUTO_S)
+    limits.setdefault("auto_heads_down_grace_s", GRACE_S)
     limits.setdefault("lease_s", LEASE_S)
     limits.setdefault("turn_timeout_s", TURN_S)
     limits.setdefault("wait_hold_s", HOLD_S)
@@ -227,7 +230,9 @@ def test_the_floor_follows_the_current_limits_and_set_moves_it() -> None:
     assert engine.liveness_threshold() == FLOOR_S
 
     engine.set_limit("lease_s", "500")
-    assert engine.liveness_threshold() == AUTO_S + 500 + HOLD_S
+    assert engine.liveness_threshold() == AUTO_S + GRACE_S + 500 + HOLD_S
+    engine.set_limit("auto_heads_down_grace_s", "100")
+    assert engine.liveness_threshold() == AUTO_S + 100 + 500 + HOLD_S
     engine.set_limit("auto_heads_down_s", "0")
     assert engine.liveness_threshold() == TURN_S + HOLD_S
     engine.set_limit("turn_timeout_s", "2000")
