@@ -1574,6 +1574,52 @@ def refuse_heartbeat_no_task_or_reason() -> str:
     )
 
 
+def refuse_prose_ask(human: str, text: str) -> str:
+    """Refuses, once, a message that asks the human to decide in prose with no asks.
+
+    Args:
+        human: The human moderator's name.
+        text: The seat's draft, returned intact so nothing is lost.
+
+    Returns:
+        A refusal saying why, how to send the request so it reaches the human's list, and
+        that the same post sent again is accepted, ending with the draft.
+    """
+    return (
+        f"Nothing was posted: this reads as a decision or request for {human}, but it "
+        f"carries no asks, so it would not reach {human}'s list of open asks. Put each "
+        "thing to decide or do in asks=[...], one short imperative each, and post again. "
+        "If you only meant to share information, post the same text again and it will be "
+        f"accepted.\n\nYour draft text:\n{text}"
+    )
+
+
+def quote_human_line(seq: int, human: str, text: str) -> str:
+    """Returns one human line as a refusal quotes it: its entry number, speaker and text."""
+    return f"#{seq} {human}: {text}"
+
+
+def refuse_pass_over_human(lines: Sequence[str], text: str) -> str:
+    """Refuses, once, a pass made over human lines the seat has not been sent.
+
+    Args:
+        lines: Each such human line as `quote_human_line` writes it, oldest first.
+        text: The seat's draft pass text, returned intact; may be empty.
+
+    Returns:
+        A refusal quoting the lines, saying that a message answering them or the same
+        pass sent again is accepted, and ending with the draft when it has text.
+    """
+    quoted = "\n".join(lines)
+    draft = f"\n\nYour draft text:\n{text}" if text.strip() else ""
+    return (
+        "Nothing was posted: the human wrote during your turn, after your last "
+        f"wait_for_turn, and you have not been sent it:\n{quoted}\n\nAnswer it in a "
+        "message, or post the same pass again if it needs nothing from you and it will "
+        f"be accepted.{draft}"
+    )
+
+
 def refuse_question_reason(limit: int) -> str:
     """Returns the refusal for a heads-down reason that is blank or too long.
 

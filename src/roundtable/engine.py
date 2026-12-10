@@ -36,6 +36,7 @@ from roundtable import failover as failover_mod
 from roundtable import head_check as hc
 from roundtable import leases as leases_mod
 from roundtable import mentions, messages
+from roundtable import post_checks as pc
 from roundtable import restart_vote as rv
 from roundtable import tally as tally_mod
 from roundtable import tasks as tasks_mod
@@ -178,6 +179,10 @@ class Seat:
             check counts its silence from the hub's start.
         auto_return_seq: Sequence number of an unacknowledged automatic heads-down event,
             cleared once delivered or once `post` refuses with that entry number.
+        refused_once: The rule `post` last refused this seat under once, with the number
+            of the grant of the token it was refused in, so the same post sent again in
+            that turn is accepted; `None` before any such refusal. In memory only, like
+            the refusal.
     """
 
     name: str
@@ -194,6 +199,7 @@ class Seat:
     timed_out: bool = False
     last_seen: float | None = None
     auto_return_seq: int | None = None
+    refused_once: tuple[str, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -374,6 +380,11 @@ class Engine:
         self._focus = ""
         self._holder: str | None = None
         self._turn_started: float | None = None
+        # The last entry number when the token was granted: a human line after it arrived
+        # during the holder's turn, after the wait that handed over the token returned.
+        self._turn_seq = 0
+        # Counts every grant of the token, so a refusal can be tied to the turn it was in.
+        self._grants = 0
         self._deadline: float | None = None
         self._pause_pending = False
         # Why a pending pause was requested, when the hub rather than the human requested it.
@@ -728,6 +739,60 @@ class Engine:
             return TurnStatus.PAUSED
         return TurnStatus.WAITING
 
+    def _refuse_once(
+        self, seat: Seat, kind: str, text: str, has_asks: bool
+    ) -> str | None:
+        """Returns a refusal for a post that is likely a mistake, the first time it is sent.
+
+        Two posts are held back once per turn: a message that asks the human to decide in
+        prose while carrying no asks, and a pass made over a human line that arrived during
+        the seat's turn and that it has not been sent. A warning after the post was recorded did not stop either: seats asked
+        in prose three times in one day after being warned (docs/notes/meta-log.md, row
+        79), and a seat passed over a human question that arrived after its wait returned
+        (transcript entries #7918 to #7921). The same post sent again in the same turn is
+        accepted, because the seat has then read the reason and may know better.
+
+        Args:
+            seat: The token holder, whose post passed every other check.
+            kind: The post's kind, `message` or `pass`.
+            text: The post's text, returned inside the refusal so nothing is lost.
+            has_asks: Whether the post carries any asks.
+
+        Returns:
+            The refusal text, or `None` to accept the post.
+
+        Side effects:
+            Records on the seat which rule refused it in this turn.
+        """
+        rule: str | None = None
+        refusal = ""
+        if kind == Kind.PASS:
+            # Lines from before the grant came with the wait that handed over the token.
+            start = max(seat.cursor, seat.lookahead_cursor, self._turn_seq)
+            unseen = [
+                e
+                for e in self._entries[start:]
+                if e.speaker == HUMAN
+                and e.kind == Kind.MESSAGE
+                and e.visible_to(seat.name)
+            ]
+            if unseen:
+                rule = "pass_over_human"
+                refusal = messages.refuse_pass_over_human(
+                    [messages.quote_human_line(e.seq, HUMAN, e.text) for e in unseen],
+                    text,
+                )
+        elif not has_asks and pc.prose_ask_is_decision(text, HUMAN):
+            rule = "prose_ask"
+            refusal = messages.refuse_prose_ask(HUMAN, text)
+        if rule is None:
+            return None
+        marker = (rule, self._grants)
+        if seat.refused_once == marker:
+            return None
+        seat.refused_once = marker
+        return refusal
+
     def take_new(self, key: str) -> list[Entry]:
         """Returns the entries an agent has not yet received and marks them delivered.
 
@@ -994,6 +1059,9 @@ class Engine:
             raise Refusal(
                 messages.refuse_ledger(detail, text, messages.ledger_examples(schemas))
             )
+        once = self._refuse_once(seat, kind, text, bool(asks))
+        if once is not None:
+            raise Refusal(once)
         entry = self._append(
             seat.name,
             Kind(kind),
@@ -3789,6 +3857,8 @@ class Engine:
         """Gives the token to a seat and starts its turn clock."""
         self._holder = name
         self._turn_started = self._clock()
+        self._turn_seq = self._last_seq()
+        self._grants += 1
         self._deadline = self._turn_started + self.limits.turn_timeout_s
         self._log(messages.log_grant(name, self._round))
         self._touch()

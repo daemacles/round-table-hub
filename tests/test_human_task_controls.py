@@ -197,6 +197,7 @@ def test_cancel_refuses_finished_unknown_and_late_requests() -> None:
     engine.post(b, "", kind="pass")
     assert handle_line(engine, "/create-task to drop").ok
     assert handle_line(engine, "/cancel T2").ok
+    engine.take_new(c)
     engine.post(c, "", kind="pass")
     engine.post(a, "merged", task_updates=[{"id": "T1", "status": "merged"}])
     assert not handle_line(engine, "/cancel T1").ok

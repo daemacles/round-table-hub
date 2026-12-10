@@ -28,8 +28,9 @@ def started() -> tuple[Engine, list[Entry], object, dict[str, str]]:
 
 
 def say(engine: Engine, keys: dict[str, str], text: str = "", **fields: object) -> None:
-    """Has whichever seat holds the token post; an empty text is a pass."""
+    """Has whichever seat holds the token read what it was sent, then post; empty passes."""
     key = keys[engine.status().holder or ""]
+    engine.take_new(key)
     if text:
         engine.post(key, text, **fields)
     else:

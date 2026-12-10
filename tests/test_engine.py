@@ -555,6 +555,8 @@ def test_human_message_clears_passes_but_keeps_done_votes() -> None:
     engine.start("goal")
     engine.post(a, "", kind="pass")
     engine.human_say("here is something new")
+    # The holder reads the line before passing, as a pass over an unread one is refused.
+    engine.take_new(b)
     engine.post(b, "", kind="pass")
     assert engine.state is State.RUNNING
     engine.post(a, "finished", done=True)
@@ -627,6 +629,7 @@ def test_restore_drops_passes_made_before_a_human_message() -> None:
     engine.start("goal")
     engine.post(a, "", kind="pass")
     engine.human_say("something new")
+    engine.take_new(b)
     engine.post(b, "", kind="pass")
     restored, keys = restored_from(stored, clock, first="c")
     restored.post(keys["c"], "", kind="pass")

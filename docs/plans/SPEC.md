@@ -331,6 +331,15 @@ and posting passes the token to the next seat.
   Approvals need no citation, and a restore replays older requests as recorded.
 - **Passing:** a holder with nothing to add posts `kind: pass`. If every seat
   passes in one round, the hub pauses and waits for the human.
+- **Refused once, accepted when sent again** (meta-log row 79, entry #7935):
+  two posts are refused the first time a seat sends them in a turn, and the
+  same post sent again in that turn is accepted. One is a message that asks
+  the human to decide in prose but carries no `asks`, which would never reach
+  the human's list; one is a pass over a human line that arrived during the
+  seat's own turn, after the wait that handed it the token. The refusal
+  returns the draft and, for a pass, quotes the line. Nothing is written, and
+  a later turn starts afresh. A warning after the post was recorded did not
+  stop either mistake, because seats skipped it.
 - **Turn timeout (default 10 minutes):** if the holder does not post in time,
   the hub records a timeout event and moves the token on.
 - **Automatic heads down** (Jim, entry 3476): a holder that has not posted

@@ -74,9 +74,10 @@ def make(queue: object | None = None) -> tuple[Engine, list[Entry], FakeClock, l
 
 
 def end_turn(engine: Engine, keys: list[str]) -> None:
-    """Ends the turn in progress by passing, whichever seat holds the token."""
+    """Ends the turn in progress by passing, whichever seat holds the token, after reading."""
     for key in keys:
         if engine.status_for(key) is TurnStatus.YOUR_TURN:
+            engine.take_new(key)
             engine.post(key, "", kind="pass")
             return
     raise AssertionError("no seat holds the token")

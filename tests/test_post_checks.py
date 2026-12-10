@@ -233,6 +233,9 @@ async def test_a_hub_warns_on_prose_ask_but_stays_quiet_for_asks_and_info(
             await b.join()
             assert hub.human("/start prose ask")["ok"]
             await a.wait_until("your_turn")
+            # Refused once, then accepted with the warning when sent again.
+            ok, reply = await a.post("@Jim, should we push to dexiotites?")
+            assert not ok and "asks=[...]" in reply, reply
             ok, reply = await a.post("@Jim, should we push to dexiotites?")
             assert ok, reply
             assert "carried no asks field" in reply
