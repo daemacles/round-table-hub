@@ -107,6 +107,7 @@ def _review_verdicts(entry: Entry) -> list[dict[str, Any]]:
 # The human's fixed participant name (docs/plans/SPEC.md, Participants and identity).
 HUMAN = "jim"
 # The event a pass with `until="message"` records; the seat waits until the next message.
+# Written as a literal where it is recorded, so the channel test finds it.
 EV_WAIT_FOR_MESSAGE = "wait_for_message"
 # Window after a seat's last authenticated call within which another join warns of two clients.
 RECENT_KEY_WARN_S = 120
@@ -1153,7 +1154,7 @@ class Engine:
         if waits:
             self._system(
                 messages.ev_waiting_for_message(seat.name),
-                {"type": EV_WAIT_FOR_MESSAGE, "name": seat.name},
+                {"type": "wait_for_message", "name": seat.name},
             )
         self._log(messages.log_post(entry))
         seat.timeouts = 0
@@ -1853,13 +1854,8 @@ class Engine:
             rotation = [s.name for s in self._seats if s.enters_round <= next_round]
         if not rotation:
             raise Refusal(messages.refuse_no_seats())
-        absent = self._absent()
-        dropped = self._timed_out()
-        present = [
-            n
-            for n in rotation
-            if n not in self._leases and n not in absent and n not in dropped
-        ]
+        skipped = self._skipped()
+        present = [n for n in rotation if n not in skipped]
         if not present:
             raise Refusal(messages.refuse_all_heads_down())
         if next_round is not None:
@@ -1872,11 +1868,7 @@ class Engine:
             self._pick_first()
             rotation = self._rotation()
             self._resume_to = rotation[0]
-            present = [
-                n
-                for n in rotation
-                if n not in self._leases and n not in absent and n not in dropped
-            ]
+            present = [n for n in rotation if n not in skipped]
         target = self._resume_to if self._resume_to in present else present[0]
         self._idle_pause = False
         self._state = State.RUNNING
@@ -2317,17 +2309,21 @@ class Engine:
             if s.name in self._disconnected
         ]
 
+    def _skipped(self) -> set[str]:
+        """Returns the seats the rotation passes over without removing them.
+
+        They are heads-down seats, seats not back since a restart or disconnected, seats
+        dropped for repeated timeouts, and seats waiting for the next message. Every place
+        that picks the next speaker, resumes, or decides a round is over uses this one set,
+        so a new reason to pass a seat over cannot be missed at one of them.
+        """
+        return set(self._leases) | self._absent() | self._timed_out() | self._waiting
+
     def _active_other_seats(self, name: str) -> list[str]:
         """Returns active seats in the current rotation besides the named seat."""
         rotation = self._rotation()
         leaving = {s.name for s in self._seats if s.leaving}
-        away = (
-            leaving
-            | set(self._leases)
-            | self._absent()
-            | self._timed_out()
-            | self._waiting
-        )
+        away = leaving | self._skipped()
         return [n for n in rotation if n != name and n not in away]
 
     def _auto_heads_down_window(self, name: str) -> int:
@@ -3650,13 +3646,7 @@ class Engine:
             return False
         rotation = self._rotation()
         leaving = {s.name for s in self._seats if s.leaving}
-        away = (
-            leaving
-            | set(self._leases)
-            | self._absent()
-            | self._timed_out()
-            | self._waiting
-        )
+        away = leaving | self._skipped()
         if next_seat(rotation, name, skip=away) is not None:
             return False
         others = set(rotation) - away - {name}
@@ -3837,13 +3827,7 @@ class Engine:
         # Heads-down agents, seats not yet rejoined after a restart, and seats skipped for
         # repeated timeouts keep their seats but are passed over, and do not count towards
         # the round-end votes, until they are back.
-        away = (
-            leaving
-            | set(self._leases)
-            | self._absent()
-            | self._timed_out()
-            | self._waiting
-        )
+        away = leaving | self._skipped()
         nxt = (
             next_seat(rotation, ended_turn, skip=away)
             if ended_turn in rotation
@@ -3856,6 +3840,7 @@ class Engine:
         # 3. At the end of a round, apply the round-end rules in order.
         pause_reason: str | None = None
         idle = False
+        waiting_pause = False
         if nxt is None:
             # A scheduled restart whose hour has come fires here, at the round boundary,
             # with no seat part way through a turn. The checks run again first; a failure
@@ -3899,16 +3884,9 @@ class Engine:
             if self._reshuffle:
                 self._pick_first()
             rotation = self._rotation()
-            absent = self._absent()
             dropped = self._timed_out()
-            present = [
-                n
-                for n in rotation
-                if n not in self._leases
-                and n not in absent
-                and n not in dropped
-                and n not in self._waiting
-            ]
+            skipped = self._skipped()
+            present = [n for n in rotation if n not in skipped]
             nxt = present[0] if present else None
             if nxt is None and rotation:
                 lost = [
@@ -3918,13 +3896,14 @@ class Engine:
                     pause_reason = pause_reason or messages.reason_all_timed_out()
                 elif self._waiting and not self._leases and not lost:
                     # Every seat left is waiting for a message, which only the human can
-                    # now write; the human's line resumes the session.
+                    # now write, so the pause is not idle: only the human's line resumes it.
                     pause_reason = pause_reason or messages.reason_all_waiting()
+                    waiting_pause = True
                 elif lost:
                     pause_reason = pause_reason or messages.reason_disconnected(lost)
                 else:
                     pause_reason = pause_reason or messages.reason_all_heads_down()
-                idle = True
+                idle = not waiting_pause
             elif nxt is None:
                 pause_reason = pause_reason or messages.reason_no_seats()
         # 4. A pending pause, from the human, takes effect now.
@@ -3938,6 +3917,10 @@ class Engine:
             # 2026-12-06, entry 2438). The last pass carries a seat's catch-up when it wrote
             # one; otherwise the hub records the list, so silence always means nothing
             # happened, never that the writer vanished (entry 2554).
+            if waiting_pause and self.on_idle_pause is not None:
+                # The seats are waiting on the human, so the human is called as for an
+                # idle table; the stretch's catch-up comes at the next all-passed pause.
+                self.on_idle_pause()
             if pause_reason == messages.reason_all_passed():
                 # Under a seat's catch-up the hub still lists the posts that called on the
                 # human, so a request made in prose cannot be left out (entry 2657).

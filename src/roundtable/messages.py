@@ -1360,7 +1360,7 @@ def ev_waiting_for_message(name: str) -> str:
 
 
 def refuse_bad_until(until: str) -> str:
-    """Refuses a post whose `until` names something the hub cannot wait for.
+    """Refuses a post that asks the hub to wait for something it cannot wait for.
 
     Args:
         until: The value the post sent.
@@ -1372,7 +1372,7 @@ def refuse_bad_until(until: str) -> str:
 
 
 def refuse_until_needs_plain_pass() -> str:
-    """Refuses `until="message"` on a message or alongside a heads-down spell."""
+    """Refuses waiting for the next message on a message, or beside a heads-down spell."""
     return (
         'until="message" goes only on a pass with no heads-down spell: a message is '
         "already something to answer, and a spell already takes you out of the rotation. "

@@ -81,3 +81,45 @@ def test_a_restore_rebuilds_who_is_waiting() -> None:
     assert waiting(restored(stored, clock)) == {"a"}
     engine.post(c, "a message")
     assert waiting(restored(stored, clock)) == set()
+
+
+def test_a_seat_returning_from_heads_down_never_hands_the_token_to_a_waiting_seat() -> None:
+    """Gemini's case at #8219: every other seat waits while one works heads down."""
+    engine, _stored, _clock, (a, b, c) = started(3)
+    engine.post(a, "on it", heads_down="answer #1")
+    engine.post(b, "", kind="pass", until="message")
+    engine.post(c, "", kind="pass", until="message")
+    assert engine.state is State.PAUSED
+    engine.heartbeat(a, finished=True)
+    assert engine.status_for(a) is TurnStatus.YOUR_TURN
+    assert engine.status_for(b) is not TurnStatus.YOUR_TURN
+    assert engine.status_for(c) is not TurnStatus.YOUR_TURN
+
+
+def test_an_all_waiting_pause_resumes_only_on_the_human_line() -> None:
+    engine, _stored, _clock, (a, b) = started(2)
+    called: list[bool] = []
+    engine.on_idle_pause = lambda: called.append(True)
+    engine.post(a, "", kind="pass", until="message")
+    engine.post(b, "", kind="pass", until="message")
+    assert called, "the human is called, as for an idle table"
+    with pytest.raises(Refusal):
+        engine.resume()
+    # A rejoin or a call from a waiting seat does not wake it either.
+    assert engine.status_for(a) is TurnStatus.PAUSED
+    assert engine.state is State.PAUSED
+    engine.human_say("over to you")
+    assert engine.state is State.RUNNING
+
+
+def test_the_seat_after_the_returning_one_is_skipped_when_it_waits() -> None:
+    """The order of #8219: b works heads down, then c and a pass until a message."""
+    engine, _stored, _clock, (a, b, c) = started(3)
+    engine.post(a, "Starting the round.")
+    engine.post(b, "on it", heads_down="answer #1")
+    engine.post(c, "", kind="pass", until="message")
+    engine.post(a, "", kind="pass", until="message")
+    assert engine.state is State.PAUSED
+    engine.heartbeat(b, finished=True)
+    assert engine.status_for(b) is TurnStatus.YOUR_TURN
+    assert engine.status_for(a) is not TurnStatus.YOUR_TURN

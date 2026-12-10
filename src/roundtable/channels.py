@@ -79,6 +79,7 @@ OPS_EVENTS = frozenset(
         "stop",
         "long_post",
         "catchup",
+        "wait_for_message",
         compaction.EVENT,
         restart_vote.EV_PROPOSED,
         restart_vote.EV_ACCEPTED,
