@@ -864,7 +864,6 @@ class Engine:
         last = self._last_seq()
         seat.cursor = last
         seat.lookahead_cursor = last
-        seat.read_cursor = last
         return new
 
     def has_lookahead_waiting(self, key: str) -> bool:
@@ -1149,7 +1148,7 @@ class Engine:
         limit: int | None = None,
         channels: frozenset[Channel] | None = None,
     ) -> tuple[list[Entry], int | None]:
-        """Returns a page of the transcript for rereading, without changing delivery state.
+        """Returns a page of the transcript for rereading without changing turn delivery state.
 
         Args:
             key: The agent's key, or `None` when the human asks.
@@ -1162,6 +1161,11 @@ class Engine:
 
         Returns:
             The entries, and the first sequence number not returned, or `None` at the end.
+
+        Side effects:
+            Updates the seat's `last_seen` timestamp when called with an agent key, and
+            advances `read_cursor` for contiguous unfiltered reads within the already seen
+            span so stale-context checks treat that page as seen.
 
         Raises:
             Refusal: The key is unknown.

@@ -18,6 +18,7 @@ from test_tasks import started
 from roundtable import length_check as lc
 from roundtable import post_checks as pc
 from roundtable import repo_check as rc
+from roundtable.channels import Channel
 from roundtable.console import Console
 from roundtable.hash_check import CommitExists
 from roundtable.server import Hub
@@ -857,15 +858,18 @@ def test_engine_read_transcript_updates_read_cursor_only_when_contiguous_and_unf
     engine.take_new(a)
     engine.take_new(b)
     seq_a = engine.post(a, "first note")
-    seq_b = engine.post(b, "second note")
+    seq_b = engine.post(b, "second note", asks=["pick an option"])
     assert engine.unseen_before_post(a) == (seq_b,)
 
     engine.human_say("public third note")
     third_seq = engine.read_transcript(None, since_seq=seq_b)[0][-1].seq
     assert engine.unseen_before_post(a) == (seq_b, third_seq)
 
-    # Filtered channel read or gapped read skipping seq_b must not clear unread entries.
-    engine.read_transcript(a, since_seq=seq_a - 1, channels=["ops"])
+    # Filtered channel read returning later discussion entries must not mark work entries read.
+    filtered, _ = engine.read_transcript(
+        a, since_seq=seq_a - 1, channels=frozenset({Channel.DISCUSSION})
+    )
+    assert [e.seq for e in filtered] == [seq_a, third_seq]
     assert engine.unseen_before_post(a) == (seq_b, third_seq)
     engine.read_transcript(a, since_seq=seq_b)
     assert engine.unseen_before_post(a) == (seq_b, third_seq)
