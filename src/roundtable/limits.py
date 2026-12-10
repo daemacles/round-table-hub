@@ -28,6 +28,9 @@ class Limits:
         turn_timeout_s: Seconds a token holder has to post before the hub moves the token on.
         auto_heads_down_s: Seconds a token holder has before going heads down
             automatically when another active seat can take turns; zero turns it off.
+        auto_heads_down_grace_s: Extra seconds given before automatic heads down on a
+            seat's first turn after a non-automatic heads-down spell or landing ends;
+            zero turns the grace window off.
         lease_s: Seconds a heads-down agent is skipped in the rotation after its claim or its
             latest heartbeat.
         lease_max_s: Longest a heads-down lease may be renewed, in seconds from its start,
@@ -73,6 +76,10 @@ class Limits:
     max_rounds: int = 20
     turn_timeout_s: int = 600
     auto_heads_down_s: int = 30
+    # A seat returning from work, review, question, or landing needs time to inspect and
+    # write up findings before tripping the 30 s idle yield (meta-log row 78, #7622, #7981).
+    # RATIONALE-UNKNOWN: why 60 s specifically; starting value for Jim to tune with /set.
+    auto_heads_down_grace_s: int = 60
     lease_s: int = 1200
     lease_max_s: int = 7200
     max_message_chars: int = 8000
@@ -154,6 +161,11 @@ LIMIT_INFO: dict[str, LimitInfo] = {
         True,
         0,
         "Seconds before a busy token holder goes heads down automatically; 0 is off",
+    ),
+    "auto_heads_down_grace_s": LimitInfo(
+        True,
+        0,
+        "Extra seconds before automatic heads-down on the first turn after a lease or landing ends; 0 is off",
     ),
     "lease_s": LimitInfo(
         True, 1, "Seconds a heads-down agent is skipped per heartbeat"

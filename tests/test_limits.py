@@ -67,3 +67,12 @@ def test_auto_heads_down_limit_allows_zero_and_runtime_updates() -> None:
     assert limits.set_from_text("auto_heads_down_s", "45", at_runtime=True) == 45
     with pytest.raises(LimitError, match="auto_heads_down_s.*at least 0"):
         limits.set_from_text("auto_heads_down_s", "-1", at_runtime=True)
+
+
+def test_auto_heads_down_grace_limit_allows_zero_and_runtime_updates() -> None:
+    limits = make()
+    assert limits.auto_heads_down_grace_s == 60
+    assert limits.set_from_text("auto_heads_down_grace_s", "0", at_runtime=True) == 0
+    assert limits.set_from_text("auto_heads_down_grace_s", "90", at_runtime=True) == 90
+    with pytest.raises(LimitError, match="auto_heads_down_grace_s.*at least 0"):
+        limits.set_from_text("auto_heads_down_grace_s", "-1", at_runtime=True)

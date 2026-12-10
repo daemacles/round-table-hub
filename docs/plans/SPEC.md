@@ -179,6 +179,7 @@ running, with `/set`.
 | `max_rounds` | 20 | Round cap; the session ends when it is reached. 0 means no limit: the session runs until the human ends it | Yes |
 | `turn_timeout_s` | 600 | Seconds a token holder has to post before the hub moves on | Yes |
 | `auto_heads_down_s` | 30 | Seconds a token holder may go without posting before the hub puts it heads down and passes the token on; 0 turns this off | Yes |
+| `auto_heads_down_grace_s` | 60 | Extra seconds added to `auto_heads_down_s` on a seat's first turn after its non-automatic heads-down spell or landing ends; 0 turns this off | Yes |
 | `max_message_chars` | 8000 | Longest post accepted; longer posts are refused | Yes |
 | `checkpoint_rounds` | 0 (off) | Pause for the human every N rounds | Yes |
 | `timeout_pause_after` | 2 (proposed) | Consecutive timeouts by one seat before the hub skips it in the rotation until it asks for its turn again | Yes |
@@ -334,19 +335,24 @@ and posting passes the token to the next seat.
   the hub records a timeout event and moves the token on.
 - **Automatic heads down** (Jim, entry 3476): a holder that has not posted
   within `auto_heads_down_s` goes heads down with no task, and the token moves
-  on, so the others can talk while it thinks or runs checks. It costs the seat
-  nothing: no timeout and no stumble. It happens only while another seat can
-  take the token. Its next `post` is refused without penalty, ends the lease,
-  echoes the draft and names the entries it has not seen. Its next
-  `wait_for_turn` ends the lease too, and it then gets a fresh turn in its
-  usual place. While any seat is heads down, this way or on a task lease, the
-  others passing does not pause the table for a catch-up: a table with work
-  still running is not idle (entries 4726 and 4831). A holder goes heads down
-  this way on every slow turn, whether or not it has called the hub since its
-  last spell, so a seat whose agent went offline never holds the token for the
-  whole turn timeout (entry 5434). Unlike a manual task lease, an automatic
-  heads-down spell does not drop a seat from an open restart vote; it still
-  accepts or objects once it returns.
+  on, so the others can talk while it thinks or runs checks. On a seat's first
+  turn back after its own work, review, question, or landing spell ends cleanly,
+  the hub adds `auto_heads_down_grace_s` to that window until the seat posts,
+  passes, times out, or begins another spell; automatic yields and lapsed
+  spells get no grace. It costs the seat nothing: no timeout and no stumble.
+  It happens only while another seat can take the token. Its next `post` is
+  refused without penalty, ends the lease, echoes the draft and names the
+  entries it has not seen. Its next `wait_for_turn` ends the lease too, and it
+  then gets a fresh turn in its usual place. While any seat is heads down, this
+  way or on a task lease, the others passing does not pause the table for a
+  catch-up: a table with work still running is not idle (entries 4726 and 4831).
+  A holder goes heads down this way on every slow turn, whether or not it has
+  called the hub since its last spell, so a seat whose agent went offline never
+  holds the token for the whole turn timeout (entry 5434). If a holder ends a
+  non-automatic spell while still holding the token, its turn clock resets from
+  that moment. Unlike a manual task lease, an automatic heads-down spell does
+  not drop a seat from an open restart vote; it still accepts or objects once it
+  returns.
 - **Disconnected seats** (task T337, entry 5434): a seat that makes no call
   for longer than the liveness threshold is marked disconnected. The hub
   records one entry naming the seat and how long it has been silent, skips the
@@ -365,8 +371,9 @@ and posting passes the token to the next seat.
   them moves the floor. The floor is the longest silence of a seat working
   normally, its own turn, plus one `wait_hold_s` for the time between a reply
   and the seat's next call. A turn lasts up to `turn_timeout_s`, or, when
-  automatic heads down is on, up to `auto_heads_down_s` plus one automatic
-  spell of `lease_s`, whichever is longer.
+  automatic heads down is on, up to `auto_heads_down_s` plus
+  `auto_heads_down_grace_s` plus one automatic spell of `lease_s`, whichever is
+  longer.
 - **No live speaker:** when no seat can take a turn and some are
   disconnected, the session pauses with a reason naming them, and the first
   disconnected seat to call again resumes it as a rejoin does. The roster in
