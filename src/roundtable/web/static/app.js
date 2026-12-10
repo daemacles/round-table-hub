@@ -416,9 +416,17 @@ import { createTranscriptView } from "./transcript.js";
         }
         let sawAskEvent = false;
         let sawTaskEvent = false;
+        const wasCatchupDone = transcript.isCatchupDone();
         const batch = data.entries || [];
         for (const entry of batch) {
           transcript.appendEntry(entry);
+          if (
+            wasCatchupDone &&
+            entry.event &&
+            entry.event.type === "lease_expired"
+          ) {
+            alerts.notifyLeaseLapse(entry);
+          }
           if (
             entry.event &&
             (entry.event.type === "ask_closed" || entry.event.type === "ask_reopened")
