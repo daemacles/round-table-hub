@@ -65,5 +65,8 @@ def test_home_path_reports_finding_and_exits_one(
 def test_missing_directory_exits_two(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert portable_paths.main([str(tmp_path / "missing")]) == 2
-    assert "not a directory" in capsys.readouterr().err
+    # The exit status and the named path on stderr are the contract; the
+    # wording belongs to the vendored dexiotites checker and changes with it.
+    missing = tmp_path / "missing"
+    assert portable_paths.main([str(missing)]) == 2
+    assert str(missing) in capsys.readouterr().err
