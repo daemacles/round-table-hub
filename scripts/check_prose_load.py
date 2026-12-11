@@ -18,13 +18,15 @@ script counts the rules a script can count, so a writer knows where to look:
 It also prints each file's number of sentences and their average length in words.
 
 Usage:
-    python3 scripts/check_prose_load.py [DIRECTORY]      # default: the current directory
+    python3 scripts/check_prose_load.py [PATH]           # default: the current directory
 
-Files read: `README.md` in DIRECTORY and the `.md` files directly in its `docs` folder. Left
-out: the files the dexiotites installer owns (the paths in the `files` table of
-`.dexiotites.json`), as every check script the installer ships leaves them out; and files
-matching a pattern in `.prose-load-ignore`, one pattern per line. A pattern ending in `/`
-names a folder; any other is a shell pattern matched against the whole relative path.
+Files read: when given a directory, `README.md` in PATH and the `.md` files directly in its
+`docs` folder. Left out: the files the dexiotites installer owns (the paths in the `files`
+table of `.dexiotites.json`), as every check script the installer ships leaves them out; and
+files matching a pattern in `.prose-load-ignore`, one pattern per line. A pattern ending in
+`/` names a folder; any other is a shell pattern matched against the whole relative path.
+When given a single file path, that file is read whatever those two say, because the caller
+chose it.
 
 Text left out of the count: frontmatter, fenced and indented code, tables, headings,
 quotations, HTML lines, and every section headed Records or References. Those hold code
@@ -250,40 +252,43 @@ def prose_files(root: Path) -> list[Path]:
 
 
 def main(argv: list[str]) -> int:
-    """Counts the rules in the documents below the directory named on the command line.
+    """Counts the rules in one file or in the documents below the named directory.
 
     Args:
-        argv: The command-line arguments after the script name: at most one directory.
+        argv: The command-line arguments after the script name: at most one file or directory.
 
     Returns:
         The process exit status described in the file header.
     """
-    root = Path(argv[0] if argv else ".")
-    if not root.is_dir():
-        print(f"check_prose_load: not a directory: {root}", file=sys.stderr)
+    target = Path(argv[0] if argv else ".")
+    if target.is_file():
+        targets = [(target, target.as_posix())]
+    elif target.is_dir():
+        targets = [(target / rel, rel.as_posix()) for rel in prose_files(target)]
+    else:
+        print(f"check_prose_load: not a file or directory: {target}", file=sys.stderr)
         return 2
-    files = prose_files(root)
     total = 0
     summaries = []
-    for rel in files:
-        text = (root / rel).read_text(encoding="utf-8", errors="replace")
-        found, count, words = check_text(text, rel.as_posix())
+    for path, label in targets:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        found, count, words = check_text(text, label)
         if found:
             print("\n".join(found))
         total += len(found)
         codes = [finding.split(": ", 1)[1][:2] for finding in found]
         tally = ", ".join(f"{code} {codes.count(code)}" for code in RULES if code in codes) or "no findings"
         average = f"{words / count:.1f}" if count else "0"
-        summaries.append(f"{rel.as_posix()}: {count} sentences, average {average} words; {tally}")
+        summaries.append(f"{label}: {count} sentences, average {average} words; {tally}")
     if summaries:
         print("\n".join(summaries))
-    if not files:
+    if not targets:
         print("prose load: no files to check")
     elif total:
-        print(f"prose load: {total} finding(s) in {len(files)} file{'' if len(files) == 1 else 's'}. "
+        print(f"prose load: {total} finding(s) in {len(targets)} file{'' if len(targets) == 1 else 's'}. "
               "Advice only: see docs/WRITING.md section 10.")
     else:
-        print(f"prose load: no findings ({len(files)} file{'' if len(files) == 1 else 's'})")
+        print(f"prose load: no findings ({len(targets)} file{'' if len(targets) == 1 else 's'})")
     return 0
 
 

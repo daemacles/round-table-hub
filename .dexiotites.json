@@ -1,12 +1,13 @@
 {
   "dexiotites:managed": "The dexiotites installer writes this file and replaces it on every run. It records what was installed, from which commit and with which options, and the installed check scripts read its list of files. Do not edit it. To change what is installed, rerun install.py with other options.",
   "source": "https://github.com/daemacles/dexiotites",
-  "commit": "8e7207957cc639d20665754f1af90283a6f85913",
+  "commit": "bf908cdc74a52e79de2f7a9fcccb241781858aee",
   "skills": [
     "annotate-code",
+    "dex-baseline-findings",
     "dex-code-review",
     "dex-dataviz",
-    "distill-lessons",
+    "distill-learnings",
     "distill-spec",
     "fix-escaped-defect",
     "prompt-guide-update",
@@ -28,10 +29,11 @@
     ".agents/skills/annotate-code/SKILL.md": "5c09577aa70cc827f75bf10a0a9b2efbd846ca59ee72f6b8931f4f9a3583aa2b",
     ".agents/skills/annotate-code/scripts/comment_diff_check.py": "d10d5326ab89e04f99483d638a9ba2dfb61c04a710ba9312a625424b6e55d932",
     ".agents/skills/annotate-code/scripts/comment_load.py": "c512d2bab74a4f43458e591447da1d4b2d59147b657089f62a89b379c38d8f14",
+    ".agents/skills/dex-baseline-findings/SKILL.md": "fa7fc0a520c5fb2ed08fc97237d71e35605c49498c648d064e204eae3c0ca1f6",
     ".agents/skills/dex-code-review/SKILL.md": "79fa19df8005a3745ff2aad208b11b0272d9b4bae590638804bba0d3329b386f",
     ".agents/skills/dex-dataviz/SKILL.md": "25a34dcdc40e102fdcbf298c2df041f98755265c492fc19fde73082daf7cd5a5",
     ".agents/skills/dex-dataviz/scripts/dexviz.py": "10f484478b8a05ed6112ce2adb3bafb3914924a862a7ec8645656aac5268d5ad",
-    ".agents/skills/distill-lessons/SKILL.md": "a3904a40677538e589a4a1e6ebf8e62fd42e267b5b5c8eaffe96abeb51471665",
+    ".agents/skills/distill-learnings/SKILL.md": "c4b5e4f682d77192b6919f9f596f012c7facf523a9278b83e8d776c144112b56",
     ".agents/skills/distill-spec/SKILL.md": "2a364fe1b1d5fa04445a9d1bdb098c0cdad82111788f669a639a8bd40f0814d3",
     ".agents/skills/fix-escaped-defect/SKILL.md": "edaedc624a62a043f7281d3b358d80b5a49b6e72fee28f58affdc2f72880662c",
     ".agents/skills/prompt-guide-update/SKILL.md": "45c69214b12db5b8d25106785098282a4157a2f78ebbd4c5ad3eb4cc99ee3de3",
@@ -40,12 +42,12 @@
     ".agents/skills/sync-skills-repo/scripts/sync_classify.py": "ac55d59dbcef29a1bdf58b36cf8dba8e9baf5f5076c02c5a1c1cef5cbfc8d3c7",
     ".agents/skills/write-retrospective/SKILL.md": "b4da11010325f3808ded1a47851e6206715b01bd7ab05f6bfd107450dfe290e9",
     "docs/COMMENTING.md": "c50312d5193c47bcbd00ef9b5c082961ad74f4892b3417323e37707bf9760651",
-    "docs/SOFTWARE-ENGINEERING.md": "77be56ab96dc8350bdd662d2048b4a13631605bef9178ea88f7bf11ac688750c",
+    "docs/SOFTWARE-ENGINEERING.md": "7ce4eff6962618a4227eb8ce28ab6d3b9e0456bc0e4a8522291e466b23e9549a",
     "docs/WRITING.md": "f653252d26380cccfc8359c1df06d3f70923d20b17fe5dedbfc93fb1f90f3537",
     "scripts/check_bug_patterns.py": "7d533fd1318884b2d23fde408edd3ea9355482b65a06308b9e479d0955d968c6",
     "scripts/check_js_docs.py": "ee4b41af30820ab9a53455980fef5867dc014421f230330af82d8b7eec4a1a9a",
-    "scripts/check_markdown_width.py": "506e411fefea59e6ac008c1adf36a5f71b3b9cfee1394bf1c1645c85e3a498e4",
-    "scripts/check_portable_paths.py": "bca3cc08b9e31b2554e4634af206dbcde64e523c2f78457e90386cbf323f7e33",
-    "scripts/check_prose_load.py": "1287ee89e0e61b0e0978b361ca4ab38cafd4b91aa4de1525b3d3e76462b48345"
+    "scripts/check_markdown_width.py": "fabb3ad57c1e2b2dae1d6a40dc2df56eb8919695bb21843c9aaf39ecaa8aac07",
+    "scripts/check_portable_paths.py": "e8ed61edcb9f642d0c895fa74b0004c581458bc23ac2e03cd40c576b6b7d5d5b",
+    "scripts/check_prose_load.py": "3a4dc28d9bbdb951592cf476d96b33441ebaa8f5295972efba7049515cc68f9c"
   }
 }

@@ -35,19 +35,22 @@ kinds of file are left out:
       `#` starts a comment;
     - symbolic links.
 
+A file named on the command line is checked whatever those three say, because the caller
+chose it. It must be a `.md` file: `--fix` would join the lines of any other text.
+
 What `--fix` does: it joins each paragraph or list item that holds a finding and fills it
 again to the limit, keeping its indentation and its list marker. It never breaks inside
 inline code, a link's address, or a link too long for any line. It leaves a block alone, and still reports it, when the
 block's indentation is irregular or a line ends with a forced line break. Fix those by hand.
 
 Usage:
-    python3 scripts/check_markdown_width.py [--fix] [--width N] [DIR]
-        DIR defaults to the current directory, N to 80.
+    python3 scripts/check_markdown_width.py [--fix] [--width N] [PATH]
+        PATH defaults to the current directory (may be a directory or a file), N to 80.
 
 Prints one line per finding. A run with no findings prints how many files it read, or
 `markdown width: no files to check` when it read none, so a check that read nothing cannot be
 taken for one that passed. Exit codes: 0 no findings; 1 findings, or findings that `--fix`
-could not repair; 2 the directory does not exist. Requires Python 3.9 or newer; git is used
+could not repair; 2 the path does not exist, or is a file that is not `.md`. Requires Python 3.9 or newer; git is used
 when the directory is in a repository.
 
 Installed by the dexiotites installer and replaced on update: do not edit this copy. To report
@@ -475,7 +478,7 @@ def files_to_check(root: Path) -> list[Path]:
 
 
 def main(argv: list[str]) -> int:
-    """Checks, or with `--fix` rewraps, every Markdown file below a directory.
+    """Checks, or with `--fix` rewraps, one Markdown file or every Markdown file below a directory.
 
     Args:
         argv: The command-line arguments after the script name; see the file header.
@@ -496,28 +499,35 @@ def main(argv: list[str]) -> int:
             print("check_markdown_width: --width needs a number", file=sys.stderr)
             return 2
         del args[at:at + 2]
-    root = Path(args[0] if args else ".")
-    if not root.is_dir():
-        print(f"check_markdown_width: not a directory: {root}", file=sys.stderr)
+    target = Path(args[0] if args else ".")
+    if target.is_file():
+        if target.suffix != ".md":
+            print(f"check_markdown_width: not a Markdown file: {target}", file=sys.stderr)
+            return 2
+        targets = [(target, target.as_posix())]
+    elif target.is_dir():
+        targets = [(target / rel, rel.as_posix()) for rel in files_to_check(target)]
+    else:
+        print(f"check_markdown_width: not a file or directory: {target}", file=sys.stderr)
         return 2
     findings: list[str] = []
     passed: list[str] = []          # lines over the limit that nothing can shorten; not findings
     fixed = 0
     checked = 0                     # files read as text; unreadable files do not count
-    for rel in files_to_check(root):
+    for path, label in targets:
         try:
-            text = (root / rel).read_text(encoding="utf-8")
+            text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
         checked += 1
         if fix:
             new = fix_text(text, width)
             if new != text:
-                (root / rel).write_text(new, encoding="utf-8")
+                path.write_text(new, encoding="utf-8")
                 fixed += 1
                 text = new
-        findings += check_text(text, rel.as_posix(), width)
-        passed += passed_lines(text, rel.as_posix(), width)
+        findings += check_text(text, label, width)
+        passed += passed_lines(text, label, width)
     if passed:
         print("\n".join(passed))
     if fix and fixed:

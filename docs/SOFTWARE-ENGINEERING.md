@@ -126,9 +126,9 @@ passes throws the information away.
   one: a different language, a different size, none of this project's tooling.
   Removing this project's names from a rule does not make it general. A rule
   that needs this project's machinery to follow is a local rule, and is labelled
-  as one. To pass lessons back to dexiotites, use the `distill-lessons` skill:
-  it reports what the project learned and leaves the generalizing to a reader
-  outside the project.
+  as one. To pass lessons back to dexiotites, use the `dex-baseline-findings`
+  skill: it reports what the project learned and leaves the generalizing to a
+  reader outside the project.
 - **State outcomes, not mechanisms.** A spec says what must be observable from
   outside. It leaves the choice of modules, libraries and private names to the
   implementation, so that a refactoring never makes the spec false.
@@ -259,8 +259,8 @@ could be better, report it to the repository they come from.
 
 - **What to report:** a fault in an installed file, such as wrong output, a
   finding from the project's own linters, or a rule that contradicts another;
-  and a suggestion that came out of the work. Lessons from a longer span of
-  work go in a findings report first (the `distill-lessons` skill); the issue
+  and a suggestion that came out of the work. Lessons from a longer span of work
+  go in a findings report first (the `dex-baseline-findings` skill); the issue
   then points to that file.
 - **Report what you saw, not a patch.** Give the `commit` value from
   `.dexiotites.json`, the file, the exact command and its exact output, what

@@ -14,14 +14,16 @@ What counts as a finding: `/home/NAME`, `/Users/NAME` or `C:\Users\NAME` in a te
 NAME is a real-looking folder name. A placeholder is not a finding: `/home/user`, `/home/<name>`,
 `/home/$USER` and the like pass.
 
-Which files are checked: the files git tracks, plus untracked files git does not ignore. In a
-directory that is not in a git repository, every file outside dot-folders. Files that are not
-UTF-8 text are skipped. So are the files the dexiotites installer owns, which a project must
-not edit: the paths in the `files` table of `.dexiotites.json`. Every check script the
-installer ships leaves those files out in the same way.
+Which files are checked: when given a directory, the files git tracks, plus untracked files git
+does not ignore, or every file outside dot-folders outside git. When given a single file path,
+that file directly (even outside a repository). Files that are not UTF-8 text are skipped. In
+directory mode, files owned by dexiotites (the `files` table of `.dexiotites.json`) are skipped,
+as every check script the installer ships skips them. A file named on the command line is
+checked whatever that table and `.portable-paths-ignore` say, because the caller chose it.
 
-The script also prints a note when the project has files in a language that its commenting
-guide was not compiled for; see `new_languages`. The note does not change the exit status.
+The script also prints a note when a checked directory has files in a language that its
+commenting guide was not compiled for; see `new_languages`. The note does not change the exit
+status.
 
 Two ways to accept a path that is correct as written, such as a container's own home folder:
 
@@ -30,12 +32,12 @@ Two ways to accept a path that is correct as written, such as a container's own 
       A pattern may use `*`; one that ends in `/` covers a whole folder. `#` starts a comment.
 
 Usage:
-    python3 scripts/check_portable_paths.py [DIR]        (default: the current directory)
+    python3 scripts/check_portable_paths.py [PATH]       (default: the current directory)
 
 Prints one line per finding. A run with no findings prints how many files it read, or
 `portable paths: no files to check` when it read none, so a check that read nothing cannot be taken
-for one that passed. Exit codes: 0 no findings; 1 findings; 2 the directory does not
-exist. Requires Python 3.9 or newer; git is used when the directory is in a repository.
+for one that passed. Exit codes: 0 no findings; 1 findings; 2 the path does not exist.
+Requires Python 3.9 or newer; git is used when checking a directory in a repository.
 
 Installed by the dexiotites installer and replaced on update: do not edit this copy. To report
 a fault in it, see docs/SOFTWARE-ENGINEERING.md section 12.
@@ -204,32 +206,36 @@ def new_languages(root: Path) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    """Checks every tracked text file below the directory named on the command line.
+    """Checks a single file or every tracked text file below the named directory.
 
     Args:
-        argv: The command-line arguments after the script name: at most one directory.
+        argv: The command-line arguments after the script name: at most one file or directory.
 
     Returns:
         The process exit status described in the file header.
     """
-    root = Path(argv[0] if argv else ".")
-    if not root.is_dir():
-        print(f"check_portable_paths: not a directory: {root}", file=sys.stderr)
+    target = Path(argv[0] if argv else ".")
+    if target.is_file():
+        targets = [(target, target.as_posix())]
+    elif target.is_dir():
+        new = new_languages(target)
+        if new:
+            # A note, not a finding: the exit status is unchanged.
+            print(f"note: this project now has files in {', '.join(new)}, and docs/COMMENTING.md holds no "
+                  "rules for them. Rerun the dexiotites installer (install.py) to add them.")
+        targets = [(target / rel, rel.as_posix()) for rel in files_to_check(target)]
+    else:
+        print(f"check_portable_paths: not a file or directory: {target}", file=sys.stderr)
         return 2
-    new = new_languages(root)
-    if new:
-        # A note, not a finding: the exit status is unchanged.
-        print(f"note: this project now has files in {', '.join(new)}, and docs/COMMENTING.md holds no "
-              "rules for them. Rerun the dexiotites installer (install.py) to add them.")
     findings: list[str] = []
     checked = 0                     # files read as text; binary and unreadable files do not count
-    for rel in files_to_check(root):
+    for path, label in targets:
         try:
-            text = (root / rel).read_text(encoding="utf-8")
+            text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
         checked += 1
-        findings += check_text(text, rel.as_posix())
+        findings += check_text(text, label)
     if findings:
         print("\n".join(findings))
         print(f"{len(findings)} finding(s). Replace each path with a relative path, `~`, or a "
