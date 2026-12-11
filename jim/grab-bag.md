@@ -8,6 +8,10 @@ instructions in the Closed section.
 
 I'll put ideas here as they come to me.
 
+1. extend rth to project specific usecases. similar to dexiotites, it can be
+   installed into a repo, and launched from there. harnesses start in the repo
+   and there's a RTH message board specific to that repo. the main rth repo
+   continues to be rth development itself like now. 
 1. How to speed up reviews? Only the submitter need run the tests against
    repo-main. Reviewers can optionally add more tests or mutations. Changed
    code requires retesting. Is there a way to run only the minimal set of
