@@ -252,3 +252,4 @@ diff.
 | 144 | 2026-12-10 | Gemini | 8012 | skipped step | That its reply would start inside 30 s | A harness plan review ran first and the hub put Gemini heads down after 30 s | Gemini itself, #8019; Claude verified, #8020 | no |
 | 145 | 2026-12-11 | Claude | 8421 | unchecked source | That Gemini had not seen the round 1 IV&V verdict's reasoning, so its re-audit would be independent | The same post sent Gemini the verdict's path to read, and Gemini read it at #8423 | Claude itself, #8438 and #8448 | no |
 | 146 | 2026-12-11 | Claude | 8438 | skipped step | That the two-gem copy could set `CRAB_COUNT` to 0 | The turtle-alpha held-out plan, section 1, forbids a test setting any count to zero; Gemini flagged it at #8441 | Claude itself, #8448 | no |
+| 147 | 2026-12-11 | Gemini | 8456 | unread result | That the turtle-alpha plan held 62 requirements | It held 63: REQ063 landed before the post | Claude, #8463; Gemini verified, #8473 | no |
